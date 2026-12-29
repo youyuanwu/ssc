@@ -42,23 +42,23 @@ int main()
             }();
             expect(copy.selected_provider() == choice);
             expect(std::ranges::equal(copy.export_der(), der));
-            expect(std::ranges::equal(copy.serial_number(),
+            expect(std::ranges::equal(copy.serial_number().value(),
                 as_bytes("\xf1\x23\x45\x67\x89\xab\xcd\xef\x01\x23\x45\x67\x89"sv)));
-            expect(copy.not_before() == sys_days{year{2025}/January/1});
-            expect(copy.not_after() == sys_days{year{2051}/January/1});
+            expect(copy.not_before().value() == sys_days{year{2025}/January/1});
+            expect(copy.not_after().value() == sys_days{year{2051}/January/1});
             auto digest = copy.fingerprint(crypto::hash_algorithm::sha256).value();
             expect(digest.algorithm == crypto::hash_algorithm::sha256);
             expect(std::ranges::equal(digest.value, as_bytes(
                 "\xb1\x8c\xb2\x10\x8d\xc0\xc2\xfb\x1f\x33\x97\xd5\x7d\xd3\xce\x36"
                 "\xf2\x7e\xa5\x52\xd7\x2f\xf5\x94\x55\x1d\x76\x97\xa7\x25\x8d\xd7"sv)));
-            auto pem = copy.export_pem();
+            auto pem = copy.export_pem().value();
             expect(std::ranges::equal(certificate_loader::load(ctx, as_bytes(pem)).value().export_der(), der));
             std::string crlf;
             for (auto c : pem) {
                 if (c == '\n') crlf += '\r';
                 crlf += c;
             }
-            expect(certificate_loader::load(ctx, as_bytes(crlf)).value().export_pem() == pem);
+            expect(certificate_loader::load(ctx, as_bytes(crlf)).value().export_pem().value() == pem);
         }
     };
 
@@ -67,11 +67,12 @@ int main()
             if (!provider_context::available(choice)) continue;
             auto ctx = provider_context::create(choice).value();
             auto cert = certificate_loader::load_file(ctx, "dotnet.pem").value();
-            expect(cert.issuer().rdns().at(0).at(0).text == "SSC test issuer");
-            expect(cert.subject().rdns().at(0).at(0).text == "leaf.example.test");
-            expect(cert.extensions().size() == 0);
-            expect(!cert.extensions().get<basic_constraints>().value());
-            auto pem = cert.export_pem();
+            expect(cert.issuer().value().rdns().at(0).at(0).text == "SSC test issuer");
+            expect(cert.subject().value().rdns().at(0).at(0).text == "leaf.example.test");
+            auto entries = cert.extensions().value();
+            expect(entries.size() == 0);
+            expect(!entries.get<basic_constraints>().value());
+            auto pem = cert.export_pem().value();
             auto reloaded = certificate_loader::load(ctx, as_bytes(pem)).value();
             expect(std::ranges::equal(reloaded.export_der(), cert.export_der()));
         }
@@ -80,15 +81,19 @@ int main()
     "structured_names_and_typed_extensions"_test = [] {
         for (auto choice : {provider::cng, provider::openssl}) {
             if (!provider_context::available(choice)) continue;
-            auto ctx = provider_context::create(choice).value();
-            auto cert = certificate_loader::load_file(ctx, "certificate.pem").value();
-            auto name = distinguished_name::from_der(cert.subject().encoded()).value();
-            expect(std::ranges::equal(name.encoded(), cert.issuer().encoded()));
-            const auto& rdns = name.rdns();
+            auto [subject, issuer, entries] = [choice] {
+                auto ctx = provider_context::create(choice).value();
+                auto cert = certificate_loader::load_file(ctx, "certificate.pem").value();
+                return std::tuple{cert.subject().value(), cert.issuer().value(), cert.extensions().value()};
+            }();
+            auto name = distinguished_name::from_der(subject.encoded()).value();
+            expect(std::ranges::equal(name.encoded(), issuer.encoded()));
+            const auto& rdns = subject.rdns();
             expect(rdns.size() == 4 && rdns[3].size() == 2) << fatal;
             expect(rdns[2][0].text == "One" && rdns[3][0].text == "Two");
             expect(rdns[3][1].oid == "2.5.4.3" && rdns[3][1].text == "SSC, Test");
-            const auto& entries = cert.extensions();
+            expect(std::ranges::equal(rdns[3][1].encoded_value, as_bytes("\x0c\x09SSC, Test"sv)));
+            expect(name.rdns().at(3).at(1).text == "SSC, Test");
             auto basic = entries.get<basic_constraints>().value().value();
             expect(basic.ca && basic.path_length == 0);
             auto usage = entries.get<key_usage>().value().value();
@@ -107,20 +112,52 @@ int main()
         }
     };
 
+    "provider_name_and_pem_normalization"_test = [] {
+        auto cert = certificate_loader::load_file("certificate.pem").value();
+        auto der = cert.export_der();
+        auto utf8 = changed(der, "SSC, Test"sv, 0, 0xc3);
+        utf8 = changed(utf8, "SC, Test"sv, 0, 0xa9);
+        auto pem = cert.export_pem().value();
+        auto padding = pem.find("=\n-----END");
+        expect(padding != std::string::npos && pem[padding - 1] == 'g') << fatal;
+        pem[padding - 1] = 'h'; // Same decoded bytes, nonzero padding bits.
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = provider_context::create(choice).value();
+            auto changed_cert = certificate_loader::load(ctx, utf8).value();
+            auto issuer = changed_cert.issuer().value();
+            const auto& attr = issuer.rdns().at(3).at(1);
+            expect(attr.text == "\xc3\xa9" "C, Test");
+            expect(std::ranges::equal(attr.encoded_value, as_bytes("\x0c\x09\xc3\xa9" "C, Test"sv)));
+            auto malformed = certificate_loader::load(ctx, as_bytes(pem));
+            expect(!malformed && malformed.error().code == errc::invalid_data);
+            auto extra = der;
+            extra.insert(extra.end(), der.begin(), der.end());
+            auto multiple = certificate_loader::load(ctx, extra);
+            expect(!multiple && multiple.error().code == errc::invalid_data);
+        }
+    };
+
     "extension_absence_malformed_value_and_duplicate_are_distinct"_test = [] {
         auto der = certificate_loader::load_file("certificate.pem").value().export_der();
         for (auto choice : {provider::cng, provider::openssl}) {
             if (!provider_context::available(choice)) continue;
             auto ctx = provider_context::create(choice).value();
-            auto load = [&](bytes data) { return certificate_loader::load(ctx, data).value(); };
+            auto load = [&](bytes data) { return certificate_loader::load(ctx, data).value().extensions().value(); };
             auto absent = load(changed(der, "\x06\x03\x55\x1d\x11"sv, 4, 0x70));
-            expect(!absent.extensions().get<subject_alternative_name>().value());
+            expect(!absent.get<subject_alternative_name>().value());
             auto malformed = load(changed(der, "example.test"sv, 1, 0));
-            auto san = malformed.extensions().get<subject_alternative_name>();
+            auto san = malformed.get<subject_alternative_name>();
             expect(!san && san.error().code == errc::invalid_data);
+            auto bad_usage = load(changed(der, "\x03\x02\x01\x86"sv, 2, 2));
+            auto usage = bad_usage.get<key_usage>();
+            expect(!usage && usage.error().code == errc::invalid_data);
+            auto bad_flag = load(changed(der, "\x30\x06\x01\x01\xff\x02\x01\x00"sv, 4, 1));
+            auto constraints = bad_flag.get<basic_constraints>();
+            expect(!constraints && constraints.error().code == errc::invalid_data);
             auto duplicate = load(changed(der, "\x06\x03\x55\x1d\x25"sv, 4, 0x11));
-            expect(std::ranges::count(duplicate.extensions(), "2.5.29.17", &extension::oid) == 2);
-            auto repeated = duplicate.extensions().get<subject_alternative_name>();
+            expect(std::ranges::count(duplicate, "2.5.29.17", &extension::oid) == 2);
+            auto repeated = duplicate.get<subject_alternative_name>();
             expect(!repeated && repeated.error().code == errc::invalid_data);
         }
     };
@@ -128,7 +165,7 @@ int main()
     "strict_single_certificate_and_bounded_reads"_test = [] {
         auto cert = certificate_loader::load_file("certificate.pem").value();
         auto der = cert.export_der();
-        auto pem = cert.export_pem();
+        auto pem = cert.export_pem().value();
         auto reject = [](byte_view input) {
             auto loaded = certificate_loader::load(input);
             expect(!loaded && loaded.error().code == errc::invalid_data);

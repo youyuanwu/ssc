@@ -12,7 +12,9 @@ bool mixed_round_trip()
     auto expected = ssc::crypto::hash(ssc::crypto::hash_algorithm::sha256, {});
     auto cert = module_load();
     if (!cert) return false;
-    auto san = cert->extensions().get<ssc::x509::subject_alternative_name>();
+    auto extensions = cert->extensions();
+    if (!extensions) return false;
+    auto san = extensions->get<ssc::x509::subject_alternative_name>();
     return result && expected && *result == *expected && san && *san &&
         (*san)->dns_names.size() == 1 && (*san)->dns_names.front() == "example.test";
 }

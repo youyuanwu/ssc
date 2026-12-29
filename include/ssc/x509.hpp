@@ -9,6 +9,11 @@
 
 namespace ssc::x509 {
 
+namespace detail {
+    struct backend;
+    struct certificate_impl;
+}
+
 struct certificate_limits {
     std::size_t max_input_bytes = 2 * 1024 * 1024;
     std::size_t max_der_bytes = 1024 * 1024;
@@ -31,6 +36,7 @@ public:
     [[nodiscard]] const auto& rdns() const noexcept { return rdns_; }
 
 private:
+    friend struct detail::certificate_impl;
     bytes encoded_;
     std::vector<relative_distinguished_name> rdns_;
 };
@@ -99,34 +105,34 @@ public:
     }
 
 private:
-    friend class certificate_loader;
+    friend class certificate;
     result<void> check_value(byte_view der) const;
     certificate_limits limits_;
-    static result<void> decode(byte_view der, basic_constraints& value);
-    static result<void> decode(byte_view der, key_usage& value);
-    static result<void> decode(byte_view der, enhanced_key_usage& value);
-    static result<void> decode(byte_view der, subject_alternative_name& value);
+    const detail::backend* backend_ = nullptr;
+    result<void> decode(byte_view der, basic_constraints& value) const;
+    result<void> decode(byte_view der, key_usage& value) const;
+    result<void> decode(byte_view der, enhanced_key_usage& value) const;
+    result<void> decode(byte_view der, subject_alternative_name& value) const;
     std::vector<extension> entries_;
 };
 
 class certificate {
 public:
     [[nodiscard]] provider selected_provider() const noexcept;
-    [[nodiscard]] const distinguished_name& subject() const noexcept;
-    [[nodiscard]] const distinguished_name& issuer() const noexcept;
-    [[nodiscard]] byte_view serial_number() const noexcept;
-    [[nodiscard]] std::chrono::sys_seconds not_before() const noexcept;
-    [[nodiscard]] std::chrono::sys_seconds not_after() const noexcept;
-    [[nodiscard]] const extension_collection& extensions() const noexcept;
+    [[nodiscard]] result<distinguished_name> subject() const;
+    [[nodiscard]] result<distinguished_name> issuer() const;
+    [[nodiscard]] result<bytes> serial_number() const;
+    [[nodiscard]] result<std::chrono::sys_seconds> not_before() const;
+    [[nodiscard]] result<std::chrono::sys_seconds> not_after() const;
+    [[nodiscard]] result<extension_collection> extensions() const;
     [[nodiscard]] result<crypto::digest> fingerprint(crypto::hash_algorithm algorithm) const;
     [[nodiscard]] bytes export_der() const;
-    [[nodiscard]] std::string export_pem() const;
+    [[nodiscard]] result<std::string> export_pem() const;
 
 private:
     friend class certificate_loader;
-    struct state;
-    explicit certificate(std::shared_ptr<const state> data) : data_(std::move(data)) {}
-    std::shared_ptr<const state> data_;
+    explicit certificate(std::shared_ptr<const detail::certificate_impl> impl) : impl_(std::move(impl)) {}
+    std::shared_ptr<const detail::certificate_impl> impl_;
 };
 
 class certificate_loader {
@@ -138,6 +144,9 @@ public:
         certificate_limits limits = {});
     [[nodiscard]] static result<certificate> load_file(const provider_context& ctx,
         const std::filesystem::path& path, certificate_limits limits = {});
+
+private:
+    static result<certificate> load_der(const provider_context& ctx, bytes input, certificate_limits limits);
 };
 
 }

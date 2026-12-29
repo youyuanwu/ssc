@@ -7,6 +7,28 @@ resource accounting. This is not a public ASN.1 toolkit. Use established
 decoders and provider operations for cryptography. Keep it independent of
 OpenSSL so a Windows-native build does not acquire an OpenSSL dependency.
 
+## Single public certificate
+
+SSC bounds file reads, checks for exactly one PEM block or DER object, and
+enforces DER length, nesting and element limits before native X.509 decoding.
+The selected backend decodes Base64 separately so the same checks apply to
+PEM input and fingerprints always cover the exact input DER.
+
+- [OpenSSL](../../src/openssl/x509.cpp) uses `EVP_DecodeBlock`, `d2i_X509`,
+  native name and time accessors, and typed extension decoders.
+- [Windows](../../src/windows/crypt32.cpp) uses `CryptStringToBinaryA`,
+  `CertCreateCertificateContext`, `CERT_INFO` and `CryptDecodeObjectEx`.
+
+SSC checks the Base64 alphabet, padding placement and unused bits without
+re-encoding the input. Only `export_pem()` invokes the native PEM encoder.
+Crypt32 retains the input DER in its certificate context; the OpenSSL
+implementation keeps the original bytes alongside its `X509` handle.
+Names and extensions are read only on request. Native name decoders supply
+the RDN groups and OIDs; SSC preserves the corresponding encoded attribute
+values directly instead of re-encoding them. Typed extension access uses the
+original provider even after copying a collection. No decoding step verifies
+trust.
+
 ## Common checks
 
 - Bound file reads and decoded bytes, including PEM and decrypted content.

@@ -1,14 +1,69 @@
 #pragma once
 
 #ifndef SSC_BUILD_MODULES
-#include <ssc/core.hpp>
-#include <memory>
+#include <ssc/x509.hpp>
 #endif
 
 namespace ssc::x509::detail {
 
-using native_certificate = std::shared_ptr<const void>;
-result<native_certificate> load_openssl(byte_view der);
-result<native_certificate> load_crypt32(byte_view der);
+// Match the global forward declarations in the public header.
+extern "C++" {
+
+struct backend;
+
+struct certificate_impl {
+    certificate_impl(provider_context ctx, certificate_limits limits, const backend& api)
+        : context(ctx), limits(limits), api(api) {}
+    virtual ~certificate_impl() = default;
+
+    virtual byte_view encoded() const noexcept = 0;
+    virtual result<distinguished_name> subject() const = 0;
+    virtual result<distinguished_name> issuer() const = 0;
+    virtual result<bytes> serial_number() const = 0;
+    virtual result<std::chrono::sys_seconds> not_before() const = 0;
+    virtual result<std::chrono::sys_seconds> not_after() const = 0;
+    virtual result<std::vector<extension>> extensions() const = 0;
+
+    static result<distinguished_name> make_name(byte_view encoded, std::vector<relative_distinguished_name> rdns);
+
+    provider_context context;
+    certificate_limits limits;
+    const backend& api;
+};
+
+using certificate_ptr = std::shared_ptr<const certificate_impl>;
+
+struct backend {
+    result<bytes> (*decode_base64)(std::string_view, std::size_t);
+    result<std::string> (*encode_pem)(byte_view);
+    result<certificate_ptr> (*load)(provider_context, certificate_limits, bytes&&);
+    result<distinguished_name> (*name)(byte_view);
+    result<void> (*constraints)(byte_view, basic_constraints&);
+    result<void> (*usage)(byte_view, key_usage&);
+    result<void> (*purposes)(byte_view, enhanced_key_usage&);
+    result<void> (*alt_names)(byte_view, subject_alternative_name&);
+};
+
+}
+
+extern const backend openssl_backend;
+extern const backend crypt32_backend;
+
+inline const backend& backend_for(provider choice)
+{
+#ifdef SSC_ENABLE_CNG
+    if (choice == provider::cng) return crypt32_backend;
+#endif
+#ifdef SSC_ENABLE_OPENSSL
+    if (choice == provider::openssl) return openssl_backend;
+#endif
+    std::unreachable(); // Only called with a provider selected by provider_context.
+}
+
+inline bytes copy_bytes(const unsigned char* data, std::size_t count)
+{
+    auto view = std::as_bytes(std::span(data, count));
+    return bytes(view.begin(), view.end());
+}
 
 }

@@ -93,8 +93,8 @@ Each component owns a **private** `CXX_MODULES` file set:
 | --- | --- | --- |
 | `ssc_core` | [`ssc.core.random`](../../src/random.cppm) | Random-fill loop shared with the failure-injection test |
 | `ssc_crypto` | [`ssc.crypto.backend`](../../src/backend.cppm) | Hash state and OpenSSL/CNG factories |
-| `ssc_x509` | [`ssc.x509.backend`](../../src/x509_backend.cppm) | OpenSSL/Crypt32 certificate factories |
-| `ssc_x509` | [`ssc.x509.der`](../../src/der.cppm) | DER reader used by certificate and extension decoding |
+| `ssc_x509` | [`ssc.x509.backend`](../../src/x509_backend.cppm) | OpenSSL/Crypt32 certificate, name, extension and PEM codecs |
+| `ssc_x509` | [`ssc.x509.der`](../../src/der.cppm) | Bounded DER framing and structural checks |
 
 The DER and provider `.cpp` files are named module implementation units.
 Put SDK headers in their global module fragments. The crypto backend uses

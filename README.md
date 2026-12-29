@@ -26,15 +26,19 @@ int main()
     if (!cert) return 1;
     auto fingerprint = cert->fingerprint(ssc::crypto::hash_algorithm::sha256);
     if (!fingerprint) return 2;
-    auto san = cert->extensions().get<ssc::x509::subject_alternative_name>();
-    if (!san) return 3;  // Malformed or duplicate extension.
-    if (!*san) return 4; // Absent extension.
-    return (*san)->dns_names.empty() ? 5 : 0;
+    auto extensions = cert->extensions();
+    if (!extensions) return 3;
+    auto san = extensions->get<ssc::x509::subject_alternative_name>();
+    if (!san) return 4;  // Malformed or duplicate extension.
+    if (!*san) return 5; // Absent extension.
+    return (*san)->dns_names.empty() ? 6 : 0;
 }
 ```
 
-Loading does not check trust, verify signatures, install a certificate or
-import a key. See [certificate limits and ownership](docs/design/x509.md).
+Copies share an immutable native certificate. Metadata, extensions and PEM
+export return owning `ssc::result<T>` values on demand. Loading does not
+check trust, verify signatures, install a certificate or import a key.
+See [certificate limits and ownership](docs/design/x509.md).
 
 ## Windows development
 

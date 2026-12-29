@@ -31,12 +31,15 @@ are network-order bytes. Other GeneralName forms retain their full tagged
 encoding in `other_names`. The remaining typed decoders and validation
 policies below are planned.
 
+`certificate::extensions()` returns an owning snapshot on demand.
 Each `extension` owns an OID, critical flag and the DER bytes inside the
 extension's OCTET STRING. Use numeric dotted OIDs for interchange; friendly
 names are optional display data. Retain unrecognized extensions for inspection.
 
 ```cpp
-auto san = cert.extensions().get<ssc::x509::subject_alternative_name>();
+auto extensions = cert.extensions();
+if (!extensions) return std::unexpected(extensions.error());
+auto san = extensions->get<ssc::x509::subject_alternative_name>();
 ```
 
 `get<T>()` returns `ssc::result<std::optional<T>>`: absence is an empty
