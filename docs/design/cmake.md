@@ -2,13 +2,12 @@
 
 [Design index](README.md) | [Modules and headers](modules.md) | [Provider options](providers.md)
 
-**Proposed build contract.** SSC does not yet ship a CMake project or an
-installed package. Both consumption paths below will expose the same C++23
-targets. Choose one source of SSC per build.
+SSC builds and installs `ssc.core` and `ssc.crypto`. Both consumption paths
+expose the same C++23 targets. Choose one source of SSC per build.
 
 ## From an installed package
 
-For an application whose `main.cpp` uses `import ssc.x509;`:
+For an application whose `main.cpp` uses `import ssc.crypto;`:
 
 ```cmake
 cmake_minimum_required(VERSION 3.28)
@@ -16,7 +15,7 @@ project(cert_app LANGUAGES CXX)
 
 find_package(ssc CONFIG REQUIRED COMPONENTS modules)
 add_executable(cert_app main.cpp)
-target_link_libraries(cert_app PRIVATE ssc::x509_modules)
+target_link_libraries(cert_app PRIVATE ssc::crypto_modules)
 set_property(TARGET cert_app PROPERTY CXX_SCAN_FOR_MODULES ON)
 ```
 
@@ -24,12 +23,12 @@ Point `CMAKE_PREFIX_PATH` at the SSC installation prefix when configuring
 the application, or set `ssc_DIR` to the directory containing `sscConfig.cmake`.
 Use a [module-capable generator and compatible compiler profile](modules.md).
 
-For `#include <ssc/x509.hpp>`, use these lines after `project()` instead:
+For `#include <ssc/crypto.hpp>`, use these lines after `project()` instead:
 
 ```cmake
 find_package(ssc CONFIG REQUIRED)
 add_executable(cert_app main.cpp)
-target_link_libraries(cert_app PRIVATE ssc::x509)
+target_link_libraries(cert_app PRIVATE ssc::crypto)
 ```
 
 The header path still links a compiled library, but needs no module scanner.
@@ -48,13 +47,21 @@ set(SSC_BUILD_MODULES ON)
 set(SSC_BUILD_TESTS OFF)
 add_subdirectory(third_party/ssc EXCLUDE_FROM_ALL)
 
-target_link_libraries(my_service PRIVATE ssc::x509_modules)
+target_link_libraries(my_service PRIVATE ssc::crypto_modules)
 set_property(TARGET my_service PROPERTY CXX_SCAN_FOR_MODULES ON)
 ```
 
 Here `my_service` is an existing target. For headers only, set
-`SSC_BUILD_MODULES` to `OFF`, link `ssc::x509` and omit the scanning line.
+`SSC_BUILD_MODULES` to `OFF`, link `ssc::crypto` and omit the scanning line.
 Do not also call `find_package(ssc)` for an in-tree dependency.
+
+`SSC_USE_IMPORT_STD` controls the private [module implementation units](modules.md),
+not the application's imports. On a fresh Ninja configuration, its default
+is `ON` if `23 IN_LIST CMAKE_CXX_COMPILER_IMPORT_STD`, otherwise `OFF`.
+Requesting `ON` with modules enabled but without toolchain support fails
+configuration. The standalone [gate helper](../../cmake/ImportStd.cmake)
+runs before `project()`; embedded builds use the parent's C++ discovery.
+Reconfigure with `--fresh` when changing the experimental gate or toolchain.
 
 Set `SSC_ENABLE_OPENSSL` and `SSC_ENABLE_CNG` **before** adding the source
 directory or building the package. They do not reconfigure an installed
@@ -64,7 +71,7 @@ at runtime.
 ## System OpenSSL only
 
 SSC requires no vcpkg manifest or toolchain. When the OpenSSL backend is
-enabled, use the system's installed OpenSSL 3 development files. Never
+enabled, use the system's installed OpenSSL development files (3 or newer). Never
 download, vendor or build OpenSSL as part of SSC. A Windows CNG-only build
 does not look for OpenSSL.
 
@@ -89,9 +96,10 @@ dependencies. Do not require `libssl` for an X.509-only consumer.
 
 ## Unit tests: bext-ut and CTest
 
-Use [bext-ut](https://github.com/boost-ext/ut) for all native SSC unit tests
-and CTest to run the executables. Reuse a parent-provided `Boost::ut` target
-or fetch the pinned upstream release with CMake
+Use `import boost.ut;` in all native SSC unit tests and CTest to run the
+executables. Reuse a parent-provided `Boost::ut_module` or locate
+[bext-ut](https://github.com/boost-ext/ut) through `Boost::ut`. Otherwise
+fetch the pinned upstream release with CMake
 [FetchContent](https://cmake.org/cmake/help/v3.28/module/FetchContent.html).
 No separate Boost installation or package manager is required.
 
@@ -107,34 +115,30 @@ if(SSC_BUILD_TESTS)
 endif()
 ```
 
-Example `tests/CMakeLists.txt` for a test using `<boost/ut.hpp>` and the SSC
-X.509 header:
+The [test build](../../tests/CMakeLists.txt) enables scanning and
+`CXX_MODULE_STD` in the test directory and shares a single `boost.ut`
+module among the executables. On Clang it compiles UT's `boost/ut.cppm`.
+On MSVC, the [module interface](../../tests/ut-msvc.cppm) uses UT 2.3.1's
+`BOOST_UT_CXX_MODULES` exports with the required UCRT declarations and
+global attachment for inline variables. This avoids the unresolved `skip`
+symbol without changing the fetched sources. No test case includes UT's
+header directly.
+
+Example registration after resolving the module target:
 
 ```cmake
-if(NOT TARGET Boost::ut)
-    include(FetchContent)
-    FetchContent_Declare(ut
-        GIT_REPOSITORY https://github.com/boost-ext/ut.git
-        GIT_TAG f923e6fe4b7542d75e0c4ee54ad0af6a5382a87c # v2.3.1
-        EXCLUDE_FROM_ALL
-    )
-    FetchContent_MakeAvailable(ut)
-endif()
-
-add_executable(ssc_x509_test X509.Test.cpp)
-target_link_libraries(ssc_x509_test PRIVATE ssc::x509 Boost::ut)
-add_test(NAME ssc.x509 COMMAND ssc_x509_test)
+add_executable(ssc_crypto_test Crypto.Test.cpp)
+target_link_libraries(ssc_crypto_test PRIVATE ssc::crypto ${ssc_ut})
+add_test(NAME ssc.crypto COMMAND ssc_crypto_test)
 ```
 
-Use `<boost/ut.hpp>` for the portable test runner even when testing SSC
-imports. This does not require building the test framework's own module.
-When `SSC_BUILD_MODULES` is enabled, also exercise `ssc::x509_modules` in
-an importing test target with scanning enabled. Do not import and include
-the same SSC component in one translation unit. Keep `Boost::ut` private to test
-executables and out of the install/export graph. If a parent explicitly
-enables SSC tests, it must enable testing at its own top level for discovery.
+Tests require C++23 standard library module support independently of
+`SSC_USE_IMPORT_STD` and `SSC_BUILD_MODULES`. Those options control SSC's
+own sources, not UT. Neither UT nor its module requirements are installed.
+If a parent enables SSC tests, it must enable standard module discovery
+before `project()` and enable testing at its top level.
 
-Proposed standalone test workflow using CMake 3.28+ and Ninja from the SSC root:
+Standalone test workflow with a compatible CMake 3.30+ and Ninja toolchain:
 
 ```powershell
 cmake -S . -B build -G Ninja -DSSC_BUILD_TESTS=ON
@@ -143,7 +147,7 @@ ctest --test-dir build --output-on-failure --no-tests=error
 ```
 
 The first test configure needs Git and network access unless the parent
-supplies `Boost::ut` or `FETCHCONTENT_SOURCE_DIR_UT` points to a local
+supplies a UT target or `FETCHCONTENT_SOURCE_DIR_UT` points to a local
 checkout of the pinned release.
 
 **Acceptance:** Configure installed and embedded consumers with tests off

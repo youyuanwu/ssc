@@ -7,7 +7,7 @@ This matrix tracks the certificate-centric subset of
 and related OpenSF operations. It maps behavior, not binary compatibility or
 one-to-one class names. Source names refer to the [OpenSF baseline](opensf.md).
 
-**Current state: design only. No SSC API is marked supported.** `Planned`
+**Current state: core and digest operations implemented.** `Planned`
 means specified, `Deferred` means a later extension, and `Excluded` means
 intentionally outside SSC. Change a row to `Supported` only with links to
 passing tests and the tested providers. Split a row if provider support differs.
@@ -49,8 +49,9 @@ passing tests and the tested providers. Split a row if provider support differs.
 
 | .NET reference | OpenSF counterpart or use | SSC contract | Status |
 | --- | --- | --- | --- |
-| `CryptographicOperations`, `RandomNumberGenerator` | `SecureString`, `secure_erase`, `GenerateRandomString` | [Secret buffers, comparison and random bytes](core.md) | Planned |
-| `SHA256`, `HMACSHA256`, `RSA`, `ECDsa` | `ComputeHash`, `ComputeHmac`, key operations | [Provider-backed primitives](crypto.md) | Planned |
+| `CryptographicOperations`, `RandomNumberGenerator` | `SecureString`, `secure_erase`, `GenerateRandomString` | [Secret buffers, comparison and random bytes](core.md) | Supported: [Windows and Linux](../../tests/Core.Test.cpp) |
+| `SHA256`, `SHA384`, `SHA512`, `HMACSHA256` | `ComputeHash`, `ComputeHmac` | [Provider-backed digests and MACs](crypto.md) | Supported: [OpenSSL and CNG](../../tests/Crypto.Test.cpp) |
+| `RSA`, `ECDsa` | Key operations | [Asymmetric keys](crypto.md) | Planned |
 | `EnvelopedCms`, `SignedCms` | `EncryptText`, `DecryptText`, `SignMessage` | [Binary CMS operations](cms.md); SF handles text encoding | Planned |
 | `PemEncoding` | PEM certificate and key loading | [Labeled PEM blocks](encoding.md) | Planned |
 | `System.Formats.Asn1` | No standalone requirement | General-purpose ASN.1 reader/writer | Deferred |

@@ -1,0 +1,52 @@
+if(NOT ssc_std_available)
+    message(FATAL_ERROR "SSC tests import boost.ut, which re-exports std. Use a fresh Ninja build with C++23 import std support or disable SSC_BUILD_TESTS.")
+endif()
+
+set(CMAKE_CXX_SCAN_FOR_MODULES ON)
+set(CMAKE_CXX_MODULE_STD ON)
+
+if(TARGET Boost::ut_module)
+    set(ssc_ut Boost::ut_module)
+elseif(TARGET Boost::ut)
+    get_target_property(ut_includes Boost::ut INTERFACE_INCLUDE_DIRECTORIES)
+    list(TRANSFORM ut_includes REPLACE "^\\$<BUILD_INTERFACE:(.*)>$" "\\1")
+    find_path(ut_include_dir boost/ut.cppm PATHS ${ut_includes} NO_DEFAULT_PATH NO_CACHE REQUIRED)
+else()
+    include(FetchContent)
+    FetchContent_Declare(ut
+        GIT_REPOSITORY https://github.com/boost-ext/ut.git
+        GIT_TAG f923e6fe4b7542d75e0c4ee54ad0af6a5382a87c # v2.3.1
+        SOURCE_SUBDIR include
+    )
+    FetchContent_MakeAvailable(ut)
+    set(ut_include_dir "${ut_SOURCE_DIR}/include")
+endif()
+
+if(NOT TARGET Boost::ut_module)
+    # Build one boost.ut interface for all test executables.
+    add_library(ssc_ut_module STATIC)
+    target_include_directories(ssc_ut_module PRIVATE "${ut_include_dir}")
+    if(MSVC)
+        target_sources(ssc_ut_module PUBLIC FILE_SET CXX_MODULES FILES ut-msvc.cppm)
+    else()
+        target_sources(ssc_ut_module PUBLIC FILE_SET CXX_MODULES
+            BASE_DIRS "${ut_include_dir}" FILES "${ut_include_dir}/boost/ut.cppm")
+    endif()
+    set(ssc_ut ssc_ut_module)
+endif()
+
+add_executable(ssc_core_test Core.Test.cpp)
+target_link_libraries(ssc_core_test PRIVATE ssc::core ${ssc_ut})
+add_test(NAME ssc.core COMMAND ssc_core_test)
+
+add_executable(ssc_crypto_test Crypto.Test.cpp)
+target_link_libraries(ssc_crypto_test PRIVATE ssc::crypto ${ssc_ut})
+target_compile_definitions(ssc_crypto_test PRIVATE
+    TEST_CNG=$<BOOL:${SSC_ENABLE_CNG}> TEST_OPENSSL=$<BOOL:${SSC_ENABLE_OPENSSL}>)
+add_test(NAME ssc.crypto COMMAND ssc_crypto_test)
+
+if(SSC_BUILD_MODULES)
+    add_executable(ssc_mixed_test Mixed.Test.cpp consumer/header.cpp consumer/module.cpp)
+    target_link_libraries(ssc_mixed_test PRIVATE ssc::crypto_modules ${ssc_ut})
+    add_test(NAME ssc.mixed COMMAND ssc_mixed_test)
+endif()

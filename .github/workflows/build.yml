@@ -1,0 +1,46 @@
+name: Build and test
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2025, preset: windows-dev, config: Debug, import_std: 'ON' }
+          - { os: windows-2025, preset: windows-cng, config: Release, import_std: 'ON' }
+          - { os: windows-2025, preset: windows-openssl, config: Release, import_std: 'OFF' }
+          - { os: ubuntu-24.04, preset: linux-dev, config: Debug, import_std: 'OFF' }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Clang module dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build clang-20 clang-tools-20 libc++-20-dev libc++abi-20-dev libssl-dev
+          echo "/usr/lib/llvm-20/bin" >> "$GITHUB_PATH"
+          echo "CXX=clang++" >> "$GITHUB_ENV"
+          echo "CXXFLAGS=-stdlib=libc++" >> "$GITHUB_ENV"
+      - name: Test SSC and installed package
+        shell: pwsh
+        run: |
+          if ($IsWindows) {
+              $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+              $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+              & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          }
+          $PSNativeCommandUseErrorActionPreference = $true
+          $dir = "build/${{ matrix.preset }}"
+          $prefix = Join-Path $PWD 'build/install'
+          cmake --preset ${{ matrix.preset }} -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DSSC_USE_IMPORT_STD=${{ matrix.import_std }}
+          cmake --build $dir --parallel 2
+          ctest --test-dir $dir --output-on-failure --no-tests=error
+          cmake --install $dir --prefix $prefix
+          cmake -G Ninja -S tests/consumer -B build/consumer "-DCMAKE_PREFIX_PATH=$prefix" -DCMAKE_BUILD_TYPE=${{ matrix.config }}
+          cmake --build build/consumer --parallel 2
+          ctest --test-dir build/consumer --output-on-failure --no-tests=error

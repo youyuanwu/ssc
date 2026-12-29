@@ -1,0 +1,20 @@
+#ifdef USE_MIXED
+bool mixed_round_trip();
+int main() { return mixed_round_trip() ? 0 : 1; }
+#else
+#ifdef USE_MODULES
+import ssc.crypto;
+#else
+#include <ssc/crypto.hpp>
+#endif
+
+int main()
+{
+    auto ctx = ssc::provider_context::create();
+    if (!ctx) return 1;
+    auto value = ssc::crypto::hash(*ctx, ssc::crypto::hash_algorithm::sha256, {});
+    if (!value || value->value.size() != 32) return 2;
+    ssc::secure_buffer buffer(32);
+    return ssc::random::fill(buffer.bytes()) ? 0 : 3;
+}
+#endif

@@ -11,7 +11,7 @@ type identity, object ownership or error handling.
 ## Consumer example
 
 An importing translation unit includes the standard facilities it names.
-SSC does not require `import std;`, header units or a precompiled header.
+Consumers do not require `import std;`, header units or a precompiled header.
 
 ```cpp
 #include <filesystem>
@@ -84,6 +84,24 @@ including their own headers. Keep provider-specific includes and private
 types out of the public dependency graph. Provider build flags must not
 change exported class layout or inline behavior between consumers.
 
+## Private implementation units
+
+The compiled `ssc_crypto` target owns `ssc.crypto.backend` as a **private**
+`CXX_MODULES` file set. Its [interface](../../src/backend.cppm) exposes
+factory declarations to the dispatcher, not to consumers. The hash state
+forward-declared by the public header stays in the global module. The
+[OpenSSL](../../src/openssl/evp.cpp) and [CNG](../../src/windows/cng.cpp)
+sources put SDK headers in the global module fragment and define the
+factories after `module ssc.crypto.backend;`. These files are ordinary
+scanned sources, not additional interface file sets.
+
+Use `CXX_MODULE_STD` on `ssc_crypto` when `SSC_USE_IMPORT_STD` is enabled.
+The provider units then import the standard library directly. With that
+option off they use standard headers. When modules are disabled entirely,
+the dispatcher and providers include the same internal factory declarations
+without a module attachment. The private interface, its BMI and the CMake
+standard-library target are not public package dependencies.
+
 ## Building and installing
 
 See [CMake consumption and tests](cmake.md) for installed and embedded
@@ -115,7 +133,7 @@ The proposed package has two layers:
 
 1. Install the compiled component libraries, their `HEADERS` file sets and
    ordinary exported targets. Propagate `cxx_std_23`, include directories and
-   link requirements. These targets contain no `CXX_MODULES` file set.
+   link requirements. Do not export private `CXX_MODULES` file sets.
 2. With module support enabled, install the `.cppm` sources and a package
    helper. Requesting `COMPONENTS modules` creates local module targets for
    one compatible build profile, with `ssc::<component>_modules` aliases. Register each interface

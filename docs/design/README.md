@@ -1,7 +1,8 @@
 # SSC design
 
-**Status: proposal.** These documents describe a planned C++23 library. The
-modules, headers, CMake targets and examples are proposals, not shipped interfaces.
+**Status: in development.** See the [library README](../../README.md) for
+the implemented core and digest APIs. These documents also describe planned
+features; X.509, CMS and TLS examples are not yet available.
 
 SSC gives applications a portable way to work with certificates and the keys
 behind them. A service should be able to load a PFX, find a renewal, validate

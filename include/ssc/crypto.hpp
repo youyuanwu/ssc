@@ -1,0 +1,57 @@
+#pragma once
+
+#include <ssc/core.hpp>
+#include <memory>
+
+namespace ssc {
+
+enum class provider { openssl, cng };
+
+class provider_context {
+public:
+    [[nodiscard]] static bool available(provider choice) noexcept;
+    [[nodiscard]] static result<provider_context> create() noexcept;
+    [[nodiscard]] static result<provider_context> create(provider choice) noexcept;
+    [[nodiscard]] provider selected_provider() const noexcept { return choice_; }
+
+private:
+    explicit provider_context(provider choice) noexcept : choice_(choice) {}
+    provider choice_;
+};
+
+namespace crypto {
+
+enum class hash_algorithm { sha256, sha384, sha512 };
+
+struct digest {
+    hash_algorithm algorithm;
+    bytes value;
+    bool operator==(const digest&) const = default;
+};
+
+namespace detail { struct hash_state; }
+
+class hasher {
+public:
+    [[nodiscard]] static result<hasher> create(hash_algorithm algorithm);
+    [[nodiscard]] static result<hasher> create(const provider_context& ctx, hash_algorithm algorithm);
+    hasher(hasher&&) noexcept;
+    hasher& operator=(hasher&&) noexcept;
+    ~hasher();
+
+    [[nodiscard]] result<void> update(byte_view input);
+    [[nodiscard]] result<digest> finish();
+
+private:
+    hasher(hash_algorithm algorithm, std::unique_ptr<detail::hash_state> state);
+    hash_algorithm algorithm_;
+    std::unique_ptr<detail::hash_state> state_;
+};
+
+[[nodiscard]] result<digest> hash(hash_algorithm algorithm, byte_view input);
+[[nodiscard]] result<digest> hash(const provider_context& ctx, hash_algorithm algorithm, byte_view input);
+[[nodiscard]] result<bytes> hmac_sha256(byte_view key, byte_view input);
+[[nodiscard]] result<bytes> hmac_sha256(const provider_context& ctx, byte_view key, byte_view input);
+
+}
+}
