@@ -38,7 +38,7 @@ import a key. See [certificate limits and ownership](docs/design/x509.md).
 
 ## Windows development
 
-Use an x64 Visual Studio developer shell with MSVC, CMake 3.28+ and Ninja
+Use an x64 Visual Studio developer shell with MSVC, CMake 3.30+ and Ninja
 1.11+. `windows-dev` enables CNG and system OpenSSL (3 or newer). Use
 `windows-cng` for a build without OpenSSL or `windows-openssl` for OpenSSL
 only. Ensure the OpenSSL runtime DLL is visible to the loader.
@@ -62,24 +62,26 @@ dependency when neither `Boost::ut_module` nor `Boost::ut` is supplied.
 For offline builds point `FETCHCONTENT_SOURCE_DIR_UT` at a local checkout.
 Without a preset, tests are off by default.
 
-## Building the provider implementation
+## Building the implementation
 
-With `SSC_BUILD_MODULES=ON` (default), the OpenSSL and CNG sources are
-implementation units of private `ssc.crypto.backend` and `ssc.x509.backend`
-modules. The Windows X.509 backend uses Crypt32. On Ninja
-builds, SSC enables `import std;` when CMake reports C++23 standard library
-module support. To require it on MSVC, configure a fresh build:
+With `SSC_BUILD_MODULES=ON` (default), core, crypto and X.509 import `std`
+and their public APIs internally. Private modules handle random filling,
+DER parsing and the OpenSSL, CNG and Crypt32 backends. This requires
+CMake 3.30+, Ninja and a C++23 toolchain with `import std;` support.
+Configuration fails if that support is missing. When using `add_subdirectory`,
+enable [standard module discovery](cmake/ImportStd.cmake) before the parent's
+first C++ `project()` call.
+
+For a traditional build with CMake 3.28+ and no module support, disable
+both SSC modules and the module-based tests:
 
 ```powershell
-cmake --fresh --preset windows-dev -DSSC_USE_IMPORT_STD=ON
+cmake -S . -B build\headers -G Ninja -DSSC_BUILD_MODULES=OFF -DSSC_BUILD_TESTS=OFF
 ```
 
-CMake 3.30 through 4.4 gate this feature before compiler discovery. When
-using `add_subdirectory`, the parent must enable the gate before its first
-C++ `project()` call. `SSC_USE_IMPORT_STD=OFF` keeps the module implementation
-units but uses standard headers. `SSC_BUILD_MODULES=OFF` builds ordinary
-translation units instead. Neither installed consumption path below needs
-`import std;` or the private backend interface.
+The public interfaces wrap the same headers used by non-module consumers.
+Neither installed consumption path below requires `import std;` or private
+modules.
 
 ## Consume the installed package
 

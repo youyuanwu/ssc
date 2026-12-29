@@ -2,22 +2,18 @@
 module;
 #else
 #include "../backend.hpp"
-#endif
-
-#include <openssl/err.h>
-#include <openssl/evp.h>
-#ifndef SSC_USE_IMPORT_STD
 #include <cstddef>
 #include <expected>
 #include <memory>
 #include <string_view>
 #endif
 
+#include <openssl/err.h>
+#include <openssl/evp.h>
+
 #ifdef SSC_BUILD_MODULES
 module ssc.crypto.backend;
-#ifdef SSC_USE_IMPORT_STD
 import std;
-#endif
 #endif
 
 namespace ssc::crypto::detail {

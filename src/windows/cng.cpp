@@ -2,12 +2,6 @@
 module;
 #else
 #include "../backend.hpp"
-#endif
-
-#define NOMINMAX
-#include <windows.h>
-#include <bcrypt.h>
-#ifndef SSC_USE_IMPORT_STD
 #include <algorithm>
 #include <cstddef>
 #include <expected>
@@ -16,11 +10,13 @@ module;
 #include <string_view>
 #endif
 
+#define NOMINMAX
+#include <windows.h>
+#include <bcrypt.h>
+
 #ifdef SSC_BUILD_MODULES
 module ssc.crypto.backend;
-#ifdef SSC_USE_IMPORT_STD
 import std;
-#endif
 #endif
 
 namespace ssc::crypto::detail {

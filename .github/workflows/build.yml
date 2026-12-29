@@ -11,10 +11,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-2025, preset: windows-dev, config: Debug, import_std: 'ON' }
-          - { os: windows-2025, preset: windows-cng, config: Release, import_std: 'ON' }
-          - { os: windows-2025, preset: windows-openssl, config: Release, import_std: 'OFF' }
-          - { os: ubuntu-24.04, preset: linux-dev, config: Debug, import_std: 'OFF' }
+          - { os: windows-2025, preset: windows-dev, config: Debug, modules: 'ON' }
+          - { os: windows-2025, preset: windows-cng, config: Release, modules: 'ON' }
+          - { os: windows-2025, preset: windows-openssl, config: Release, modules: 'OFF' }
+          - { os: ubuntu-24.04, preset: linux-dev, config: Debug, modules: 'ON' }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -37,10 +37,10 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           $dir = "build/${{ matrix.preset }}"
           $prefix = Join-Path $PWD 'build/install'
-          cmake --preset ${{ matrix.preset }} -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DSSC_USE_IMPORT_STD=${{ matrix.import_std }}
+          cmake --preset ${{ matrix.preset }} -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DSSC_BUILD_MODULES=${{ matrix.modules }}
           cmake --build $dir --parallel 2
           ctest --test-dir $dir --output-on-failure --no-tests=error
           cmake --install $dir --prefix $prefix
-          cmake -G Ninja -S tests/consumer -B build/consumer "-DCMAKE_PREFIX_PATH=$prefix" -DCMAKE_BUILD_TYPE=${{ matrix.config }}
+          cmake -G Ninja -S tests/consumer -B build/consumer "-DCMAKE_PREFIX_PATH=$prefix" -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DUSE_MODULES=${{ matrix.modules }}
           cmake --build build/consumer --parallel 2
           ctest --test-dir build/consumer --output-on-failure --no-tests=error

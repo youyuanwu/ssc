@@ -43,7 +43,17 @@ or `ssc::crypto` with `ssc::x509`. Both include their crypto dependencies.
 ## From a Git submodule
 
 OpenSF can use the checkout under `third_party/ssc` instead of installing
-SSC. From the parent project, before linking any consumers:
+SSC. For a module build, enable standard module discovery before the parent
+first enables C++. For example:
+
+```cmake
+cmake_minimum_required(VERSION 3.30)
+set(CMAKE_CXX_EXTENSIONS OFF)
+include(third_party/ssc/cmake/ImportStd.cmake)
+project(my_project LANGUAGES CXX)
+```
+
+After defining the consumer target:
 
 ```cmake
 set(SSC_BUILD_MODULES ON)
@@ -58,12 +68,13 @@ Here `my_service` is an existing target. For headers only, set
 `SSC_BUILD_MODULES` to `OFF`, link `ssc::crypto` and omit the scanning line.
 Do not also call `find_package(ssc)` for an in-tree dependency.
 
-`SSC_USE_IMPORT_STD` controls the private [module implementation units](modules.md),
-not the application's imports. On a fresh Ninja configuration, its default
-is `ON` if `23 IN_LIST CMAKE_CXX_COMPILER_IMPORT_STD`, otherwise `OFF`.
-Requesting `ON` with modules enabled but without toolchain support fails
-configuration. The standalone [gate helper](../../cmake/ImportStd.cmake)
-runs before `project()`; embedded builds use the parent's C++ discovery.
+`SSC_BUILD_MODULES=ON` (default) always uses `import std;` throughout the
+[SSC implementation](modules.md). Building SSC this way requires CMake
+3.30+, Ninja and `23 IN_LIST CMAKE_CXX_COMPILER_IMPORT_STD`; configuration
+fails rather than silently falling back. Standalone builds load the
+[gate helper](../../cmake/ImportStd.cmake) automatically. With both
+`SSC_BUILD_MODULES` and `SSC_BUILD_TESTS` off, omit the gate and use
+CMake 3.28+ with a C++23 compiler. The library is compiled in both modes.
 Reconfigure with `--fresh` when changing the experimental gate or toolchain.
 
 Set `SSC_ENABLE_OPENSSL` and `SSC_ENABLE_CNG` **before** adding the source
@@ -135,9 +146,8 @@ target_link_libraries(ssc_crypto_test PRIVATE ssc::crypto ${ssc_ut})
 add_test(NAME ssc.crypto COMMAND ssc_crypto_test)
 ```
 
-Tests require C++23 standard library module support independently of
-`SSC_USE_IMPORT_STD` and `SSC_BUILD_MODULES`. Those options control SSC's
-own sources, not UT. Neither UT nor its module requirements are installed.
+Tests require C++23 standard library module support even when
+`SSC_BUILD_MODULES=OFF`. Neither UT nor its module requirements are installed.
 If a parent enables SSC tests, it must enable standard module discovery
 before `project()` and enable testing at its top level.
 

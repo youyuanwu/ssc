@@ -1,10 +1,11 @@
-#include <ssc/crypto.hpp>
-#include <utility>
-
 #ifdef SSC_BUILD_MODULES
+import std;
+import ssc.crypto;
 import ssc.crypto.backend;
 #else
+#include <ssc/crypto.hpp>
 #include "backend.hpp"
+#include <utility>
 #endif
 
 namespace ssc {

@@ -1,6 +1,8 @@
 #pragma once
 
+#ifndef SSC_BUILD_MODULES
 #include <ssc/core.hpp>
+#endif
 
 namespace ssc::detail {
 

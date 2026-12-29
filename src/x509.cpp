@@ -1,13 +1,15 @@
+#ifdef SSC_BUILD_MODULES
+import std;
+import ssc.x509;
+import ssc.x509.der;
+import ssc.x509.backend;
+#else
 #include <ssc/x509.hpp>
 #include "der.hpp"
+#include "x509_backend.hpp"
 #include <algorithm>
 #include <array>
 #include <fstream>
-
-#ifdef SSC_BUILD_MODULES
-import ssc.x509.backend;
-#else
-#include "x509_backend.hpp"
 #endif
 
 namespace ssc::x509 {

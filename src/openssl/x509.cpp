@@ -2,20 +2,16 @@
 module;
 #else
 #include "../x509_backend.hpp"
-#endif
-
-#include <openssl/err.h>
-#include <openssl/x509.h>
-#ifndef SSC_USE_IMPORT_STD
 #include <expected>
 #include <memory>
 #endif
 
+#include <openssl/err.h>
+#include <openssl/x509.h>
+
 #ifdef SSC_BUILD_MODULES
 module ssc.x509.backend;
-#ifdef SSC_USE_IMPORT_STD
 import std;
-#endif
 #endif
 
 namespace ssc::x509::detail {

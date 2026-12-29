@@ -2,22 +2,18 @@
 module;
 #else
 #include "../x509_backend.hpp"
+#include <expected>
+#include <memory>
 #endif
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
 #include <wincrypt.h>
-#ifndef SSC_USE_IMPORT_STD
-#include <expected>
-#include <memory>
-#endif
 
 #ifdef SSC_BUILD_MODULES
 module ssc.x509.backend;
-#ifdef SSC_USE_IMPORT_STD
 import std;
-#endif
 #endif
 
 namespace ssc::x509::detail {

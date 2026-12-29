@@ -1,7 +1,3 @@
-if(NOT ssc_std_available)
-    message(FATAL_ERROR "SSC tests import boost.ut, which re-exports std. Use a fresh Ninja build with C++23 import std support or disable SSC_BUILD_TESTS.")
-endif()
-
 set(CMAKE_CXX_SCAN_FOR_MODULES ON)
 set(CMAKE_CXX_MODULE_STD ON)
 

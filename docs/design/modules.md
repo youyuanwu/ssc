@@ -79,43 +79,44 @@ overloads, aliases, operators and templates, not implementation details.
 The [core](core.md) module also exports names in `ssc` itself, not a new
 `ssc::core` namespace.
 
-Define public non-inline functions once in ordinary component `.cpp` files
-including their own headers. Keep provider-specific includes and private
-types out of the public dependency graph. Provider build flags must not
-change exported class layout or inline behavior between consumers.
+Define public non-inline functions once in ordinary component `.cpp` files.
+They import their own public module in module builds and include its header
+otherwise. Do not attach these definitions to a named module: they implement
+global-module declarations shared with header consumers. Provider build
+flags must not change exported class layout or inline behavior.
 
 ## Private implementation units
 
-The compiled `ssc_crypto` target owns `ssc.crypto.backend` as a **private**
-`CXX_MODULES` file set. Its [interface](../../src/backend.cppm) exposes
-factory declarations to the dispatcher, not to consumers. The hash state
-forward-declared by the public header stays in the global module. The
-[OpenSSL](../../src/openssl/evp.cpp) and [CNG](../../src/windows/cng.cpp)
-sources put SDK headers in the global module fragment and define the
-factories after `module ssc.crypto.backend;`. These files are ordinary
-scanned sources, not additional interface file sets.
+Each component owns a **private** `CXX_MODULES` file set:
 
-The `ssc_x509` target follows the same pattern with
-[`ssc.x509.backend`](../../src/x509_backend.cppm) and implementation units
-for [OpenSSL](../../src/openssl/x509.cpp) and [Crypt32](../../src/windows/crypt32.cpp).
-Use `CXX_MODULE_STD` on both targets when `SSC_USE_IMPORT_STD` is enabled.
-The provider units then import the standard library directly. With that
-option off they use standard headers. When modules are disabled entirely,
-the dispatcher and providers include the same internal factory declarations
-without a module attachment. The private interface, its BMI and the CMake
-standard-library target are not public package dependencies.
+| Target | Private module | Purpose |
+| --- | --- | --- |
+| `ssc_core` | [`ssc.core.random`](../../src/random.cppm) | Random-fill loop shared with the failure-injection test |
+| `ssc_crypto` | [`ssc.crypto.backend`](../../src/backend.cppm) | Hash state and OpenSSL/CNG factories |
+| `ssc_x509` | [`ssc.x509.backend`](../../src/x509_backend.cppm) | OpenSSL/Crypt32 certificate factories |
+| `ssc_x509` | [`ssc.x509.der`](../../src/der.cppm) | DER reader used by certificate and extension decoding |
+
+The DER and provider `.cpp` files are named module implementation units.
+Put SDK headers in their global module fragments. The crypto backend uses
+`extern "C++"` for the hash state so its definition matches the public
+header's global forward declaration.
+
+With `SSC_BUILD_MODULES=ON`, all three implementation targets enable
+`CXX_MODULE_STD` and import `std`. With it off, they use standard headers
+and the same internal declarations without module attachment. Neither the
+private interfaces nor the CMake standard-library target are public package
+dependencies.
 
 ## Building and installing
 
 See [CMake consumption and tests](cmake.md) for installed and embedded
 examples. Both expose the same targets, with no test dependencies exported.
 
-Use CMake 3.28 or newer with a
-[module-capable compiler and generator](https://cmake.org/cmake/help/latest/manual/cmake-cxxmodules.7.html)
-for the module path. Target Linux Clang with Ninja and Windows MSVC with
-Ninja or Visual Studio. Check C++23 library support independently of module
-scanning. Build module consumers by default in SSC's own supported builds;
-allow `SSC_BUILD_MODULES=OFF` for builds that only need the header path.
+Building SSC modules requires CMake 3.30+, Ninja and C++23 `import std;`
+support, for example Clang with libc++ on Linux or MSVC on Windows.
+Consuming installed public modules only needs CMake 3.28+ with a
+[module-capable compiler and generator](https://cmake.org/cmake/help/latest/manual/cmake-cxxmodules.7.html).
+Building SSC without modules or tests also works with CMake 3.28+.
 
 **Module consumer** (after defining `app`):
 
@@ -132,7 +133,13 @@ find_package(ssc CONFIG REQUIRED)
 target_link_libraries(app PRIVATE ssc::x509)
 ```
 
-The proposed package has two layers:
+In the source tree, [the module helper](../../cmake/sscModules.cmake) builds
+each public interface once as an object library before its implementation.
+The implementation archives those objects through a build-local dependency.
+The `ssc::<component>_modules` targets expose the interface and compiled
+component together without creating a circular build dependency.
+
+The installed package has two layers:
 
 1. Install the compiled component libraries, their `HEADERS` file sets and
    ordinary exported targets. Propagate `cxx_std_23`, include directories and
@@ -142,7 +149,7 @@ The proposed package has two layers:
    one compatible build profile, with `ssc::<component>_modules` aliases. Register each interface
    as a `PUBLIC FILE_SET CXX_MODULES` on a real library target. Link that
    target publicly to its component library and the module targets it
-   re-exports. Use the same target graph for in-tree and installed consumers.
+   re-exports. Keep the same consumer-facing aliases as the in-tree build.
    Build only the module targets required by the consumer.
 
 This compiles the interface units with the consumer's toolchain rather than

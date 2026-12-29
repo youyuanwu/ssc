@@ -1,6 +1,8 @@
 #pragma once
 
+#ifndef SSC_BUILD_MODULES
 #include <ssc/x509.hpp>
+#endif
 
 namespace ssc::x509::der {
 

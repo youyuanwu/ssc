@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.28)
 set(CMAKE_CXX_EXTENSIONS OFF)
-option(SSC_BUILD_MODULES "Build SSC modules and install public interfaces" ON)
+option(SSC_BUILD_MODULES "Build SSC modules with import std and install public interfaces" ON)
 option(SSC_BUILD_TESTS "Build SSC unit tests" OFF)
 if((SSC_BUILD_MODULES OR SSC_BUILD_TESTS) AND NOT CMAKE_CXX_COMPILER_LOADED)
     include(cmake/ImportStd.cmake)
@@ -29,10 +29,13 @@ set(CMAKE_CXX_MODULE_STD OFF)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-if(23 IN_LIST CMAKE_CXX_COMPILER_IMPORT_STD AND CMAKE_GENERATOR MATCHES "^Ninja")
-    set(ssc_std_available ON)
-else()
-    set(ssc_std_available OFF)
+if((SSC_BUILD_MODULES OR SSC_BUILD_TESTS) AND
+   (CMAKE_VERSION VERSION_LESS 3.30 OR NOT CMAKE_GENERATOR MATCHES "^Ninja" OR
+    NOT 23 IN_LIST CMAKE_CXX_COMPILER_IMPORT_STD))
+    message(FATAL_ERROR
+        "SSC modules and bext-ut tests require CMake 3.30+, Ninja and C++23 import std support. "
+        "Enable standard module discovery before the first project() call and configure a fresh build, "
+        "or set SSC_BUILD_MODULES=OFF and SSC_BUILD_TESTS=OFF to build without modules.")
 endif()
 
 foreach(component IN ITEMS core crypto x509)
@@ -42,6 +45,10 @@ foreach(component IN ITEMS core crypto x509)
     target_compile_features(ssc_${component} PUBLIC cxx_std_23)
     target_sources(ssc_${component} PUBLIC FILE_SET HEADERS
         BASE_DIRS include FILES include/ssc/${component}.hpp)
+    if(SSC_BUILD_MODULES)
+        set_target_properties(ssc_${component} PROPERTIES CXX_SCAN_FOR_MODULES ON CXX_MODULE_STD ON)
+        target_compile_definitions(ssc_${component} PRIVATE SSC_BUILD_MODULES)
+    endif()
 endforeach()
 
 target_sources(ssc_core PRIVATE src/core.cpp)
@@ -54,22 +61,14 @@ target_link_libraries(ssc_crypto PUBLIC ssc::core)
 target_sources(ssc_x509 PRIVATE src/x509.cpp src/der.cpp src/extensions.cpp)
 target_link_libraries(ssc_x509 PUBLIC ssc::crypto)
 if(SSC_BUILD_MODULES)
+    include(cmake/sscModules.cmake)
+    ssc_add_modules("${CMAKE_CURRENT_SOURCE_DIR}/modules")
+    target_sources(ssc_core PRIVATE FILE_SET CXX_MODULES
+        BASE_DIRS src FILES src/random.cppm)
     target_sources(ssc_crypto PRIVATE FILE_SET CXX_MODULES
         BASE_DIRS src FILES src/backend.cppm)
     target_sources(ssc_x509 PRIVATE FILE_SET CXX_MODULES
-        BASE_DIRS src FILES src/x509_backend.cppm)
-    set_property(TARGET ssc_crypto ssc_x509 PROPERTY CXX_SCAN_FOR_MODULES ON)
-    set_property(TARGET ssc_crypto ssc_x509 APPEND PROPERTY COMPILE_DEFINITIONS SSC_BUILD_MODULES)
-
-    option(SSC_USE_IMPORT_STD "Use import std in SSC module implementation units" ${ssc_std_available})
-    if(SSC_USE_IMPORT_STD)
-        if(NOT ssc_std_available)
-            message(FATAL_ERROR "SSC_USE_IMPORT_STD requires C++23 import std support and Ninja. Configure a fresh build with a compatible toolchain or set SSC_USE_IMPORT_STD=OFF.")
-        endif()
-        set_property(TARGET ssc_crypto ssc_x509 PROPERTY CXX_MODULE_STD ON)
-        set_property(TARGET ssc_crypto ssc_x509 APPEND PROPERTY COMPILE_DEFINITIONS SSC_USE_IMPORT_STD)
-    endif()
-    message(STATUS "SSC provider implementation units: import std = ${SSC_USE_IMPORT_STD}")
+        BASE_DIRS src FILES src/x509_backend.cppm src/der.cppm)
 endif()
 if(SSC_ENABLE_CNG)
     target_sources(ssc_crypto PRIVATE src/windows/cng.cpp)
@@ -101,8 +100,6 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/sscConfig.cmake" cmake/CheckOpenSSL.c
 install(FILES LICENSE DESTINATION "${CMAKE_INSTALL_DATADIR}/ssc")
 
 if(SSC_BUILD_MODULES)
-    include(cmake/sscModules.cmake)
-    ssc_add_modules("${CMAKE_CURRENT_SOURCE_DIR}/modules")
     install(FILES cmake/sscModules.cmake DESTINATION "${ssc_package_dir}")
     install(FILES modules/core.cppm modules/crypto.cppm modules/x509.cppm DESTINATION "${ssc_package_dir}/modules")
 endif()

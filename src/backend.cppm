@@ -1,24 +1,10 @@
-module;
-#include "hash_state.hpp"
-
 export module ssc.crypto.backend;
+import std;
+export import ssc.crypto;
 
-// Implementation units need these global types, not the full public headers.
-export namespace ssc {
-    using ::ssc::byte_view;
-    using ::ssc::bytes;
-    using ::ssc::errc;
-    using ::ssc::error;
-    using ::ssc::error_source;
-    using ::ssc::result;
-
-    namespace crypto {
-        using ::ssc::crypto::hash_algorithm;
-        namespace detail {
-            using ::ssc::crypto::detail::hash_state;
-            using ::ssc::crypto::detail::state_ptr;
-        }
-    }
+// Match the global-module forward declaration held by hasher.
+export extern "C++" {
+#include "hash_state.hpp"
 }
 
 export {

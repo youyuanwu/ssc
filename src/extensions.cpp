@@ -1,6 +1,12 @@
+#ifdef SSC_BUILD_MODULES
+import std;
+import ssc.x509;
+import ssc.x509.der;
+#else
 #include "der.hpp"
 #include <algorithm>
 #include <bit>
+#endif
 
 namespace ssc::x509 {
 
