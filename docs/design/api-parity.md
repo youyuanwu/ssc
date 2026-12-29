@@ -1,0 +1,60 @@
+# API parity and implementation checklist
+
+[Design index](README.md) | [Interoperability tests](interop.md) | [OpenSF adapter](opensf.md)
+
+This matrix tracks the certificate-centric subset of
+[.NET X509Certificates](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.x509certificates?view=net-11.0)
+and related OpenSF operations. It maps behavior, not binary compatibility or
+one-to-one class names. Source names refer to the [OpenSF baseline](opensf.md).
+
+**Current state: design only. No SSC API is marked supported.** `Planned`
+means specified, `Deferred` means a later extension, and `Excluded` means
+intentionally outside SSC. Change a row to `Supported` only with links to
+passing tests and the tested providers. Split a row if provider support differs.
+
+## Certificates, keys and stores
+
+| .NET reference | OpenSF counterpart or use | SSC contract | Status |
+| --- | --- | --- | --- |
+| `X509Certificate2`, `X509CertificateLoader` | `CryptoUtility::GetCertificate`, `LinuxCryptUtil::LoadCertificate` | [Immutable certificate and explicit loaders](x509.md) | Planned |
+| `CopyWithPrivateKey`, key accessors | `CryptoUtility::CreateCertFromKey`, `ReadPrivateKey` | [Attach a matching opaque key](keys.md) without replacing the source | Planned |
+| `X509KeyStorageFlags` | Key container and machine/user selection | [Separate persistence, location and export options](keys.md) | Planned |
+| `Pkcs12LoaderLimits`, PFX export | `CertStore::PFXExport`, `CertificateManager::SaveAsPFX` | [Bounded import and explicit encrypted export](encoding.md) | Planned |
+| `ImportFromPem`, `ExportPkcs8PrivateKey` | `LinuxCryptUtil::ReadPrivateKey`, `WritePrivateKey` | [Explicit plain PEM import and compatibility export](keys.md) | Planned |
+| `ExportCertificatePems`, `ExportPkcs7Pem` | Bundle exchange | [Public collection codecs](encoding.md) | Planned |
+| `X509Store`, `StoreName`, `StoreLocation`, `OpenFlags` | `CertStore`, `InstallCertificate`, `UninstallCertificate` | [Memory, named Windows and directory stores](stores.md) | Planned |
+| `X509Certificate2Collection.Find`, `FindByThumbprint` | `X509FindValue`, `Thumbprint`, `X509FindSubjectAltName` | [Typed filters and algorithm-aware fingerprints](identity.md) | Planned |
+| `X500DistinguishedNameBuilder`, `X509Extension` | Subject and SAN handling | [Structured names, OIDs and typed extensions](extensions.md) | Planned |
+| `CertificateRequest.CreateSelfSigned` | `CertificateManager`, `CreateSelfSignedCertificate` | [Explicit self-signed profiles](issuance.md) | Planned |
+| `CertificateRequest.Create`, `LoadSigningRequest` | Test chains and renewals | [CSR verification and issuer signing](issuance.md) | Planned |
+| `X509SignatureGenerator` | Provider-held signing keys | [External signing callbacks and hardware integrations](keys.md) | Deferred |
+
+## Validation and service operation
+
+| .NET reference | OpenSF counterpart or use | SSC contract | Status |
+| --- | --- | --- | --- |
+| `MatchesHostname` | `SecurityContextSsl::VerifyAsServerAuthCert` | [DNS/IP matching](identity.md); CN fallback opt-in | Planned |
+| `X509Chain`, `X509ChainPolicy`, `X509ChainStatusFlags` | `GetCertificateChain`, `VerifyCertificate` | [Trust, extra intermediates, time, purposes and per-element status](validation.md) | Planned |
+| `X509RevocationMode`, `X509RevocationFlag` | `ApplyCrlCheckingFlag` | [Explicit mode, independent scope, offline CRLs](revocation.md) | Planned |
+| `X509VerificationFlags` (revocation exceptions) | `IgnoreCrlOfflineError` | [Stage and depth diagnostics](validation.md); only OpenSF decides exceptions | Planned |
+| Online revocation and caching | CRL availability diagnostics | [Bounded CRL retrieval and OCSP](revocation.md) | Planned |
+| `CertificateRevocationListBuilder` | Test CA fixtures | [CRL signing and delta processing](revocation.md) | Deferred |
+| `SslStreamCertificateContext` | `SecurityCredentials::AcquireSsl` | [Retained TLS identity and intermediates](tls.md) | Planned |
+| Platform TLS integration | `SSL_CTX` and SSPI credentials | [Optional native bindings](native-interop.md) | Planned |
+| No direct equivalent | `X509NameMap::MatchIssuer`, `X509PubKey` | [Name-bound leaf and issuer pins](identity.md) | Planned |
+| No direct equivalent | `RefreshX509CredentialsIfNeeded`, `CertDirMonitor` | [Renewal selection and atomic replacement](tls.md) | Planned |
+| No direct equivalent | `ReportCertHealthIfNeeded_LockHeld` | [Standalone health assessment](health.md) | Planned |
+
+## Supporting operations and exclusions
+
+| .NET reference | OpenSF counterpart or use | SSC contract | Status |
+| --- | --- | --- | --- |
+| `CryptographicOperations`, `RandomNumberGenerator` | `SecureString`, `secure_erase`, `GenerateRandomString` | [Secret buffers, comparison and random bytes](core.md) | Planned |
+| `SHA256`, `HMACSHA256`, `RSA`, `ECDsa` | `ComputeHash`, `ComputeHmac`, key operations | [Provider-backed primitives](crypto.md) | Planned |
+| `EnvelopedCms`, `SignedCms` | `EncryptText`, `DecryptText`, `SignMessage` | [Binary CMS operations](cms.md); SF handles text encoding | Planned |
+| `PemEncoding` | PEM certificate and key loading | [Labeled PEM blocks](encoding.md) | Planned |
+| `System.Formats.Asn1` | No standalone requirement | General-purpose ASN.1 reader/writer | Deferred |
+| Authenticode, `ProtectedData` | Windows-specific operations | Platform-only extensions | Deferred |
+| Certificate selection UI | Interactive prompts | No implicit UI in service processes | Excluded |
+| `SslStream` transport | Security negotiation, framing and connection state | Credentials only; no TLS protocol implementation | Excluded |
+| Application authorization | ACLs, peer exceptions, RBAC and account derivation | Keep in [OpenSF](opensf.md) | Excluded |

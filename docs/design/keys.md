@@ -1,0 +1,62 @@
+# Key ownership, storage and external signing
+
+[Design index](README.md) | [Interfaces](modules.md) | `import ssc.crypto;` or `#include <ssc/crypto.hpp>`
+
+Use `ssc.crypto` for key operations and `ssc.x509` for certificate association.
+An opaque `private_key` is a move-only capability. It can retain a reference
+to a provider-owned object without ever exposing the private bytes.
+
+## Attaching an existing key
+
+`certificate::copy_with_private_key(key)` returns `ssc::result<certificate>`,
+following [.NET CopyWithPrivateKey](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.x509certificates.rsacertificateextensions.copywithprivatekey?view=net-11.0).
+The source certificate is unchanged. Verify the backend, key algorithm and
+public key correspondence. Reject a mismatched key or a certificate already
+holding a key. The new value retains an independent provider reference, not
+a borrowed pointer or a serialized copy. It has the same DER and fingerprint.
+
+This also covers OpenSF's `CryptoUtility::CreateCertFromKey` use case without
+requiring a Windows key container on Linux. For a renewed certificate,
+associate the matching subject key, never the issuer's key.
+
+## Independent policy choices
+
+Instead of combining [.NET X509KeyStorageFlags](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.x509certificates.x509keystorageflags?view=net-11.0)
+into a bitmask, represent the following decisions separately:
+
+| Choice | Contract |
+| --- | --- |
+| `key_persistence::ephemeral` | Default for generation and loading. No durable container; release native resources after the final reference. |
+| `key_persistence::persisted` | Explicit creation or `store.import_identity` with a destination and permissions. Never inferred from a PFX attribute. |
+| `key_export_policy::non_exportable` | Default. SSC refuses private export. This is not a claim of hardware isolation. |
+| `key_export_policy::exportable` | Explicit opt-in during generation or import. Export still requires provider permission. Ordinary exports require encryption. |
+| Storage location | Windows user or machine key storage, or an explicit supported destination. Do not reinterpret a location across backends. |
+
+`has_private_key()` is not an access test. Report permission or unsupported
+operation errors when acquiring or using a key. Releasing a reference or
+removing a certificate does not destroy a persisted key. Never prompt for
+credentials during unattended operations. Reject unsupported guarantees.
+
+For legacy OpenSF writers only, `export_unencrypted_pkcs8()` explicitly
+requests plain PKCS#8 in a `secure_buffer`. It requires an exportable key
+and provider permission. Never select it because a password is absent,
+encryption failed or a TLS backend rejected a key. Importing a plain key
+does not grant export permission. Test denial on a non-exportable key and
+round-trip an explicitly exportable disposable key with the legacy reader.
+
+## External signers
+
+Model `signature_generator` on [.NET X509SignatureGenerator](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.x509certificates.x509signaturegenerator?view=net-11.0).
+It exposes the public key, supported signature schemes and a signing operation
+over the exact to-be-signed bytes. The scheme specifies hashing and encoding;
+do not double-hash a provider result. Check the signer against the expected
+public key and verify its output before publishing the signed object.
+
+Prefer native OpenSSL provider or Windows CNG key storage handles for TPM/HSM
+keys. A later callback adapter can support external signing for requests,
+certificates and CRLs. Signing support alone does not imply decryption,
+export or TLS capability. Never bridge providers by extracting a private key.
+
+**Acceptance:** Sign after the original wrapper is destroyed, reject export
+of a non-exportable key, and verify an ephemeral load leaves no persistent
+key. Exercise wrong-key, mixed-provider and failing external signer cases.
