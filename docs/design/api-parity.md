@@ -7,7 +7,7 @@ This matrix tracks the certificate-centric subset of
 and related OpenSF operations. It maps behavior, not binary compatibility or
 one-to-one class names. Source names refer to the [OpenSF baseline](opensf.md).
 
-**Current state: core and digest operations implemented.** `Planned`
+**Current state: core, digest and public certificate operations implemented.** `Planned`
 means specified, `Deferred` means a later extension, and `Excluded` means
 intentionally outside SSC. Change a row to `Supported` only with links to
 passing tests and the tested providers. Split a row if provider support differs.
@@ -16,7 +16,7 @@ passing tests and the tested providers. Split a row if provider support differs.
 
 | .NET reference | OpenSF counterpart or use | SSC contract | Status |
 | --- | --- | --- | --- |
-| `X509Certificate2`, `X509CertificateLoader` | `CryptoUtility::GetCertificate`, `LinuxCryptUtil::LoadCertificate` | [Immutable certificate and explicit loaders](x509.md) | Planned |
+| `X509Certificate2`, `X509CertificateLoader` | `CryptoUtility::GetCertificate`, `LinuxCryptUtil::LoadCertificate` | [Single DER/PEM certificate, metadata, public export and SHA-2 fingerprints](x509.md) | Supported: [OpenSSL and Windows Crypt32](../../tests/X509.Test.cpp) |
 | `CopyWithPrivateKey`, key accessors | `CryptoUtility::CreateCertFromKey`, `ReadPrivateKey` | [Attach a matching opaque key](keys.md) without replacing the source | Planned |
 | `X509KeyStorageFlags` | Key container and machine/user selection | [Separate persistence, location and export options](keys.md) | Planned |
 | `Pkcs12LoaderLimits`, PFX export | `CertStore::PFXExport`, `CertificateManager::SaveAsPFX` | [Bounded import and explicit encrypted export](encoding.md) | Planned |
@@ -24,7 +24,8 @@ passing tests and the tested providers. Split a row if provider support differs.
 | `ExportCertificatePems`, `ExportPkcs7Pem` | Bundle exchange | [Public collection codecs](encoding.md) | Planned |
 | `X509Store`, `StoreName`, `StoreLocation`, `OpenFlags` | `CertStore`, `InstallCertificate`, `UninstallCertificate` | [Memory, named Windows and directory stores](stores.md) | Planned |
 | `X509Certificate2Collection.Find`, `FindByThumbprint` | `X509FindValue`, `Thumbprint`, `X509FindSubjectAltName` | [Typed filters and algorithm-aware fingerprints](identity.md) | Planned |
-| `X500DistinguishedNameBuilder`, `X509Extension` | Subject and SAN handling | [Structured names, OIDs and typed extensions](extensions.md) | Planned |
+| `X500DistinguishedName`, `X509Extension` | Subject and SAN handling | [Structured names, raw extensions, SAN, KU, EKU, basic constraints](extensions.md) | Supported: [OpenSSL and Windows Crypt32](../../tests/X509.Test.cpp) |
+| `X500DistinguishedNameBuilder`, `SubjectAlternativeNameBuilder` | Certificate issuance | [Name and extension construction](extensions.md) | Planned |
 | `CertificateRequest.CreateSelfSigned` | `CertificateManager`, `CreateSelfSignedCertificate` | [Explicit self-signed profiles](issuance.md) | Planned |
 | `CertificateRequest.Create`, `LoadSigningRequest` | Test chains and renewals | [CSR verification and issuer signing](issuance.md) | Planned |
 | `X509SignatureGenerator` | Provider-held signing keys | [External signing callbacks and hardware integrations](keys.md) | Deferred |

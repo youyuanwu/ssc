@@ -3,9 +3,9 @@ bool mixed_round_trip();
 int main() { return mixed_round_trip() ? 0 : 1; }
 #else
 #ifdef USE_MODULES
-import ssc.crypto;
+import ssc.x509;
 #else
-#include <ssc/crypto.hpp>
+#include <ssc/x509.hpp>
 #endif
 
 int main()
@@ -14,6 +14,8 @@ int main()
     if (!ctx) return 1;
     auto value = ssc::crypto::hash(*ctx, ssc::crypto::hash_algorithm::sha256, {});
     if (!value || value->value.size() != 32) return 2;
+    auto cert = ssc::x509::certificate_loader::load(ssc::byte_view{});
+    if (cert || cert.error().code != ssc::errc::invalid_data) return 4;
     ssc::secure_buffer buffer(32);
     return ssc::random::fill(buffer.bytes()) ? 0 : 3;
 }

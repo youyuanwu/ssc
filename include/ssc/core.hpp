@@ -15,10 +15,12 @@ enum class errc {
     not_supported,
     limit_exceeded,
     provider_failure,
-    random_failure
+    random_failure,
+    invalid_data,
+    io_error
 };
 
-enum class error_source { ssc, openssl, bcrypt, posix };
+enum class error_source { ssc, openssl, bcrypt, posix, crypt32 };
 
 struct error {
     errc code;

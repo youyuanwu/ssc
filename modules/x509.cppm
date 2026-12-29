@@ -1,0 +1,20 @@
+module;
+#include <ssc/x509.hpp>
+
+export module ssc.x509;
+export import ssc.crypto;
+
+export namespace ssc::x509 {
+    using ::ssc::x509::certificate_limits;
+    using ::ssc::x509::name_attribute;
+    using ::ssc::x509::relative_distinguished_name;
+    using ::ssc::x509::distinguished_name;
+    using ::ssc::x509::extension;
+    using ::ssc::x509::basic_constraints;
+    using ::ssc::x509::key_usage;
+    using ::ssc::x509::enhanced_key_usage;
+    using ::ssc::x509::subject_alternative_name;
+    using ::ssc::x509::extension_collection;
+    using ::ssc::x509::certificate;
+    using ::ssc::x509::certificate_loader;
+}

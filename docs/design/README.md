@@ -1,8 +1,8 @@
 # SSC design
 
 **Status: in development.** See the [library README](../../README.md) for
-the implemented core and digest APIs. These documents also describe planned
-features; X.509, CMS and TLS examples are not yet available.
+the implemented core, digest and public certificate APIs. These documents
+also describe planned features, including stores, validation, CMS and TLS.
 
 SSC gives applications a portable way to work with certificates and the keys
 behind them. A service should be able to load a PFX, find a renewal, validate

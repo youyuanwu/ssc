@@ -4,6 +4,11 @@
 
 ## X.500 names
 
+**Available now:** `encoded()` and `rdns()` preserve the name DER and RDN
+groups. Each attribute has an `oid`, an `encoded_value` including its tag,
+and optional `text` for UTF8String, PrintableString and IA5String. Other
+encodings remain available as DER. Builders and formatting are planned.
+
 `distinguished_name::from_der` preserves the encoded name and exposes the
 ordered sequence of relative distinguished names (RDNs). An RDN can contain
 multiple attributes. Keep repeated OIDs, unknown attributes and encoded
@@ -19,6 +24,12 @@ Keep [store](stores.md) encoded-name equality separate from display formatting
 and provider path validation.
 
 ## Extension collection
+
+**Available now:** raw iteration and typed reads of `basic_constraints`,
+`key_usage`, `enhanced_key_usage` and `subject_alternative_name`. IP values
+are network-order bytes. Other GeneralName forms retain their full tagged
+encoding in `other_names`. The remaining typed decoders and validation
+policies below are planned.
 
 Each `extension` owns an OID, critical flag and the DER bytes inside the
 extension's OCTET STRING. Use numeric dotted OIDs for interchange; friendly

@@ -95,7 +95,10 @@ sources put SDK headers in the global module fragment and define the
 factories after `module ssc.crypto.backend;`. These files are ordinary
 scanned sources, not additional interface file sets.
 
-Use `CXX_MODULE_STD` on `ssc_crypto` when `SSC_USE_IMPORT_STD` is enabled.
+The `ssc_x509` target follows the same pattern with
+[`ssc.x509.backend`](../../src/x509_backend.cppm) and implementation units
+for [OpenSSL](../../src/openssl/x509.cpp) and [Crypt32](../../src/windows/crypt32.cpp).
+Use `CXX_MODULE_STD` on both targets when `SSC_USE_IMPORT_STD` is enabled.
 The provider units then import the standard library directly. With that
 option off they use standard headers. When modules are disabled entirely,
 the dispatcher and providers include the same internal factory declarations
