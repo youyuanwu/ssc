@@ -9,6 +9,7 @@ module;
 #endif
 
 #include <openssl/err.h>
+#include <openssl/evp.h>
 #include <openssl/pem.h>
 #include <openssl/pkcs7.h>
 #include <openssl/x509v3.h>
@@ -128,6 +129,16 @@ struct openssl_certificate final : certificate_impl {
         : certificate_impl(ctx, limits, openssl_backend), cert_(std::move(cert)), der_(std::move(der)) {}
 
     byte_view encoded() const noexcept override { return der_; }
+    result<bytes> legacy_sha1_thumbprint() const override
+    {
+        bytes value(20);
+        std::size_t size = 0;
+        if (EVP_Q_digest(nullptr, "SHA1", nullptr, der_.data(), der_.size(),
+            reinterpret_cast<unsigned char*>(value.data()), &size) != 1 || size != value.size()) {
+            return failure("EVP_Q_digest(SHA1)", errc::provider_failure);
+        }
+        return value;
+    }
     X509* get() const noexcept { return cert_.get(); }
     unsigned version() const noexcept override { return static_cast<unsigned>(X509_get_version(cert_.get()) + 1); }
     result<std::string> signature_algorithm() const override

@@ -96,6 +96,10 @@ int main()
                 expect(key.verify(scheme, message, signature).value());
                 expect(!key.verify(scheme, as_bytes("a"), signature).value());
                 expect(!key.verify(scheme, message, {}).value());
+                if (scheme == rsa) {
+                    auto outside_modulus = key.verify(scheme, message, bytes(signature.size(), std::byte{0xff}));
+                    expect(outside_modulus && !*outside_modulus);
+                }
                 expect(failed_with(key.verify(other, message, signature), key_errc::incompatible_key));
                 auto wrong = generate().value().public_key().value();
                 expect(!wrong.verify(scheme, message, signature).value());
@@ -286,6 +290,14 @@ int main()
             expect(mac && hex(*mac) == "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7");
             auto empty = hmac_sha256(*ctx, {}, {});
             expect(empty && hex(*empty) == "b613679a0814d9ec772f95d778c35fc5ff1697c493715653c6c712144292c5ad");
+            auto mac512 = hmac_sha512(*ctx, bytes(20, std::byte{0x0b}), as_bytes("Hi There"));
+            expect(mac512 && hex(*mac512) ==
+                "87aa7cdea5ef619d4ff0b4241a1d6cb02379f4e2ce4ec2787ad0b30545e17cde"
+                "daa833b7d6b8a702038b274eaea3f4e4be9d914eeb61f1702e696c203a126854");
+            auto empty512 = hmac_sha512(*ctx, {}, {});
+            expect(empty512 && hex(*empty512) ==
+                "b936cee86c9f87aa5d3c6f2e84cb5a4239a5fe50480a6ec66b70ab5b1f4ac673"
+                "0c6c515421b327ec1d69402e53dfb49ad7381eb067b338fd7b0cb22247225d47");
         }
     };
 

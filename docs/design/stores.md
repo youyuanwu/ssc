@@ -190,6 +190,8 @@ read fails the search rather than returning partial matches.
 `find_by_thumbprint(algorithm, bytes_or_hex)` is the .NET-style alternative
 to `find(by_fingerprint{digest})`. Supply an explicit SHA-2 algorithm and
 the exact digest length. Hex accepts either case, without separators.
+For existing SHA-1 identifiers use the separate
+[`find_by_legacy_sha1_thumbprint`](identity.md#identifiers) lookup.
 Unlike OpenSF credential selection, search never sorts by expiry or drops
 equal-expiry candidates.
 

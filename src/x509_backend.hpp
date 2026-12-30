@@ -17,6 +17,7 @@ struct certificate_impl {
     virtual ~certificate_impl() = default;
 
     virtual byte_view encoded() const noexcept = 0;
+    virtual result<bytes> legacy_sha1_thumbprint() const = 0;
     virtual unsigned version() const noexcept = 0;
     virtual result<std::string> signature_algorithm() const = 0;
     virtual result<std::string> key_algorithm() const = 0;

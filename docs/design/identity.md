@@ -20,8 +20,14 @@ Follow [.NET FindByThumbprint](https://learn.microsoft.com/en-us/dotnet/api/syst
 with an explicit algorithm. It and `find(by_fingerprint{digest})` validate
 digest length before scanning. Accept either hex case, emit
 uppercase hex without separators and never guess the algorithm by length.
-Keep legacy SF text normalization and SHA-1 lookup in the adapter. Use SHA-256
-for new pins.
+
+For existing OpenSF identifiers, `certificate::legacy_sha1_thumbprint()`
+returns the 20-byte SHA-1 digest of the original certificate DER. Format it
+with `crypto::to_hex` for the equivalent of .NET `X509Certificate2.Thumbprint`.
+`certificate_collection::find_by_legacy_sha1_thumbprint` accepts 20 bytes
+or 40 hex digits without separators. Leave SF text normalization to the
+future adapter. SHA-1 is not available for generic hashes, signatures or
+SPKI pins. Use SHA-256 for new identifiers.
 
 ## Names
 

@@ -127,9 +127,13 @@ result<bytes> cng_digest(hash_algorithm algorithm, byte_view input)
     return one_shot(*info, {}, input);
 }
 
-result<bytes> cng_hmac_sha256(byte_view key, byte_view input)
+result<bytes> cng_hmac(hash_algorithm algorithm, byte_view key, byte_view input)
 {
-    return one_shot({BCRYPT_HMAC_SHA256_ALG_HANDLE, 32}, key, input);
+    switch (algorithm) {
+    case hash_algorithm::sha256: return one_shot({BCRYPT_HMAC_SHA256_ALG_HANDLE, 32}, key, input);
+    case hash_algorithm::sha512: return one_shot({BCRYPT_HMAC_SHA512_ALG_HANDLE, 64}, key, input);
+    default: return std::unexpected(error{errc::invalid_hash_algorithm, "CNG HMAC algorithm"});
+    }
 }
 
 }

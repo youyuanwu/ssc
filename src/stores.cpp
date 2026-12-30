@@ -363,13 +363,11 @@ result<certificate_collection> certificate_collection::find_by_thumbprint(
     });
 }
 
-result<certificate_collection> certificate_collection::find_by_thumbprint(
-    crypto::hash_algorithm algorithm, std::string_view hex) const
+static result<void> decode_thumbprint(std::string_view hex, std::span<std::byte> buffer)
 {
-    if (hex.size() % 2 || !valid_size(algorithm, hex.size() / 2)) {
-        return std::unexpected(error{errc::invalid_argument, "find_by_thumbprint"});
+    if (hex.size() != buffer.size() * 2) {
+        return std::unexpected(error{errc::invalid_argument, "thumbprint hex"});
     }
-    std::array<std::byte, 64> buffer;
     for (std::size_t i = 0; i < hex.size(); i += 2) {
         auto first = hex.data() + i;
         unsigned char value;
@@ -379,7 +377,40 @@ result<certificate_collection> certificate_collection::find_by_thumbprint(
         }
         buffer[i / 2] = static_cast<std::byte>(value);
     }
-    return find_by_thumbprint(algorithm, byte_view(buffer).first(hex.size() / 2));
+    return {};
+}
+
+result<certificate_collection> certificate_collection::find_by_thumbprint(
+    crypto::hash_algorithm algorithm, std::string_view hex) const
+{
+    if (!valid_size(algorithm, hex.size() / 2)) {
+        return std::unexpected(error{errc::invalid_argument, "find_by_thumbprint"});
+    }
+    std::array<std::byte, 64> buffer;
+    auto thumbprint = std::span(buffer).first(hex.size() / 2);
+    auto decoded = decode_thumbprint(hex, thumbprint);
+    if (!decoded) return std::unexpected(decoded.error());
+    return find_by_thumbprint(algorithm, thumbprint);
+}
+
+result<certificate_collection> certificate_collection::find_by_legacy_sha1_thumbprint(byte_view thumbprint) const
+{
+    if (thumbprint.size() != 20) {
+        return std::unexpected(error{errc::invalid_argument, "find_by_legacy_sha1_thumbprint"});
+    }
+    return select([&](const certificate& cert) {
+        return cert.legacy_sha1_thumbprint().transform([&](const bytes& actual) {
+            return std::ranges::equal(actual, thumbprint);
+        });
+    });
+}
+
+result<certificate_collection> certificate_collection::find_by_legacy_sha1_thumbprint(std::string_view hex) const
+{
+    std::array<std::byte, 20> thumbprint;
+    auto decoded = decode_thumbprint(hex, thumbprint);
+    if (!decoded) return std::unexpected(decoded.error());
+    return find_by_legacy_sha1_thumbprint(thumbprint);
 }
 
 result<certificate_collection> certificate_collection::find(const by_fingerprint& filter) const

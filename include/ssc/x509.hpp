@@ -228,6 +228,7 @@ public:
     }
     [[nodiscard]] result<crypto::digest> fingerprint(crypto::hash_algorithm algorithm) const;
     [[nodiscard]] result<std::string> fingerprint_hex(crypto::hash_algorithm algorithm) const;
+    [[nodiscard]] result<bytes> legacy_sha1_thumbprint() const;
     [[nodiscard]] byte_view raw_data() const & noexcept;
     byte_view raw_data() const && = delete;
     [[nodiscard]] bytes export_der() const;
@@ -333,6 +334,8 @@ public:
         crypto::hash_algorithm algorithm, byte_view thumbprint) const;
     [[nodiscard]] result<certificate_collection> find_by_thumbprint(
         crypto::hash_algorithm algorithm, std::string_view hex) const;
+    [[nodiscard]] result<certificate_collection> find_by_legacy_sha1_thumbprint(byte_view thumbprint) const;
+    [[nodiscard]] result<certificate_collection> find_by_legacy_sha1_thumbprint(std::string_view hex) const;
 
 private:
     friend class certificate_store;

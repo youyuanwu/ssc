@@ -635,6 +635,11 @@ result<crypto::digest> certificate::fingerprint(crypto::hash_algorithm algorithm
     return crypto::hash(impl_->context, algorithm, impl_->encoded());
 }
 
+result<bytes> certificate::legacy_sha1_thumbprint() const
+{
+    return impl_->legacy_sha1_thumbprint();
+}
+
 bytes certificate::export_der() const
 {
     auto data = impl_->encoded();

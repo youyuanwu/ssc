@@ -44,6 +44,7 @@ foreach (string path in args.Skip(1))
             start.ArgumentList.Add(other);
         }
         expected.Add("Find.Thumbprint", Ids(collection.FindByThumbprint(HashAlgorithmName.SHA256, expected["SHA256"])));
+        expected.Add("Find.LegacyThumbprint", Ids(collection.FindByThumbprint(HashAlgorithmName.SHA1, cert.Thumbprint)));
         expected.Add("Find.Serial", Ids(collection.Find(X509FindType.FindBySerialNumber, cert.SerialNumber, false)));
         expected.Add("Find.NotBefore", Ids(collection.Find(X509FindType.FindByTimeValid, cert.NotBefore, false)));
         expected.Add("Find.NotAfter", Ids(collection.Find(X509FindType.FindByTimeValid, cert.NotAfter, false)));
@@ -321,6 +322,7 @@ static Dictionary<string, string> Describe(X509Certificate2 c)
         ["SerialNumber"] = c.SerialNumber,
         ["SerialNumberBytes"] = Convert.ToHexString(c.SerialNumberBytes.Span),
         ["SHA256"] = c.GetCertHashString(HashAlgorithmName.SHA256),
+        ["LegacyThumbprint"] = c.Thumbprint,
         ["NotBefore"] = new DateTimeOffset(c.NotBefore).ToUnixTimeSeconds().ToString(),
         ["NotAfter"] = new DateTimeOffset(c.NotAfter).ToUnixTimeSeconds().ToString(),
         ["Subject"] = Text(c.Subject),

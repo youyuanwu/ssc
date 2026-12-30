@@ -412,6 +412,20 @@ result<bool> cng_verify(signature_scheme scheme, byte_view spki, byte_view diges
         reinterpret_cast<PUCHAR>(const_cast<std::byte*>(signature.data())), static_cast<ULONG>(signature.size()),
         rsa ? BCRYPT_PAD_PSS : 0);
     if (status == STATUS_INVALID_SIGNATURE) return false;
+    if (rsa && status == STATUS_INVALID_PARAMETER) {
+        // BCrypt can report an argument error when a wrong key's signature is >= the modulus.
+        auto blob = public_blob(key->get(), BCRYPT_RSAPUBLIC_BLOB);
+        if (!blob) return std::unexpected(blob.error());
+        BCRYPT_RSAKEY_BLOB header{};
+        if (blob->size() >= sizeof(header)) {
+            std::memcpy(&header, blob->data(), sizeof(header));
+            if (header.Magic == BCRYPT_RSAPUBLIC_MAGIC && header.cbModulus == signature.size() &&
+                blob->size() == sizeof(header) + header.cbPublicExp + signature.size()) {
+                auto modulus = byte_view(*blob).last(signature.size());
+                if (!std::ranges::lexicographical_compare(signature, modulus)) return false;
+            }
+        }
+    }
     if (!BCRYPT_SUCCESS(status)) return key_failure("BCryptVerifySignature", status);
     return true;
 }

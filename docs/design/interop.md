@@ -53,7 +53,8 @@ names, UTC instants, raw extensions, criticality and typed extension
 fields. It compares the public key OID, RSA or EC bit length, SPKI DER from
 `PublicKey.ExportSubjectPublicKeyInfo()`, the corresponding `PUBLIC KEY` PEM
 and SHA-256 SPKI pin. For each certificate it also searches the set of distinct inputs by
-SHA-256 thumbprint, serial number and validity at both endpoints. It compares
+SHA-256 and legacy SHA-1 thumbprints, serial number and validity at both endpoints.
+The legacy identifier is also compared directly with `.Thumbprint`. It compares
 sorted SHA-256 IDs, not just match counts. A separate collection check compares
 the index of an appended duplicate, the ordered IDs after removing its first
 occurrence and the remaining count after range removal.

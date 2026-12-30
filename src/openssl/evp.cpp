@@ -86,13 +86,17 @@ result<bytes> openssl_digest(hash_algorithm algorithm, byte_view input)
     return output;
 }
 
-result<bytes> openssl_hmac_sha256(byte_view key, byte_view input)
+result<bytes> openssl_hmac(hash_algorithm algorithm, byte_view key, byte_view input)
 {
+    auto md = digest_type(algorithm);
+    if (!md) return std::unexpected(error{errc::invalid_hash_algorithm, "HMAC"});
+    auto length = EVP_MD_get_size(md);
+    if (length <= 0) return failure("EVP_MD_get_size");
     // A null key means reuse the previous key, not an empty key.
     const std::byte empty{};
-    bytes output(32);
+    bytes output(static_cast<std::size_t>(length));
     std::size_t size = 0;
-    if (!EVP_Q_mac(nullptr, "HMAC", nullptr, "SHA256", nullptr,
+    if (!EVP_Q_mac(nullptr, "HMAC", nullptr, EVP_MD_get0_name(md), nullptr,
             key.empty() ? &empty : key.data(), key.size(),
             reinterpret_cast<const unsigned char*>(input.data()), input.size(),
             reinterpret_cast<unsigned char*>(output.data()), output.size(), &size)

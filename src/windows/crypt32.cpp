@@ -10,6 +10,7 @@ module;
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <bcrypt.h>
 #include <wincrypt.h>
 
 #ifdef SSC_BUILD_MODULES
@@ -97,6 +98,18 @@ struct windows_certificate final : certificate_impl {
     byte_view encoded() const noexcept override
     {
         return std::as_bytes(std::span(cert_->pbCertEncoded, cert_->cbCertEncoded));
+    }
+
+    result<bytes> legacy_sha1_thumbprint() const override
+    {
+        bytes value(20);
+        DWORD size = static_cast<DWORD>(value.size());
+        if (!CryptHashCertificate2(BCRYPT_SHA1_ALGORITHM, 0, nullptr, cert_->pbCertEncoded,
+            cert_->cbCertEncoded, reinterpret_cast<BYTE*>(value.data()), &size)) {
+            return win_error("CryptHashCertificate2(SHA1)", errc::provider_failure);
+        }
+        if (size != value.size()) return std::unexpected(error{errc::provider_failure, "SHA1 thumbprint size"});
+        return value;
     }
 
     unsigned version() const noexcept override { return cert_->pCertInfo->dwVersion + 1; }

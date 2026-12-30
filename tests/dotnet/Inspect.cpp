@@ -87,6 +87,9 @@ static void inspect(const certificate_collection& collection)
     auto sha256 = cert.fingerprint_hex(crypto::hash_algorithm::sha256).value();
     std::cout << "SHA256=" << sha256 << '\n';
     ids("Find.Thumbprint", collection.find_by_thumbprint(crypto::hash_algorithm::sha256, sha256).value());
+    auto legacy = cert.legacy_sha1_thumbprint().value();
+    std::cout << "LegacyThumbprint=" << crypto::to_hex(legacy) << '\n';
+    ids("Find.LegacyThumbprint", collection.find_by_legacy_sha1_thumbprint(legacy).value());
     ids("Find.Serial", collection.find(by_serial_number{cert.serial_number_bytes().value()}).value());
     ids("Find.NotBefore", collection.find(valid_at{cert.not_before().value()}).value());
     ids("Find.NotAfter", collection.find(valid_at{cert.not_after().value()}).value());

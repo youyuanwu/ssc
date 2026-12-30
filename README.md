@@ -6,8 +6,8 @@ headers. Available components:
 | Module | Header | Functionality |
 | --- | --- | --- |
 | `ssc.core` | `<ssc/core.hpp>` | Results and errors, move-only secret storage, erasure, fixed-time comparison and OS random bytes |
-| `ssc.crypto` | `<ssc/crypto.hpp>` | Provider selection, one-shot and incremental SHA-256/384/512, HMAC-SHA-256, ephemeral RSA and EC keys, encrypted and plain PKCS#8, signatures, public key inspection, SPKI export and fingerprints |
-| `ssc.x509` | `<ssc/x509.hpp>` | Public DER/PEM certificates, private key association, names, validity, serials, version, signature OID, SHA-2 fingerprints, raw and typed extensions, PEM and PKCS#7 collections, memory, directory and Windows system stores, typed searches |
+| `ssc.crypto` | `<ssc/crypto.hpp>` | Provider selection, one-shot and incremental SHA-256/384/512, HMAC-SHA256/512, ephemeral RSA and EC keys, encrypted and plain PKCS#8, signatures, public key inspection, SPKI export and fingerprints |
+| `ssc.x509` | `<ssc/x509.hpp>` | Public DER/PEM certificates, private key association, names, validity, serials, version, signature OID, SHA-2 fingerprints, legacy SHA-1 lookup, raw and typed extensions, PEM and PKCS#7 collections, memory, directory and Windows system stores, typed searches |
 
 Key persistence, PFX, chain validation, CMS and TLS are
 [planned](docs/design/README.md), not implemented yet.

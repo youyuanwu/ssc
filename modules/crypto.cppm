@@ -24,5 +24,6 @@ export namespace ssc {
         using ::ssc::crypto::hasher;
         using ::ssc::crypto::hash;
         using ::ssc::crypto::hmac_sha256;
+        using ::ssc::crypto::hmac_sha512;
     }
 }

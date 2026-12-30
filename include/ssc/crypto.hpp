@@ -132,6 +132,8 @@ private:
 [[nodiscard]] result<digest> hash(const provider_context& ctx, hash_algorithm algorithm, byte_view input);
 [[nodiscard]] result<bytes> hmac_sha256(byte_view key, byte_view input);
 [[nodiscard]] result<bytes> hmac_sha256(const provider_context& ctx, byte_view key, byte_view input);
+[[nodiscard]] result<bytes> hmac_sha512(byte_view key, byte_view input);
+[[nodiscard]] result<bytes> hmac_sha512(const provider_context& ctx, byte_view key, byte_view input);
 
 }
 }

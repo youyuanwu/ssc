@@ -1,4 +1,4 @@
-# Porting OpenSF to SSC
+# OpenSF coverage and future integration
 
 [Design index](README.md) | Integration plan
 
@@ -7,6 +7,37 @@ as the behavioral reference, not a build dependency. The adapter belongs in
 OpenSF. Existing native and managed APIs continue to call OpenSF, which
 translates its contracts to SSC. Preserve the original MIT copyright and
 license notices for ported code.
+
+## Standalone library roadmap
+
+Prioritize the operations OpenSF needs over broader .NET API coverage.
+**Finish and validate the standalone library before starting OpenSF
+integration.** Until then, use OpenSF as a behavioral reference only.
+Keep tests, disposable fixtures and provider implementations in SSC. Do not
+link SSC into OpenSF, add an adapter or switch runtime callers during these
+milestones. The compatibility contracts below describe the later integration.
+
+SSC already provides secure buffers and erasure, OS randomness, SHA-2,
+certificate inspection and searches, memory and Windows stores, read-only
+directory snapshots, RSA and EC signatures, key association, plain and
+encrypted PKCS#8, PEM identities and certificates-only PKCS#7.
+
+| Order | Library milestone | OpenSF use case and acceptance criteria |
+| --- | --- | --- |
+| 1 | [Crypto compatibility](crypto.md) (implemented) | Return a negative verdict for wrong-key RSA signatures on CNG. Match `ComputeHmac` (HMAC-SHA512) and support [legacy SHA-1 certificate lookup](identity.md#identifiers) without adding general SHA-1 signing. |
+| 2 | [Usable identities](keys.md) | Load combined and separate certificate/key files, retain source information for Linux discovery and support usable Windows store keys without exporting them. Cover NCrypt, legacy CryptoAPI compatibility, user/machine scope, unavailable keys and handle lifetime. |
+| 3 | [Self-signed certificates](issuance.md) | Generate client and server identities with a subject, validity, DNS/IP SANs, key usage and EKUs. Return the certificate with a usable signer. General CA and CSR workflows are lower priority. |
+| 4 | [CMS](cms.md) | Exchange PKCS#7 enveloped data for configuration and secrets, including historical encrypted values. Test signed-message compatibility separately from raw signatures; `AccountHelper` consumes the serialized bytes. |
+| 5 | [PFX and persistence](encoding.md#pfx-limits-and-selection) | Bound PKCS#12 import and export, preserve associations and intermediates, round-trip with .NET and cover explicit identity installation, removal and key lifetime in isolated stores. |
+| 6 | [Peer validation](validation.md) | Build chains with system or custom trust, identify issuers, check client/server purposes and hostnames, and distinguish revoked, offline and other failures by depth. |
+| 7 | [Native TLS handoff](native-interop.md) | Retain certificates, private keys and intermediates for OpenSSL and Schannel without serializing private key material. Test both client and server credentials. |
+| 8 | [Rotation and monitoring](tls.md) | Detect changes, prepare usable replacements before publication, retain the previous generation on failure and expose [expiry and health](health.md) information. |
+
+After these milestones, apply the [adoption gates](#adoption-gates).
+Fabric paths, selector syntax, primary/secondary policy, ACLs, account
+derivation, authorization, exception handling and cluster reporting stay
+in OpenSF. General external signers and hardware integrations can wait for
+a concrete requirement.
 
 ## Source inventory
 

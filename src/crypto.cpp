@@ -185,17 +185,34 @@ result<bytes> hmac_sha256(byte_view key, byte_view input)
     return hmac_sha256(*ctx, key, input);
 }
 
-result<bytes> hmac_sha256(const provider_context& ctx, byte_view key, byte_view input)
+static result<bytes> hmac(const provider_context& ctx, hash_algorithm algorithm, byte_view key, byte_view input)
 {
     switch (ctx.selected_provider()) {
 #ifdef SSC_ENABLE_CNG
-    case provider::cng: return detail::cng_hmac_sha256(key, input);
+    case provider::cng: return detail::cng_hmac(algorithm, key, input);
 #endif
 #ifdef SSC_ENABLE_OPENSSL
-    case provider::openssl: return detail::openssl_hmac_sha256(key, input);
+    case provider::openssl: return detail::openssl_hmac(algorithm, key, input);
 #endif
-    default: return std::unexpected(error{ssc::errc::not_supported, "hmac_sha256"});
+    default: return std::unexpected(error{ssc::errc::not_supported, "hmac"});
     }
+}
+
+result<bytes> hmac_sha256(const provider_context& ctx, byte_view key, byte_view input)
+{
+    return hmac(ctx, hash_algorithm::sha256, key, input);
+}
+
+result<bytes> hmac_sha512(byte_view key, byte_view input)
+{
+    auto ctx = provider_context::create();
+    if (!ctx) return std::unexpected(ctx.error());
+    return hmac_sha512(*ctx, key, input);
+}
+
+result<bytes> hmac_sha512(const provider_context& ctx, byte_view key, byte_view input)
+{
+    return hmac(ctx, hash_algorithm::sha512, key, input);
 }
 
 }

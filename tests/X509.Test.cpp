@@ -977,6 +977,9 @@ int main()
         expect(!empty.find_by_thumbprint(sha256, std::string(64, 'z')));
         expect(!empty.find_by_thumbprint(sha256, std::string(65, 'a')));
         expect(!empty.find_by_thumbprint(sha384, bytes(32)));
+        expect(!empty.find_by_legacy_sha1_thumbprint(bytes(19)));
+        expect(!empty.find_by_legacy_sha1_thumbprint(std::string(41, 'a')));
+        expect(!empty.find_by_legacy_sha1_thumbprint(std::string(40, 'z')));
         expect(!empty.find(by_serial_number{}) && !empty.find(by_common_name{}));
         expect(!empty.find(by_dns_san{"bad name"}) && !empty.find(by_subject{}));
         for (auto choice : {provider::cng, provider::openssl}) {
@@ -986,6 +989,13 @@ int main()
             auto cert = certificate_loader::load_file(ctx, "certificate.pem").value();
             store.add(cert).value();
             auto all = store.certificates().value();
+            auto legacy = cert.legacy_sha1_thumbprint().value();
+            expect(crypto::to_hex(legacy) == "093C7A02682254506A483E1D9ED309D6A227BD55");
+            expect(all.find_by_legacy_sha1_thumbprint(legacy).value().size() == 1);
+            expect(all.find_by_legacy_sha1_thumbprint("093c7a02682254506a483e1d9ed309d6a227bd55").value().size() == 1);
+            expect(!all.find_by_thumbprint(sha256, legacy));
+            legacy.front() ^= std::byte{1};
+            expect(all.find_by_legacy_sha1_thumbprint(legacy).value().empty());
             for (auto algorithm : {sha256, sha384, sha512}) {
                 auto id = cert.fingerprint(algorithm).value();
                 expect(all.find(by_fingerprint{id}).value().size() == 1);

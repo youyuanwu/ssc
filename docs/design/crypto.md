@@ -15,7 +15,7 @@ cryptographic constructions as general-purpose primitives.
 | --- | --- | --- |
 | Digest | `crypto::hash(algorithm, data)` | Algorithm-tagged digest |
 | Incremental digest | `hasher::create(algorithm)`, `update(chunk)`, `finish()` or `finish_and_reset()` | Same digest as one-shot hashing |
-| Message authentication | `crypto::hmac_sha256(key, data)` | MAC bytes; compare via `ssc::fixed_time_equals` |
+| Message authentication | `crypto::hmac_sha256(key, data)`, `crypto::hmac_sha512(key, data)` | 32 or 64 MAC bytes; compare via `ssc::fixed_time_equals` |
 | Key generation | `private_key::generate_rsa(bits)`, `private_key::generate_ec(curve)` | Opaque, ephemeral key |
 | Public key extraction | `key.public_key()` | Public key without private material |
 | Signing | `key.sign(scheme, data)` | Signature bytes, not a CMS container |
@@ -55,6 +55,9 @@ RSA verification requires `rsaEncryption` and at least 2048 bits. EC verificatio
 requires P-256, not merely any 256-bit curve. An invalid signature, including
 malformed framing, returns `false`. An incompatible key, unknown scheme or
 provider failure returns an error. Never retry under a different scheme.
+BCrypt can return `STATUS_INVALID_PARAMETER` for a signature outside the RSA
+modulus. Only map that status to `false` after confirming the range against
+the public key; preserve other argument errors as provider failures.
 Signature verification is not certificate trust or key usage validation.
 
 ## Certificate public keys

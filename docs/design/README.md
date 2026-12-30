@@ -29,7 +29,7 @@ the same types and link to the same implementation.
 | [Core](core.md) | Errors, secure memory, random bytes and ownership | `CryptographicOperations`, `RandomNumberGenerator` |
 | [Provider selection](providers.md) | Runtime contexts, build options, platform support and defaults | Explicit SSC backend choice |
 | [Provider parity](provider-parity.md) | Shared policies, platform differences and acceptance gates | Cross-platform behavior |
-| [Cryptographic operations](crypto.md) | Digests, HMAC, key generation, signatures and export | `SHA256`, `HMACSHA256`, `RSA`, `ECDsa` |
+| [Cryptographic operations](crypto.md) | Digests, HMAC, key generation, signatures and export | `SHA256`, `HMACSHA256`, `HMACSHA512`, `RSA`, `ECDsa` |
 | [Key lifecycle](keys.md) | Association, persistence, export and external signing | `CopyWithPrivateKey`, `X509KeyStorageFlags`, `X509SignatureGenerator` |
 | [Encoding](encoding.md) | DER, PEM, collection formats and bounded PFX processing | `PemEncoding`, `Pkcs12LoaderLimits` |
 | [Bounded parsing](parsing.md) | Private decoding and incremental PKCS#12 work limits | `X509CertificateLoader` |
@@ -90,6 +90,11 @@ adding a certificate to a personal store must not grant it authority to issue
 certificates or access a service.
 
 ## Delivery order
+
+Use the [OpenSF coverage roadmap](opensf.md#standalone-library-roadmap)
+to sequence standalone features across phases 1-5. For example, prioritize
+self-signing and CMS over general CSR workflows. Phase 6 starts only after
+the standalone library is complete and validated.
 
 | Phase | Deliverable | Exit criterion |
 | --- | --- | --- |
