@@ -122,6 +122,15 @@ static result<void> add_extension(X509* cert, const request_extension& ext, bool
     return add(NID_subject_key_identifier, value.get());
 }
 
+static bool set_validity_time(ASN1_TIME* field, std::chrono::sys_seconds value)
+{
+    // OpenSSL 3 uses the Windows CRT's range-limited gmtime_s for the base time.
+    // Only convert the Unix epoch there; let OpenSSL apply the validated offset.
+    const auto day = std::chrono::floor<std::chrono::days>(value);
+    return ASN1_TIME_adj(field, 0, static_cast<int>(day.time_since_epoch().count()),
+        static_cast<long>((value - day).count())) != nullptr;
+}
+
 result<bytes> openssl_self_sign(const issuance& request)
 {
     std::unique_ptr<X509, decltype(&X509_free)> cert(X509_new(), X509_free);
@@ -131,8 +140,8 @@ result<bytes> openssl_self_sign(const issuance& request)
     if (!cert || !subject || !X509_set_version(cert.get(), 2) ||
         !ASN1_INTEGER_set_uint64(X509_get_serialNumber(cert.get()), request.serial) ||
         !X509_set_subject_name(cert.get(), subject.get()) || !X509_set_issuer_name(cert.get(), subject.get()) ||
-        !ASN1_TIME_set(X509_getm_notBefore(cert.get()), request.not_before.time_since_epoch().count()) ||
-        !ASN1_TIME_set(X509_getm_notAfter(cert.get()), request.not_after.time_since_epoch().count())) {
+        !set_validity_time(X509_getm_notBefore(cert.get()), request.not_before) ||
+        !set_validity_time(X509_getm_notAfter(cert.get()), request.not_after)) {
         return issuance_error("OpenSSL self-signed certificate fields");
     }
     for (const auto& [ext, critical] : request.extensions) {

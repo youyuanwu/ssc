@@ -48,7 +48,9 @@ request nor the caller's key wrapper must outlive the returned certificate.
 Public export does not include the private key. No persistence or trust
 change occurs.
 
-OpenSSL builds the X.509 structure and signs with `X509_sign_ctx`. Windows
+OpenSSL builds the X.509 structure and signs with `X509_sign_ctx`. It uses
+`ASN1_TIME_adj` with offsets from the Unix epoch so the Windows CRT's date
+range does not constrain certificate validity. The Windows native provider
 uses Crypt32 to encode the certificate fields and signature envelope, and
 BCrypt or NCrypt to sign the exact to-be-signed DER. This supports both
 ephemeral and [store-backed signers](keys.md#windows-store-signers) without
