@@ -1,8 +1,10 @@
 #:property TargetFramework=net11.0
+#:package System.Security.Cryptography.Pkcs@11.0.1
 using System.Diagnostics;
 using System.Formats.Asn1;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Security.Cryptography.Pkcs;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 
@@ -16,6 +18,7 @@ Console.WriteLine($"{RuntimeInformation.FrameworkDescription} on {RuntimeInforma
 if (args.Length == 2 && args[1] == "--windows-stores") return CheckStores(args[0]);
 
 int failures = 0;
+CheckEnveloped(args[0]);
 CheckSignatures(args[0], "rsa");
 CheckSignatures(args[0], "pkcs1");
 CheckSignatures(args[0], "ec");
@@ -136,6 +139,77 @@ foreach (string path in args.Skip(1))
     }
 }
 return failures == 0 ? 0 : 1;
+
+static void CheckEnveloped(string executable)
+{
+    using var key = RSA.Create(2048);
+    var request = new CertificateRequest("CN=SSC CMS", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
+    request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyEncipherment, true));
+    request.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(request.PublicKey, false));
+    var start = DateTimeOffset.UnixEpoch.AddYears(55);
+    using var cert = request.CreateSelfSigned(start, start.AddYears(1));
+    using var otherKey = RSA.Create(3072);
+    var otherRequest = new CertificateRequest("CN=Rotated CMS recipient", otherKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
+    otherRequest.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(otherRequest.PublicKey, false));
+    using var other = otherRequest.CreateSelfSigned(start, start.AddYears(1));
+    byte[] data = "SSC\0CMS\r\nbinary\n"u8.ToArray();
+    const string aes256 = "2.16.840.1.101.3.4.1.42";
+    const string oaep = "1.2.840.113549.1.1.7";
+    var issuer = SubjectIdentifierType.IssuerAndSerialNumber;
+    var ski = SubjectIdentifierType.SubjectKeyIdentifier;
+    var padding = RSAEncryptionPadding.OaepSHA256;
+    string Encode(byte[] content, SubjectIdentifierType id, RSAEncryptionPadding transport)
+    {
+        var message = new EnvelopedCms(new ContentInfo(content));
+        message.Encrypt(new CmsRecipientCollection { new(id, other, transport), new(id, cert, transport) });
+        if (message.ContentEncryptionAlgorithm.Oid.Value != aes256) throw new InvalidDataException("Unexpected .NET cipher");
+        return Convert.ToHexString(message.Encode());
+    }
+    using var probe = Process.Start(new ProcessStartInfo(Path.GetFullPath(executable))
+    {
+        UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardInput = true,
+        StandardInputEncoding = new UTF8Encoding(false),
+        ArgumentList = { "--cms", Encode(data, issuer, padding), Encode(data, ski, padding), Encode([], issuer, padding),
+            Encode(data, issuer, RSAEncryptionPadding.Pkcs1), Encode(data, issuer, RSAEncryptionPadding.OaepSHA1) }
+    }) ?? throw new InvalidOperationException("Cannot start SSC CMS probe");
+    probe.StandardInput.Write(cert.ExportCertificatePem() + '\0');
+    probe.StandardInput.Write(other.ExportCertificatePem() + '\0');
+    probe.StandardInput.Write(key.ExportPkcs8PrivateKeyPem() + '\0');
+    probe.StandardInput.Write(otherKey.ExportPkcs8PrivateKeyPem() + '\0');
+    probe.StandardInput.Close();
+    int count = 0;
+    while (probe.StandardOutput.ReadLine() is string provider)
+    {
+        foreach (var (id, expected) in new[] { (issuer, data), (ski, data), (issuer, Array.Empty<byte>()) })
+        {
+            var encoded = Convert.FromHexString(probe.StandardOutput.ReadLine() ??
+                throw new InvalidDataException("Missing SSC CMS envelope"));
+            var info = new AsnReader(encoded, AsnEncodingRules.DER).ReadSequence();
+            info.ReadObjectIdentifier();
+            var body = info.ReadSequence(new Asn1Tag(TagClass.ContextSpecific, 0, true)).ReadSequence();
+            body.ReadInteger();
+            body.ReadSetOf(); // Enforce canonical DER ordering even with multiple recipients.
+            foreach (var (recipientCert, recipientKey) in new[] { (cert, key), (other, otherKey) })
+            {
+                var message = new EnvelopedCms();
+                message.Decode(encoded);
+                if (message.ContentEncryptionAlgorithm.Oid.Value != aes256 || message.RecipientInfos.Count != 2)
+                    throw new InvalidDataException("Unexpected SSC CMS profile");
+                var recipient = message.RecipientInfos.Cast<RecipientInfo>().Single(
+                    r => r.RecipientIdentifier.MatchesCertificate(recipientCert));
+                if (recipient.KeyEncryptionAlgorithm.Oid.Value != oaep || recipient.RecipientIdentifier.Type != id)
+                    throw new InvalidDataException("Unexpected SSC recipient profile");
+                message.Decrypt(recipient, recipientKey);
+                if (!message.ContentInfo.Content.AsSpan().SequenceEqual(expected))
+                    throw new InvalidDataException("SSC CMS binary content mismatch");
+            }
+        }
+        count++;
+        Console.WriteLine($"cms ({provider}): RSA-OAEP SHA-256 and AES-256-CBC verified both ways");
+    }
+    probe.WaitForExit();
+    if (probe.ExitCode != 0 || count == 0) throw new InvalidDataException("SSC CMS probe failed");
+}
 
 static void CheckSignatures(string executable, string profile)
 {

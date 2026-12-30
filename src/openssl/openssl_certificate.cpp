@@ -124,13 +124,20 @@ private:
     bytes der_;
 };
 
+X509* openssl_handle(const certificate& cert)
+{
+    if (cert.selected_provider() != provider::openssl) return nullptr;
+    return static_cast<const openssl_certificate&>(backend::native(cert)).get();
+}
+
 static result<bytes> encode_pkcs7(std::span<const certificate> certificates)
 {
     std::unique_ptr<PKCS7, decltype(&PKCS7_free)> message(
         PKCS7_sign(nullptr, nullptr, nullptr, nullptr, PKCS7_PARTIAL | PKCS7_DETACHED), PKCS7_free);
     if (!message) return failure("PKCS7_sign", errc::provider_failure);
     for (const auto& cert : certificates) {
-        auto native = static_cast<const openssl_certificate&>(backend::native(cert)).get();
+        auto native = openssl_handle(cert);
+        if (!native) return std::unexpected(error{errc::provider_mismatch, "PKCS7 certificate"});
         if (PKCS7_add_certificate(message.get(), native) != 1) {
             return failure("PKCS7_add_certificate", errc::provider_failure);
         }

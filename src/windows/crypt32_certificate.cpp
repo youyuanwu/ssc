@@ -16,12 +16,19 @@ namespace ssc::x509::detail {
 
 using namespace windows;
 
+PCCERT_CONTEXT windows_handle(const certificate& cert)
+{
+    if (cert.selected_provider() != provider::cng) return nullptr;
+    return static_cast<const windows_certificate&>(backend::native(cert)).get();
+}
+
 static result<bytes> encode_pkcs7(std::span<const certificate> certificates)
 {
     store_handle store(CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0, CERT_STORE_ENUM_ARCHIVED_FLAG, nullptr));
     if (!store) return win_error("CertOpenStore", errc::provider_failure);
     for (const auto& cert : certificates) {
-        auto native = static_cast<const windows_certificate&>(backend::native(cert)).get();
+        auto native = windows_handle(cert);
+        if (!native) return std::unexpected(error{errc::provider_mismatch, "PKCS7 certificate"});
         if (!CertAddCertificateLinkToStore(store.get(), native, CERT_STORE_ADD_ALWAYS, nullptr)) {
             return win_error("CertAddCertificateLinkToStore", errc::provider_failure);
         }

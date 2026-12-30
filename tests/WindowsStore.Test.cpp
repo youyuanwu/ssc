@@ -1,11 +1,12 @@
 #define WIN32_LEAN_AND_MEAN
+#define CRYPT_DECRYPT_MESSAGE_PARA_HAS_EXTRA_FIELDS
 #define NOMINMAX
 #include <windows.h>
 #include <ncrypt.h>
 #include <wincrypt.h>
 
 import std;
-import ssc.x509;
+import ssc.cms;
 import ssc.x509.backend;
 import ssc.tests.identity;
 import boost.ut;
@@ -34,7 +35,7 @@ struct test_handle {
 enum class native_algorithm { rsa, ecdsa, ecdh };
 
 static certificate native_identity(const provider_context& ctx, native_algorithm algorithm, bool mismatch,
-    DWORD usage = NCRYPT_ALLOW_ALL_USAGES)
+    DWORD usage = NCRYPT_ALLOW_ALL_USAGES, native::store_handle* retained_store = nullptr)
 {
     test_handle provider, key;
     check_native(NCryptOpenStorageProvider(&provider.value, MS_KEY_STORAGE_PROVIDER, 0), "NCryptOpenStorageProvider");
@@ -43,7 +44,7 @@ static certificate native_identity(const provider_context& ctx, native_algorithm
         algorithm == native_algorithm::ecdh ? NCRYPT_ECDH_P256_ALGORITHM : NCRYPT_ECDSA_P256_ALGORITHM;
     // A null name creates an ephemeral key, never a user or machine container.
     check_native(NCryptCreatePersistedKey(provider.value, &key.value, name, nullptr, 0, 0), "NCryptCreatePersistedKey");
-    if (algorithm == native_algorithm::ecdh) {
+    if (algorithm == native_algorithm::ecdh || usage != NCRYPT_ALLOW_ALL_USAGES) {
         check_native(NCryptSetProperty(key.value, NCRYPT_KEY_USAGE_PROPERTY, reinterpret_cast<PBYTE>(&usage),
             sizeof(usage), 0), "NCryptSetProperty(Key Usage)");
     }
@@ -90,6 +91,10 @@ static certificate native_identity(const provider_context& ctx, native_algorithm
         throw std::system_error(GetLastError(), std::system_category(), "CertSetCertificateContextProperty");
     }
     key.value = 0;
+    if (retained_store) {
+        retained_store->reset(CertDuplicateStore(store.get()));
+        if (!*retained_store) throw std::system_error(GetLastError(), std::system_category(), "CertDuplicateStore");
+    }
     auto reader = native::adopt_system_store(ctx, std::move(store), open_mode::read_only);
     std::vector<certificate> snapshot;
     reader->copy_to(snapshot).value();
@@ -99,6 +104,89 @@ static certificate native_identity(const provider_context& ctx, native_algorithm
 int main()
 {
     using namespace boost::ut;
+
+    "cms_compares_opensf_crypt32_message_calls_in_an_isolated_store"_test = [] {
+        auto ctx = provider_context::create(provider::cng).value();
+        native::store_handle store;
+        auto cert = native_identity(ctx, native_algorithm::rsa, false, NCRYPT_ALLOW_ALL_USAGES, &store);
+        certificate_collection identities(ctx);
+        expect(identities.add(cert).has_value()) << fatal;
+        const std::wstring text = L"SSC test";
+        auto data = std::as_bytes(std::span(text));
+        auto encoded = cms::encrypt(data, identities, cms::encryption_profile::rsa_oaep_sha256_aes256_cbc).value();
+        auto handle = store.get();
+        CRYPT_DECRYPT_MESSAGE_PARA parameters{};
+        parameters.cbSize = sizeof(parameters);
+        parameters.dwMsgAndCertEncodingType = X509_ASN_ENCODING | PKCS_7_ASN_ENCODING;
+        parameters.cCertStore = 1;
+        parameters.rghCertStore = &handle;
+        parameters.dwFlags = CRYPT_MESSAGE_SILENT_KEYSET_FLAG;
+        auto read = [&](BYTE* out, DWORD& size) {
+            return CryptDecryptMessage(&parameters, reinterpret_cast<BYTE*>(encoded.data()),
+                static_cast<DWORD>(encoded.size()), out, &size, nullptr);
+        };
+        DWORD size = 0;
+        expect(read(nullptr, size) != 0) << fatal;
+        secure_buffer result(size);
+        expect(read(reinterpret_cast<BYTE*>(result.bytes().data()), size) != 0) << fatal;
+        expect(std::ranges::equal(result.bytes().first(size), data));
+
+        // OpenSF specifies AES-256-CBC but leaves RSA transport at the Crypt32 default.
+        std::unique_ptr<const CERT_CONTEXT, decltype(&CertFreeCertificateContext)> recipient(
+            CertEnumCertificatesInStore(handle, nullptr), CertFreeCertificateContext);
+        expect(recipient != nullptr) << fatal;
+        auto target = recipient.get();
+        char algorithm[] = szOID_NIST_AES256_CBC;
+        CRYPT_ENCRYPT_MESSAGE_PARA writer{};
+        writer.cbSize = sizeof(writer);
+        writer.dwMsgEncodingType = parameters.dwMsgAndCertEncodingType;
+        writer.ContentEncryptionAlgorithm.pszObjId = algorithm;
+        auto write = [&](BYTE* out, DWORD& count) {
+            return CryptEncryptMessage(&writer, 1, &target, reinterpret_cast<const BYTE*>(data.data()),
+                static_cast<DWORD>(data.size()), out, &count);
+        };
+        expect(write(nullptr, size) != 0) << fatal;
+        bytes legacy(size);
+        expect(write(reinterpret_cast<BYTE*>(legacy.data()), size) != 0) << fatal;
+        auto rejected = cms::decrypt(byte_view(legacy).first(size), identities);
+        expect(!rejected && rejected.error().code == errc::not_supported);
+    };
+
+    "cms_uses_only_decrypt_enabled_ncrypt_keys"_test = [] {
+        auto ctx = provider_context::create(provider::cng).value();
+        for (DWORD usage : {NCRYPT_ALLOW_DECRYPT_FLAG, NCRYPT_ALLOW_SIGNING_FLAG}) {
+            auto cert = native_identity(ctx, native_algorithm::rsa, false, usage);
+            certificate_collection identities(ctx);
+            expect(identities.add(cert).has_value()) << fatal;
+            bytes data{std::byte{0x41}, std::byte{}};
+            auto message = cms::encrypt(data, identities, cms::encryption_profile::rsa_oaep_sha256_aes256_cbc).value();
+            auto plain = cms::decrypt(message, identities);
+            if (usage == NCRYPT_ALLOW_DECRYPT_FLAG) {
+                expect(plain && std::ranges::equal(plain->bytes(), data));
+                expect(!cert.get_private_key());
+                auto stale = native_identity(ctx, native_algorithm::rsa, false, NCRYPT_ALLOW_DECRYPT_FLAG);
+                certificate_collection rotated(ctx);
+                expect(rotated.add(stale).has_value()) << fatal;
+                auto mismatch = cms::decrypt(message, rotated);
+                expect(!mismatch) << fatal;
+                expect(mismatch.error().code == cms::errc::decryption_failed)
+                    << std::format("{}: {:#x}", mismatch.error().operation, mismatch.error().native_code);
+                expect(rotated.add(cert).has_value()) << fatal;
+                auto recovered = cms::decrypt(message, rotated);
+                expect(recovered && std::ranges::equal(recovered->bytes(), data));
+            } else {
+                expect(!plain && plain.error().code == crypto::key_errc::incompatible_key);
+                // A retained signer still has its original KSP restrictions after reattachment.
+                auto public_only = certificate_loader::load(ctx, cert.raw_data()).value();
+                auto signer = cert.get_private_key().value();
+                identities.clear();
+                expect(identities.add(public_only.copy_with_private_key(signer).value()).has_value()) << fatal;
+                auto denied = cms::decrypt(message, identities);
+                expect(!denied && denied.error().code == errc::provider_failure &&
+                    denied.error().source == error_source::ncrypt && denied.error().native_code != 0);
+            }
+        }
+    };
 
     "system_store_policy_on_an_isolated_crypt32_collection"_test = [] {
         auto ctx = provider_context::create(provider::cng).value();

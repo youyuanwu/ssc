@@ -15,6 +15,16 @@ import std;
 
 namespace ssc::crypto::detail {
 
+static result<bcrypt_key> aes_key(byte_view secret)
+{
+    if (secret.size() != 32) return std::unexpected(error{ssc::errc::invalid_argument, "AES-256 key"});
+    BCRYPT_KEY_HANDLE handle = nullptr;
+    auto status = BCryptGenerateSymmetricKey(BCRYPT_AES_CBC_ALG_HANDLE, &handle, nullptr, 0,
+        reinterpret_cast<PUCHAR>(const_cast<std::byte*>(secret.data())), 32, 0);
+    if (!BCRYPT_SUCCESS(status)) return key_failure("BCryptGenerateSymmetricKey", status);
+    return bcrypt_key(handle, BCryptDestroyKey);
+}
+
 static result<bcrypt_key> derive_aes_key(byte_view password, byte_view salt, int iterations)
 {
     secure_buffer secret(32);
@@ -25,27 +35,41 @@ static result<bcrypt_key> derive_aes_key(byte_view password, byte_view salt, int
         reinterpret_cast<PUCHAR>(const_cast<std::byte*>(salt.data())), static_cast<ULONG>(salt.size()),
         static_cast<ULONGLONG>(iterations), data, 32, 0);
     if (!BCRYPT_SUCCESS(status)) return key_failure("BCryptDeriveKeyPBKDF2", status);
-    BCRYPT_KEY_HANDLE handle = nullptr;
-    status = BCryptGenerateSymmetricKey(BCRYPT_AES_CBC_ALG_HANDLE, &handle, nullptr, 0, data, 32, 0);
-    if (!BCRYPT_SUCCESS(status)) return key_failure("BCryptGenerateSymmetricKey", status);
-    return bcrypt_key(handle, BCryptDestroyKey);
+    return aes_key(secret.bytes());
+}
+
+static result<secure_buffer> decrypt_cbc(BCRYPT_KEY_HANDLE key, byte_view initial_iv, byte_view ciphertext)
+{
+    BYTE iv[16];
+    if (initial_iv.size() != sizeof(iv) || ciphertext.size() > std::numeric_limits<ULONG>::max()) {
+        return std::unexpected(error{ssc::errc::invalid_argument, "AES-256-CBC"});
+    }
+    std::memcpy(iv, initial_iv.data(), sizeof(iv));
+    const auto size = static_cast<ULONG>(ciphertext.size());
+    secure_buffer plain(size);
+    ULONG written = 0;
+    auto status = BCryptDecrypt(key, reinterpret_cast<PUCHAR>(const_cast<std::byte*>(ciphertext.data())),
+        size, nullptr, iv, sizeof(iv), reinterpret_cast<PUCHAR>(plain.bytes().data()), size, &written, BCRYPT_BLOCK_PADDING);
+    if (status == STATUS_UNSUCCESSFUL || status == STATUS_DATA_ERROR) {
+        return std::unexpected(error{key_errc::key_decryption_failed, "AES-256-CBC"});
+    }
+    if (!BCRYPT_SUCCESS(status)) return key_failure("BCryptDecrypt", status);
+    plain.resize(written);
+    return plain;
 }
 
 result<secure_buffer> decrypt_cng_key(byte_view password, const encrypted_key_input& input)
 {
     auto key = derive_aes_key(password, input.salt, input.iterations);
     if (!key) return std::unexpected(key.error());
-    BYTE iv[16];
-    std::memcpy(iv, input.iv.data(), sizeof(iv));
-    const auto size = static_cast<ULONG>(input.ciphertext.size());
-    secure_buffer plain(size);
-    ULONG written = 0;
-    auto status = BCryptDecrypt(key->get(), reinterpret_cast<PUCHAR>(const_cast<std::byte*>(input.ciphertext.data())),
-        size, nullptr, iv, sizeof(iv), reinterpret_cast<PUCHAR>(plain.bytes().data()), size, &written, BCRYPT_BLOCK_PADDING);
-    if (status == STATUS_UNSUCCESSFUL || status == STATUS_DATA_ERROR) return decryption_failed();
-    if (!BCRYPT_SUCCESS(status)) return key_failure("BCryptDecrypt", status);
-    plain.resize(written);
-    return plain;
+    return decrypt_cbc(key->get(), input.iv, input.ciphertext);
+}
+
+result<secure_buffer> cng_decrypt_aes256_cbc(byte_view secret, byte_view iv, byte_view ciphertext)
+{
+    auto key = aes_key(secret);
+    if (!key) return std::unexpected(key.error());
+    return decrypt_cbc(key->get(), iv, ciphertext);
 }
 
 static CRYPT_DATA_BLOB blob(std::span<std::byte> data)

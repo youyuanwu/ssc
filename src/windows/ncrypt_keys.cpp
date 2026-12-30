@@ -61,6 +61,27 @@ struct ncrypt_private_key final : private_key_impl {
         return encode_ec_signature(signature);
     }
 
+    result<secure_buffer> unwrap_oaep_sha256(byte_view encrypted) const override
+    {
+        BCRYPT_OAEP_PADDING_INFO padding{BCRYPT_SHA256_ALGORITHM, nullptr, 0};
+        secure_buffer secret(bits / 8);
+        DWORD size = 0;
+        auto status = NCryptDecrypt(key, reinterpret_cast<PBYTE>(const_cast<std::byte*>(encrypted.data())),
+            static_cast<DWORD>(encrypted.size()), &padding, reinterpret_cast<PBYTE>(secret.bytes().data()),
+            static_cast<DWORD>(secret.bytes().size()), &size, NCRYPT_PAD_OAEP_FLAG | NCRYPT_SILENT_FLAG);
+        // The Software KSP also returns NTE_INVALID_PARAMETER for a wrong
+        // recipient key with a correctly sized encrypted key.
+        if (status != ERROR_SUCCESS && status != NTE_BAD_DATA && status != NTE_BAD_LEN &&
+            status != NTE_INVALID_PARAMETER) {
+            return ncrypt_failure("NCryptDecrypt(RSA-OAEP)", status);
+        }
+        if (status != ERROR_SUCCESS || size != 32) {
+            return std::unexpected(error{key_errc::key_decryption_failed, "RSA-OAEP"});
+        }
+        secret.resize(size);
+        return secret;
+    }
+
     NCRYPT_KEY_HANDLE key = 0;
     BOOL owned = FALSE;
     std::unique_ptr<const CERT_CONTEXT, decltype(&CertFreeCertificateContext)> owner{nullptr, CertFreeCertificateContext};
@@ -69,7 +90,7 @@ struct ncrypt_private_key final : private_key_impl {
 };
 
 result<private_key> acquire_ncrypt_key(provider_context ctx, PCCERT_CONTEXT cert,
-    signature_scheme scheme, unsigned bits, byte_view spki)
+    signature_scheme scheme, unsigned bits, byte_view spki, ncrypt_operation operation)
 {
     const bool rsa = rsa_scheme(scheme);
     if (rsa ? !supported_rsa_bits(bits) : bits != 256) {
@@ -105,8 +126,9 @@ result<private_key> acquire_ncrypt_key(provider_context ctx, PCCERT_CONTEXT cert
         sizeof(usage), &size, NCRYPT_SILENT_FLAG);
     if (status != ERROR_SUCCESS) return ncrypt_failure("NCryptGetProperty(Key Usage)", status);
     if (size != sizeof(usage)) return std::unexpected(error{ssc::errc::provider_failure, "NCrypt key usage size"});
-    if (!(usage & NCRYPT_ALLOW_SIGNING_FLAG)) {
-        return std::unexpected(error{key_errc::incompatible_key, "NCrypt signing usage"});
+    const bool signing = operation == ncrypt_operation::sign;
+    if (!(usage & (signing ? NCRYPT_ALLOW_SIGNING_FLAG : NCRYPT_ALLOW_DECRYPT_FLAG))) {
+        return std::unexpected(error{key_errc::incompatible_key, signing ? "NCrypt signing usage" : "NCrypt decrypt usage"});
     }
     // CryptAcquireCertificatePrivateKey skips its comparison for cached handles.
     auto type = public_blob_type(scheme);

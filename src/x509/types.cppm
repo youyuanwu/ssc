@@ -25,6 +25,10 @@ struct certificate_impl {
     {
         return std::unexpected(error{errc::not_supported, "acquire native key"});
     }
+    virtual result<crypto::private_key> acquire_rsa_decryption_key(unsigned, byte_view) const
+    {
+        return std::unexpected(error{errc::not_supported, "acquire native decryption key"});
+    }
     virtual result<byte_view> encoded_name(bool for_issuer) const = 0;
     virtual result<distinguished_name> subject() const = 0;
     virtual result<distinguished_name> issuer() const = 0;

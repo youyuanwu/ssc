@@ -79,13 +79,19 @@ result<bytes> openssl_private_key::sign_hash(signature_scheme requested, byte_vi
     return signature;
 }
 
+EVP_PKEY* openssl_handle(const private_key& key)
+{
+    auto retained = private_key_impl::retain(key);
+    if (!retained || retained->context.selected_provider() != provider::openssl) return nullptr;
+    return static_cast<const openssl_private_key&>(*retained).key.get();
+}
+
 result<void> sign_certificate(const private_key& signer, signature_scheme scheme, X509* certificate)
 {
-    auto retained = private_key_impl::retain(signer);
-    if (!retained || retained->context.selected_provider() != provider::openssl) {
+    auto key = openssl_handle(signer);
+    if (!key) {
         return std::unexpected(error{ssc::errc::provider_mismatch, "X509_sign_ctx"});
     }
-    auto key = static_cast<const openssl_private_key&>(*retained).key.get();
     if (X509_set_pubkey(certificate, key) != 1) return key_failure("X509_set_pubkey");
     std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> ctx(EVP_MD_CTX_new(), EVP_MD_CTX_free);
     EVP_PKEY_CTX* op = nullptr;

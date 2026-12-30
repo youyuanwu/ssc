@@ -106,6 +106,7 @@ re-export internal modules.
 | `ssc_x509` | [`ssc.x509.der`](../../src/x509/der.cppm) | Certificate-specific structural checks |
 | `ssc_x509` | [`ssc.x509.input`](../../src/x509/input.cppm), [`ssc.x509.file`](../../src/x509/file.cppm) | Certificate PEM decoding, input limits and bounded file reads |
 | `ssc_x509` | [`ssc.x509.name_match`](../../src/x509/name_match.cppm) | ASCII comparison for directory extensions and name filters |
+| `ssc_cms_internal` | [`ssc.cms.backend`](../../src/cms/backend.cppm) | EnvelopedData admission, identity selection and native encoder and decoder contracts |
 
 Dotted names are independent modules. Use a partition (`:name`) for code
 shared only within its owning module:
@@ -143,7 +144,7 @@ definitions belong to the named module. Prefix provider file names with
 `openssl_`, `cng_`, `bcrypt_`, `ncrypt_` or `crypt32_` to keep object
 basenames distinct within each archive, including for MSVC incremental linking.
 
-All three implementation targets enable `CXX_MODULE_STD` and import `std`.
+All four implementation targets enable `CXX_MODULE_STD` and import `std`.
 Neither the private interfaces nor the CMake standard-library target are
 public package dependencies.
 

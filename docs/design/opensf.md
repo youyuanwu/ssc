@@ -27,7 +27,7 @@ encrypted PKCS#8, PEM identities and certificates-only PKCS#7.
 | 1 | [Crypto compatibility](crypto.md) (implemented) | Return a negative verdict for wrong-key RSA signatures on CNG. Match `ComputeHmac` (HMAC-SHA512) and support [legacy SHA-1 certificate lookup](identity.md#identifiers) without adding general SHA-1 signing. |
 | 2 | [Usable identities](keys.md) (partial) | Combined and separate PEM files, source paths and non-exportable NCrypt signers are implemented. Legacy CryptoAPI support and machine-scope validation remain. |
 | 3 | [Self-signed certificates](issuance.md) (implemented) | Generate client/server identities or explicit CA roots with a retained signer. CSR and issuer-signed workflows are lower priority. |
-| 4 | [CMS](cms.md) | Exchange PKCS#7 enveloped data for configuration and secrets, including historical encrypted values. Test signed-message compatibility separately from raw signatures; `AccountHelper` consumes the serialized bytes. |
+| 4 | [CMS](cms.md) (partial) | RSA-OAEP SHA-256 and AES-256-CBC EnvelopedData is implemented. Legacy envelopes are excluded. Signed messages remain separate from raw signatures; `AccountHelper` consumes the serialized bytes. |
 | 5 | [PFX and persistence](encoding.md#pfx-limits-and-selection) | Bound PKCS#12 import and export, preserve associations and intermediates, round-trip with .NET and cover explicit identity installation, removal and key lifetime in isolated stores. |
 | 6 | [Peer validation](validation.md) | Build chains with system or custom trust, identify issuers, check client/server purposes and hostnames, and distinguish revoked, offline and other failures by depth. |
 | 7 | [Native TLS handoff](native-interop.md) | Retain certificates, private keys and intermediates for OpenSSL and Schannel without serializing private key material. Test both client and server credentials. |
@@ -145,7 +145,18 @@ or change trust. Those are separate operations.
 `Management/CentralSecretService/Crypto.cpp`, `Hosting2/ComConfigPackage.cpp`
 and `retail/native/FabricCommon/FabricCommon.cpp` consume certificate-based
 encryption. The managed `System.Fabric.Security.EncryptionUtility` also
-delegates to native entry points. Stored values must remain readable.
+delegates to native entry points. Stored values must remain readable during
+any future migration, but the standalone library deliberately does not
+implement legacy RSA transport.
+
+The Windows `CryptEncryptMessage` and Linux `PKCS7_encrypt` defaults use
+AES-256-CBC with RSA PKCS#1 v1.5 for ordinary RSA certificates. SSC rejects
+those messages. In isolated interoperability checks, `CryptDecryptMessage`
+read SSC issuer-and-serial OAEP envelopes. OpenSSL 3.0.13 matched the same
+recipient via the Linux OpenSF lookup, but `PKCS7_decrypt` failed;
+`CMS_decrypt` recovered the bytes. This is not a drop-in replacement for
+either existing writer. A future adapter needs a coordinated reader upgrade
+and a separate migration plan for stored values before switching writers.
 
 Keep the legacy UTF-16 byte layout, Base64 wrapping and algorithm identifiers
 at the adapter boundary. Do not reinterpret SSC input as a native Linux

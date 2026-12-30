@@ -57,6 +57,11 @@ Acquisition requests CNG only, suppresses UI and disables property repair.
 The certificate's association determines the user or machine key location.
 SSC does not create containers, search other stores or fall back to CryptoAPI.
 
+[CMS](cms.md) checks `NCRYPT_ALLOW_DECRYPT_FLAG` rather than signing permission
+when acquiring a native RSA key. A decryption-only key can read a message
+without becoming available through the signing API. Reattaching a retained
+signer to another certificate does not grant decryption rights.
+
 The signer retains a certificate reference for borrowed handles and releases
 caller-owned handles with `NCryptFreeObject`. SSC checks signing permission
 and compares the native public blob against the certificate SPKI even for

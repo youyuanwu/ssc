@@ -30,6 +30,7 @@ and module callers. Include `<system_error>` or `import std;` for comparisons.
 | `ssc::crypto::key_errc` | `ssc.crypto.key` | `invalid_key_size`, `unsupported_curve`, `invalid_signature_scheme`, `incompatible_key`, `key_not_found`, `key_already_present`, `key_mismatch`, `invalid_key_encoding`, `key_not_exportable` |
 | `ssc::x509::certificate_errc` | `ssc.x509.certificate` | `invalid_encoding`, `invalid_extension`, `duplicate_extension` |
 | `ssc::x509::store_errc` | `ssc.x509.store` | `not_found`, `store_not_found`, `already_exists`, `access_denied`, `read_only` |
+| `ssc::cms::errc` | `ssc.cms` | `invalid_envelope`, `recipient_not_found`, `decryption_failed` |
 
 Compare `failure.code` with the enum directly. Numeric values are nonzero
 and local to a category. Use `code.message()` for diagnostics, not control

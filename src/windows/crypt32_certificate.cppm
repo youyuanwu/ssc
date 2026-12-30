@@ -43,7 +43,13 @@ struct windows_certificate final : certificate_impl {
     result<crypto::private_key> acquire_native_key(crypto::signature_scheme scheme, unsigned bits,
         byte_view spki) const override
     {
-        return crypto::detail::acquire_ncrypt_key(context, get(), scheme, bits, spki);
+        return crypto::detail::acquire_ncrypt_key(context, get(), scheme, bits, spki,
+            crypto::detail::ncrypt_operation::sign);
+    }
+    result<crypto::private_key> acquire_rsa_decryption_key(unsigned bits, byte_view spki) const override
+    {
+        return crypto::detail::acquire_ncrypt_key(context, get(), crypto::signature_scheme::rsa_pss_sha256,
+            bits, spki, crypto::detail::ncrypt_operation::decrypt);
     }
 
     byte_view encoded() const noexcept override

@@ -47,6 +47,10 @@ struct private_key_impl {
     virtual result<secure_buffer> export_pkcs8() const = 0;
     virtual result<secure_buffer> export_encrypted_pkcs8(byte_view password, int iterations) const = 0;
     virtual result<bytes> sign_hash(signature_scheme requested, byte_view digest) const = 0;
+    virtual result<secure_buffer> unwrap_oaep_sha256(byte_view) const
+    {
+        return std::unexpected(error{ssc::errc::not_supported, "RSA-OAEP unwrap"});
+    }
     virtual result<bool> matches(byte_view spki) const = 0;
 
     static key_ptr retain(const private_key& key) { return key.impl_; }
