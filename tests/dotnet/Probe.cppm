@@ -7,6 +7,7 @@ using namespace ssc::x509;
 
 export void check_certificates(const provider_context&, std::span<char*> paths, bool exchanging);
 export void check_stores(const provider_context&);
+export void check_windows_keys(const provider_context&, std::string_view profile);
 export void check_enveloped(const provider_context&);
 export void check_signatures(const provider_context&, crypto::signature_scheme, std::string_view issuer_pem);
 export void check_signed(const provider_context&, crypto::signature_scheme, const certificate& issuer);

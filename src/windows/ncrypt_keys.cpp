@@ -23,7 +23,15 @@ struct ncrypt_private_key final : private_key_impl {
     ncrypt_private_key(const ncrypt_private_key&) = delete;
     ncrypt_private_key& operator=(const ncrypt_private_key&) = delete;
 
-    result<bytes> export_spki() const override { return spki; }
+    result<bytes> export_spki() const override
+    {
+        if (!spki.empty()) return spki;
+        return export_public_info(scheme, "CryptExportPublicKeyInfoEx",
+            [&](LPSTR oid, CERT_PUBLIC_KEY_INFO* info, DWORD* size) {
+                return CryptExportPublicKeyInfoEx(key, CERT_NCRYPT_KEY_SPEC, X509_ASN_ENCODING,
+                    oid, 0, nullptr, info, size);
+            });
+    }
     result<secure_buffer> export_pkcs8() const override
     {
         return std::unexpected(error{key_errc::key_not_exportable, "NCrypt private key"});
@@ -32,9 +40,11 @@ struct ncrypt_private_key final : private_key_impl {
     {
         return std::unexpected(error{key_errc::key_not_exportable, "NCrypt private key"});
     }
+    result<void> load_public_blob() const;
     result<bool> matches(byte_view encoded) const override
     {
-        return matches_public_blob(scheme, public_key_blob, encoded);
+        if (auto loaded = load_public_blob(); !loaded) return std::unexpected(loaded.error());
+        return matches_public_blob(scheme, public_blob, encoded);
     }
     result<bytes> sign_hash(signature_scheme requested, byte_view digest) const override
     {
@@ -77,8 +87,39 @@ struct ncrypt_private_key final : private_key_impl {
     BOOL owned = false;
     std::unique_ptr<const CERT_CONTEXT, decltype(&CertFreeCertificateContext)> owner{nullptr, CertFreeCertificateContext};
     bytes spki;
-    bytes public_key_blob;
+    mutable std::mutex blob_mutex;
+    mutable bytes public_blob;
 };
+
+result<DWORD> ncrypt_dword(NCRYPT_KEY_HANDLE key, LPCWSTR property, std::string_view operation)
+{
+    DWORD value = 0, size = 0;
+    auto status = NCryptGetProperty(key, property, reinterpret_cast<PBYTE>(&value), sizeof(value), &size, NCRYPT_SILENT_FLAG);
+    if (status) return ncrypt_failure(operation, status);
+    if (size != sizeof(value)) return std::unexpected(error{ssc::errc::provider_failure, operation});
+    return value;
+}
+
+result<private_key> adopt_ncrypt_key(provider_context ctx, signature_scheme scheme, unsigned bits,
+    ncrypt_handle& handle, bool finalize)
+{
+    auto signer = std::make_shared<ncrypt_private_key>(ctx, scheme, bits, byte_view{});
+    signer->key = std::exchange(handle.value, 0);
+    signer->owned = true;
+    // Allocate the owner before finalization so publication is the last fallible step.
+    if (finalize) {
+        auto status = NCryptFinalizeKey(signer->key, NCRYPT_SILENT_FLAG);
+        if (status == NTE_EXISTS) {
+            return std::unexpected(error{key_errc::key_already_present, "NCryptFinalizeKey",
+                error_source::ncrypt, static_cast<DWORD>(status)});
+        }
+        if (status) return ncrypt_failure("NCryptFinalizeKey", status);
+    } else if (!rsa_scheme(scheme)) {
+        // A generic ECDSA/ECDH key with 256 bits need not be NIST P-256.
+        if (auto loaded = signer->load_public_blob(); !loaded) return std::unexpected(loaded.error());
+    }
+    return private_key_impl::wrap(signer);
+}
 
 result<private_key> acquire_ncrypt_key(provider_context ctx, PCCERT_CONTEXT cert,
     signature_scheme scheme, unsigned bits, byte_view spki, ncrypt_operation operation)
@@ -112,41 +153,54 @@ result<private_key> acquire_ncrypt_key(provider_context ctx, PCCERT_CONTEXT cert
         signer->owner.reset(CertDuplicateCertificateContext(cert));
         if (!signer->owner) return crypt_failure("CertDuplicateCertificateContext");
     }
-    DWORD usage = 0;
-    auto status = NCryptGetProperty(signer->key, NCRYPT_KEY_USAGE_PROPERTY, reinterpret_cast<PBYTE>(&usage),
-        sizeof(usage), &size, NCRYPT_SILENT_FLAG);
-    if (status != ERROR_SUCCESS) return ncrypt_failure("NCryptGetProperty(Key Usage)", status);
-    if (size != sizeof(usage)) return std::unexpected(error{ssc::errc::provider_failure, "NCrypt key usage size"});
+    auto usage = ncrypt_dword(signer->key, NCRYPT_KEY_USAGE_PROPERTY, "NCryptGetProperty(Key Usage)");
+    if (!usage) return std::unexpected(usage.error());
     const bool signing = operation == ncrypt_operation::sign;
-    if (!(usage & (signing ? NCRYPT_ALLOW_SIGNING_FLAG : NCRYPT_ALLOW_DECRYPT_FLAG))) {
+    if (!(*usage & (signing ? NCRYPT_ALLOW_SIGNING_FLAG : NCRYPT_ALLOW_DECRYPT_FLAG))) {
         return std::unexpected(error{key_errc::incompatible_key, signing ? "NCrypt signing usage" : "NCrypt decrypt usage"});
     }
     // CryptAcquireCertificatePrivateKey skips its comparison for cached handles.
-    auto type = public_blob_type(scheme);
-    status = NCryptExportKey(signer->key, 0, type, nullptr, nullptr, 0, &size, NCRYPT_SILENT_FLAG);
-    if (status != ERROR_SUCCESS) return ncrypt_failure("NCryptExportKey(public)", status);
-    if (!size || size > sizeof(BCRYPT_RSAKEY_BLOB) + 2 * (bits / 8)) {
-        return std::unexpected(error{ssc::errc::provider_failure, "NCrypt public blob size"});
-    }
-    signer->public_key_blob.resize(size);
-    status = NCryptExportKey(signer->key, 0, type, nullptr, reinterpret_cast<PBYTE>(signer->public_key_blob.data()),
-        size, &size, NCRYPT_SILENT_FLAG);
-    if (status != ERROR_SUCCESS) return ncrypt_failure("NCryptExportKey(public)", status);
-    signer->public_key_blob.resize(size);
-    // NCrypt can label a signing-enabled P-256 key ECDH. Crypt32 imports the
-    // certificate as ECDSA. Normalize only that tag, retaining both coordinates.
-    if (!rsa && size == sizeof(BCRYPT_ECCKEY_BLOB) + 64) {
-        BCRYPT_ECCKEY_BLOB header{};
-        std::memcpy(&header, signer->public_key_blob.data(), sizeof(header));
-        if (header.dwMagic == BCRYPT_ECDH_PUBLIC_P256_MAGIC && header.cbKey == 32) {
-            header.dwMagic = BCRYPT_ECDSA_PUBLIC_P256_MAGIC;
-            std::memcpy(signer->public_key_blob.data(), &header, sizeof(header));
-        }
-    }
     auto match = signer->matches(spki);
     if (!match) return std::unexpected(match.error());
     if (!*match) return std::unexpected(error{key_errc::key_mismatch, "NCrypt certificate key"});
     return private_key_impl::wrap(signer);
+}
+
+result<void> ncrypt_private_key::load_public_blob() const
+{
+    std::lock_guard lock(blob_mutex);
+    if (!public_blob.empty()) return {};
+    DWORD size = 0;
+    auto type = public_blob_type(scheme);
+    auto status = NCryptExportKey(key, 0, type, nullptr, nullptr, 0, &size, NCRYPT_SILENT_FLAG);
+    if (status != ERROR_SUCCESS) return ncrypt_failure("NCryptExportKey(public)", status);
+    if (!size || size > sizeof(BCRYPT_RSAKEY_BLOB) + 2 * (bits / 8)) {
+        return std::unexpected(error{ssc::errc::provider_failure, "NCrypt public blob size"});
+    }
+    bytes public_key_blob(size);
+    status = NCryptExportKey(key, 0, type, nullptr, reinterpret_cast<PBYTE>(public_key_blob.data()),
+        size, &size, NCRYPT_SILENT_FLAG);
+    if (status != ERROR_SUCCESS) return ncrypt_failure("NCryptExportKey(public)", status);
+    public_key_blob.resize(size);
+    // NCrypt can label a signing-enabled P-256 key ECDH. Crypt32 imports the
+    // certificate as ECDSA. Normalize only that tag, retaining both coordinates.
+    if (!rsa_scheme(scheme)) {
+        if (size != sizeof(BCRYPT_ECCKEY_BLOB) + 64) {
+            return std::unexpected(error{key_errc::unsupported_curve, "NCrypt P-256 public blob"});
+        }
+        BCRYPT_ECCKEY_BLOB header{};
+        std::memcpy(&header, public_key_blob.data(), sizeof(header));
+        if (header.cbKey != 32 ||
+            (header.dwMagic != BCRYPT_ECDSA_PUBLIC_P256_MAGIC && header.dwMagic != BCRYPT_ECDH_PUBLIC_P256_MAGIC)) {
+            return std::unexpected(error{key_errc::unsupported_curve, "NCrypt P-256 public blob"});
+        }
+        if (header.dwMagic == BCRYPT_ECDH_PUBLIC_P256_MAGIC) {
+            header.dwMagic = BCRYPT_ECDSA_PUBLIC_P256_MAGIC;
+            std::memcpy(public_key_blob.data(), &header, sizeof(header));
+        }
+    }
+    public_blob = std::move(public_key_blob);
+    return {};
 }
 
 }

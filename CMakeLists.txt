@@ -135,6 +135,7 @@ if(SSC_ENABLE_CNG)
         src/windows/cng_hash.cpp
         src/windows/bcrypt_keys.cpp
         src/windows/ncrypt_keys.cpp
+        src/windows/ncrypt_storage.cpp
         src/windows/cng_key_encoding.cpp)
     target_sources(ssc_x509 PRIVATE
         src/windows/crypt32_certificate.cpp src/windows/crypt32_issuance.cpp src/windows/crypt32_pkcs12.cpp

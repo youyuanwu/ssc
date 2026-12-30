@@ -25,8 +25,9 @@ cmake --build build\windows-dev --target ssc_dotnet_check --parallel 2
 
 The target runs all deterministic suites. The [checker README](../../tests/dotnet/README.md)
 explains how to run individual suites, follow a PFX exchange, diagnose
-protocol errors and add new checks. The [Windows store comparison](#windows-system-stores)
-remains opt-in.
+protocol errors and add new checks. Both the read-only [Windows store comparison](#windows-system-stores)
+and the [disposable CurrentUser key test](../../tests/dotnet/README.md#disposable-windows-keys)
+require explicit opt-in.
 
 ### Coverage
 

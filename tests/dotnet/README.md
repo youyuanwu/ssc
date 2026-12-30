@@ -55,6 +55,30 @@ this is never part of the default run.
 dotnet run --project tests\dotnet -- $probe --windows-stores
 ```
 
+### Disposable Windows keys
+
+**This opt-in check writes to the CurrentUser Software KSP.** Run it only
+with permission to create and delete disposable keys. It does not modify
+certificate stores or use machine keys. The aggregate target never runs it.
+
+```powershell
+dotnet run --project tests\dotnet -- $probe --windows-keys
+```
+
+[SSC](WindowsKeys.cpp) creates non-exportable RSA and P-256 keys, rejects
+duplicate creation, releases the original handles and reopens by name.
+[.NET](WindowsKeys.cs) checks the persisted properties and public keys.
+Both sides verify signatures; SSC also decrypts CMS with the reopened RSA
+key. .NET creates fixed and generic ECDSA/ECDH fixtures, including both
+`nistP256` and `secp256r1`. SSC must reject agreement-only keys, P-384 and
+`secp256k1` (also 256 bits).
+
+The runner prints each fresh test name before creation. During cleanup it
+checks the CurrentUser scope, name and original public key before deleting
+through the verified handle, then checks that the key is absent. If the
+identity differs, it refuses deletion. Avoid forcibly terminating the run:
+interruption before the public key is recorded can leave a test key behind.
+
 ## How an exchange works
 
 [Program.cs](Program.cs) selects the suites. For `signatures`, `signed` and

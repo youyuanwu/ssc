@@ -37,6 +37,7 @@ enum class ec_curve { nist_p256 };
 enum class signature_scheme { rsa_pss_sha256, ecdsa_p256_sha256, rsa_pkcs1_sha256 };
 enum class private_key_format { pkcs8, rsa_pkcs1, ec_sec1 };
 enum class key_export_policy { non_exportable, exportable };
+enum class key_storage_location { current_user, local_machine };
 
 struct digest {
     hash_algorithm algorithm;
@@ -74,6 +75,12 @@ public:
         key_export_policy policy = key_export_policy::non_exportable);
     [[nodiscard]] static result<private_key> generate_ec(const provider_context& ctx, ec_curve curve,
         key_export_policy policy = key_export_policy::non_exportable);
+    [[nodiscard]] static result<private_key> create_persisted_rsa(const provider_context& ctx,
+        key_storage_location location, std::string_view name, unsigned bits);
+    [[nodiscard]] static result<private_key> create_persisted_ec(const provider_context& ctx,
+        key_storage_location location, std::string_view name, ec_curve curve);
+    [[nodiscard]] static result<private_key> open_persisted(const provider_context& ctx,
+        key_storage_location location, std::string_view name);
     [[nodiscard]] static result<private_key> import_unencrypted_der(private_key_format format, byte_view input,
         key_export_policy policy = key_export_policy::non_exportable);
     [[nodiscard]] static result<private_key> import_unencrypted_der(const provider_context& ctx,

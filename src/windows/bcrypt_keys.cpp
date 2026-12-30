@@ -17,18 +17,10 @@ result<bytes> encode_ec_signature(bytes& signature)
 
 result<bytes> cng_private_key::export_spki() const
 {
-    auto rsa = std::to_array(szOID_RSA_RSA);
-    auto ec = std::to_array(szOID_ECC_PUBLIC_KEY);
-    DWORD size = 0;
-    auto read = [&](CERT_PUBLIC_KEY_INFO* info) {
-        return CryptExportPublicKeyInfoFromBCryptKeyHandle(key.get(), X509_ASN_ENCODING,
-            rsa_scheme(scheme) ? rsa.data() : ec.data(), 0, nullptr, info, &size);
-    };
-    if (!read(nullptr)) return crypt_failure("CryptExportPublicKeyInfoFromBCryptKeyHandle");
-    bytes buffer(size);
-    auto info = reinterpret_cast<CERT_PUBLIC_KEY_INFO*>(buffer.data());
-    if (!read(info)) return crypt_failure("CryptExportPublicKeyInfoFromBCryptKeyHandle");
-    return encode_object(X509_PUBLIC_KEY_INFO, info);
+    return export_public_info(scheme, "CryptExportPublicKeyInfoFromBCryptKeyHandle",
+        [&](LPSTR oid, CERT_PUBLIC_KEY_INFO* info, DWORD* size) {
+            return CryptExportPublicKeyInfoFromBCryptKeyHandle(key.get(), X509_ASN_ENCODING, oid, 0, nullptr, info, size);
+        });
 }
 
 result<bytes> cng_private_key::sign_hash(signature_scheme requested, byte_view digest) const

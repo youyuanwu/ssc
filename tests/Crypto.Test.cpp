@@ -59,6 +59,29 @@ int main()
         }
     };
 
+    "persisted_keys_require_valid_explicit_storage_without_fallback"_test = [] {
+        using namespace std::string_view_literals;
+        constexpr auto user = key_storage_location::current_user;
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = provider_context::create(choice).value();
+            expect(failed_with(private_key::open_persisted(ctx, user, ""), ssc::errc::invalid_argument));
+            expect(failed_with(private_key::open_persisted(ctx, user, "a\0b"sv), ssc::errc::invalid_argument));
+            expect(failed_with(private_key::open_persisted(ctx, user, std::string(1025, 'a')), ssc::errc::limit_exceeded));
+            expect(failed_with(private_key::open_persisted(ctx, static_cast<key_storage_location>(-1), "test"),
+                ssc::errc::invalid_argument));
+            expect(failed_with(private_key::create_persisted_rsa(ctx, user, "", 1024), key_errc::invalid_key_size));
+            expect(failed_with(private_key::create_persisted_ec(ctx, user, "", static_cast<ec_curve>(-1)),
+                key_errc::unsupported_curve));
+            if (choice == provider::openssl) {
+                expect(failed_with(private_key::open_persisted(ctx, user, "test"), ssc::errc::not_supported));
+                expect(failed_with(private_key::create_persisted_rsa(ctx, user, "test", 2048), ssc::errc::not_supported));
+            } else {
+                expect(failed_with(private_key::open_persisted(ctx, user, "\xff"), ssc::errc::invalid_argument));
+            }
+        }
+    };
+
     "ephemeral_signers_export_independent_public_keys"_test = [] {
         using namespace std::string_view_literals;
         static_assert(!std::is_copy_constructible_v<private_key>);

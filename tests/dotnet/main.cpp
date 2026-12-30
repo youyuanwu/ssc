@@ -17,6 +17,7 @@ static crypto::signature_scheme signature_scheme(std::string_view profile)
 static void run(const provider_context& ctx, std::string_view suite, std::span<char*> args)
 {
     if (suite == "--windows-stores" && args.empty()) return check_stores(ctx);
+    if (suite == "--windows-keys" && args.size() == 1) return check_windows_keys(ctx, args.front());
     if (suite == "--enveloped" && args.empty()) return check_enveloped(ctx);
     if (suite == "--certificates" && !args.empty()) return check_certificates(ctx, args, true);
     if (args.size() != 1 || (suite != "--signatures" && suite != "--signed" && suite != "--pkcs12")) {
@@ -38,8 +39,9 @@ int main(int argc, char** argv)
     }
     std::string_view suite = argv[1];
     auto args = std::span(argv, argc).subspan(1);
+    const bool windows_only = suite == "--windows-stores" || suite == "--windows-keys";
     for (auto choice : {provider::cng, provider::openssl}) {
-        if (suite == "--windows-stores" ? choice != provider::cng : !provider_context::available(choice)) continue;
+        if (windows_only ? choice != provider::cng : !provider_context::available(choice)) continue;
         auto provider_name = choice == provider::cng ? "cng" : "openssl";
         try {
             auto ctx = provider_context::create(choice).value();

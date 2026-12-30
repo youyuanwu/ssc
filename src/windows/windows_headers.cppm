@@ -41,6 +41,7 @@ using ::BCryptGenerateSymmetricKey, ::BCryptImportKeyPair;
 
 using ::NCRYPT_KEY_HANDLE, ::NCryptDecrypt, ::NCryptExportKey, ::NCryptFreeObject, ::NCryptGetProperty, ::NCryptSignHash;
 using ::NCRYPT_HANDLE, ::NCryptOpenStorageProvider, ::NCryptImportKey, ::NCryptSetProperty, ::NCryptFinalizeKey;
+using ::NCryptCreatePersistedKey, ::NCryptOpenKey;
 using ::CERT_KEY_CONTEXT, ::PKCS12_PBES2_EXPORT_PARAMS, ::PFXExportCertStoreEx, ::PFXVerifyPassword;
 
 using ::CRYPT_ALGORITHM_IDENTIFIER, ::CRYPT_BIT_BLOB, ::CRYPT_DATA_BLOB, ::CRYPT_DER_BLOB, ::CRYPT_SEQUENCE_OF_ANY;
@@ -48,7 +49,7 @@ using ::CRYPT_ECC_PRIVATE_KEY_INFO, ::CRYPT_ENCRYPTED_PRIVATE_KEY_INFO, ::CRYPT_
 using ::CRYPT_RSAES_OAEP_PARAMETERS, ::CRYPT_RSA_SSA_PSS_PARAMETERS;
 using ::CryptAcquireCertificatePrivateKey, ::CryptBinaryToStringA, ::CryptStringToBinaryA;
 using ::CryptDecodeObjectEx, ::CryptEncodeObject, ::CryptEncodeObjectEx, ::CryptHashCertificate2;
-using ::CryptExportPublicKeyInfoFromBCryptKeyHandle, ::CryptImportPublicKeyInfoEx2;
+using ::CryptExportPublicKeyInfoEx, ::CryptExportPublicKeyInfoFromBCryptKeyHandle, ::CryptImportPublicKeyInfoEx2;
 
 using ::CERT_ALT_NAME_ENTRY, ::CERT_ALT_NAME_INFO, ::CERT_AUTHORITY_KEY_ID2_INFO, ::CERT_BASIC_CONSTRAINTS2_INFO;
 using ::CERT_CONTEXT, ::CERT_ECC_SIGNATURE, ::CERT_ENHKEY_USAGE, ::CERT_EXTENSION, ::CERT_INFO, ::CERT_NAME_INFO;
@@ -79,6 +80,17 @@ inline constexpr auto wc_err_invalid_chars = WC_ERR_INVALID_CHARS;
 inline constexpr auto error_success = ERROR_SUCCESS;
 inline constexpr auto error_invalid_password = ERROR_INVALID_PASSWORD;
 inline constexpr auto ms_key_storage_provider = MS_KEY_STORAGE_PROVIDER;
+inline constexpr auto ncrypt_machine_key_flag = NCRYPT_MACHINE_KEY_FLAG;
+inline constexpr auto ncrypt_persist_flag = NCRYPT_PERSIST_FLAG;
+inline constexpr auto ncrypt_rsa_algorithm = NCRYPT_RSA_ALGORITHM;
+inline constexpr auto ncrypt_ecdsa_p256_algorithm = NCRYPT_ECDSA_P256_ALGORITHM;
+inline constexpr auto ncrypt_algorithm_group_property = NCRYPT_ALGORITHM_GROUP_PROPERTY;
+inline constexpr auto ncrypt_rsa_algorithm_group = NCRYPT_RSA_ALGORITHM_GROUP;
+inline constexpr auto ncrypt_ecdsa_algorithm_group = NCRYPT_ECDSA_ALGORITHM_GROUP;
+inline constexpr auto ncrypt_ecdh_algorithm_group = NCRYPT_ECDH_ALGORITHM_GROUP;
+inline constexpr auto ncrypt_public_length_property = NCRYPT_PUBLIC_LENGTH_PROPERTY;
+inline constexpr auto ncrypt_length_property = NCRYPT_LENGTH_PROPERTY;
+inline constexpr auto nte_exists = NTE_EXISTS;
 inline constexpr auto ncrypt_pkcs8_private_key_blob = NCRYPT_PKCS8_PRIVATE_KEY_BLOB;
 inline constexpr auto ncrypt_do_not_finalize_flag = NCRYPT_DO_NOT_FINALIZE_FLAG;
 inline constexpr auto ncrypt_export_policy_property = NCRYPT_EXPORT_POLICY_PROPERTY;

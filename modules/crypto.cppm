@@ -18,6 +18,7 @@ export namespace ssc {
         using ::ssc::crypto::private_key;
         using ::ssc::crypto::private_key_format;
         using ::ssc::crypto::key_export_policy;
+        using ::ssc::crypto::key_storage_location;
         using ::ssc::crypto::ec_curve;
         using ::ssc::crypto::signature_scheme;
         using ::ssc::crypto::to_hex;
