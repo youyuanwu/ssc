@@ -1,16 +1,6 @@
-#ifdef SSC_BUILD_MODULES
 import std;
 import ssc.x509;
 import ssc.x509.backend;
-#else
-#include <ssc/x509.hpp>
-#include "x509_backend.hpp"
-#include <algorithm>
-#include <array>
-#include <charconv>
-#include <iterator>
-#include <set>
-#endif
 
 #include "certificate_file.hpp"
 

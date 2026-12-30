@@ -1,10 +1,5 @@
 #pragma once
 
-#ifndef SSC_BUILD_MODULES
-#include "hash_state.hpp"
-#include "private_key.hpp"
-#endif
-
 namespace ssc::crypto::detail {
 
 result<state_ptr> make_openssl_hash(hash_algorithm algorithm);

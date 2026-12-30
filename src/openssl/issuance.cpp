@@ -1,17 +1,10 @@
-#ifdef SSC_BUILD_MODULES
 module;
-#else
-#include "../x509_backend.hpp"
-#include <ctime>
-#endif
 
 #include <openssl/err.h>
 #include <openssl/x509v3.h>
 
-#ifdef SSC_BUILD_MODULES
 module ssc.x509.backend;
 import std;
-#endif
 
 #include "signing.hpp"
 

@@ -1,10 +1,5 @@
 #pragma once
 
-#ifndef SSC_BUILD_MODULES
-#include <ssc/crypto.hpp>
-#include <optional>
-#endif
-
 namespace ssc::crypto::detail {
 
 inline constexpr std::string_view whitespace = " \t\r\n";

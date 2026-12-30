@@ -1,14 +1,4 @@
-#ifdef SSC_BUILD_MODULES
 module;
-#else
-#include "../backend.hpp"
-#include <algorithm>
-#include <cstddef>
-#include <expected>
-#include <limits>
-#include <memory>
-#include <string_view>
-#endif
 
 #define NOMINMAX
 #include <windows.h>
@@ -18,10 +8,8 @@ module;
 #error SSC CNG requires a Windows 10 or Windows Server 2016 target or newer
 #endif
 
-#ifdef SSC_BUILD_MODULES
 module ssc.crypto.backend;
 import std;
-#endif
 
 namespace ssc::crypto::detail {
 

@@ -1,9 +1,4 @@
-#ifdef SSC_BUILD_MODULES
 module;
-#else
-#include "../backend.hpp"
-#include <utility>
-#endif
 
 #include <openssl/err.h>
 #include <openssl/evp.h>
@@ -11,10 +6,8 @@ module;
 #include <openssl/pkcs12.h>
 #include <openssl/rsa.h>
 
-#ifdef SSC_BUILD_MODULES
 module ssc.crypto.backend;
 import std;
-#endif
 
 #include "signing.hpp"
 

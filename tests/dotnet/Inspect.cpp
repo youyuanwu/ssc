@@ -1,8 +1,4 @@
-#ifdef SSC_BUILD_MODULES
 import ssc.x509;
-#else
-#include <ssc/x509.hpp>
-#endif
 
 import std;
 

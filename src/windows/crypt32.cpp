@@ -1,11 +1,4 @@
-#ifdef SSC_BUILD_MODULES
 module;
-#else
-#include "../x509_backend.hpp"
-#include "../der.hpp"
-#include <algorithm>
-#include <map>
-#endif
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -13,11 +6,9 @@ module;
 #include <bcrypt.h>
 #include <wincrypt.h>
 
-#ifdef SSC_BUILD_MODULES
 module ssc.x509.backend;
 import std;
 import ssc.x509.der;
-#endif
 
 #include "store.hpp"
 #include "ncrypt_key.hpp"

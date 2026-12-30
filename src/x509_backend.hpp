@@ -1,9 +1,5 @@
 #pragma once
 
-#ifndef SSC_BUILD_MODULES
-#include <ssc/x509.hpp>
-#endif
-
 namespace ssc::x509::detail {
 
 // Match the global forward declarations in the public header.

@@ -80,9 +80,9 @@ The [core](core.md) module also exports names in `ssc` itself, not a new
 `ssc::core` namespace.
 
 Define public non-inline functions once in ordinary component `.cpp` files.
-They import their own public module in module builds and include its header
-otherwise. Do not attach these definitions to a named module: they implement
-global-module declarations shared with header consumers. Provider build
+They import their own public module. Do not attach these definitions to a
+named module: they implement global-module declarations shared with header
+consumers. Provider build
 flags must not change exported class layout or inline behavior.
 
 ## Private implementation units
@@ -101,22 +101,20 @@ Put SDK headers in their global module fragments. The crypto backend uses
 `extern "C++"` for the hash state so its definition matches the public
 header's global forward declaration.
 
-With `SSC_BUILD_MODULES=ON`, all three implementation targets enable
-`CXX_MODULE_STD` and import `std`. With it off, they use standard headers
-and the same internal declarations without module attachment. Neither the
-private interfaces nor the CMake standard-library target are public package
-dependencies.
+All three implementation targets enable `CXX_MODULE_STD` and import `std`.
+Neither the private interfaces nor the CMake standard-library target are
+public package dependencies.
 
 ## Building and installing
 
 See [CMake consumption and tests](cmake.md) for installed and embedded
 examples. Both expose the same targets, with no test dependencies exported.
 
-Building SSC modules requires CMake 3.30+, Ninja and C++23 `import std;`
+Building SSC from source requires CMake 3.30+, Ninja and C++23 `import std;`
 support, for example Clang with libc++ on Linux or MSVC on Windows.
 Consuming installed public modules only needs CMake 3.28+ with a
 [module-capable compiler and generator](https://cmake.org/cmake/help/latest/manual/cmake-cxxmodules.7.html).
-Building SSC without modules or tests also works with CMake 3.28+.
+Installed header consumers need a compatible C++23 ABI but no module support.
 
 **Module consumer** (after defining `app`):
 
@@ -131,6 +129,7 @@ set_property(TARGET app PROPERTY CXX_SCAN_FOR_MODULES ON)
 ```cmake
 find_package(ssc CONFIG REQUIRED)
 target_link_libraries(app PRIVATE ssc::x509)
+set_property(TARGET app PROPERTY CXX_SCAN_FOR_MODULES OFF)
 ```
 
 In the source tree, [the module helper](../../cmake/sscModules.cmake) builds
@@ -144,7 +143,7 @@ The installed package has two layers:
 1. Install the compiled component libraries, their `HEADERS` file sets and
    ordinary exported targets. Propagate `cxx_std_23`, include directories and
    link requirements. Do not export private `CXX_MODULES` file sets.
-2. With module support enabled, install the `.cppm` sources and a package
+2. Install the `.cppm` sources and a package
    helper. Requesting `COMPONENTS modules` creates local module targets for
    one compatible build profile, with `ssc::<component>_modules` aliases. Register each interface
    as a `PUBLIC FILE_SET CXX_MODULES` on a real library target. Link that
@@ -201,5 +200,6 @@ incompatible BMIs or change unrelated targets' compiler flags.
 - Compile an import-only consumer using namespace operators and any public
   standard-library specializations (hashing, formatting or ranges). Verify
   reachability rather than assuming `using` exports specializations.
-- Check module-disabled installation and a header consumer with scanning off.
+- Check a plain `find_package(ssc CONFIG REQUIRED)` consumer with scanning off
+  and no module targets created.
   Run the module tests on both OSes, including both Windows providers.

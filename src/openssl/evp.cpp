@@ -1,20 +1,10 @@
-#ifdef SSC_BUILD_MODULES
 module;
-#else
-#include "../backend.hpp"
-#include <cstddef>
-#include <expected>
-#include <memory>
-#include <string_view>
-#endif
 
 #include <openssl/err.h>
 #include <openssl/evp.h>
 
-#ifdef SSC_BUILD_MODULES
 module ssc.crypto.backend;
 import std;
-#endif
 
 namespace ssc::crypto::detail {
 

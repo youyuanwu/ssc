@@ -8,8 +8,7 @@
       "binaryDir": "${sourceDir}/build/${presetName}",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "SSC_BUILD_TESTS": "ON",
-        "SSC_BUILD_MODULES": "ON"
+        "SSC_BUILD_TESTS": "ON"
       }
     },
     {

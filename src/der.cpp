@@ -1,10 +1,6 @@
-#ifdef SSC_BUILD_MODULES
 module ssc.x509.der;
 import std;
 import ssc.x509;
-#else
-#include "der.hpp"
-#endif
 
 namespace ssc::x509::der {
 

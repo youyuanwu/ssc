@@ -1,8 +1,8 @@
-#include <ssc/core.hpp>
-#include "../src/random.hpp"
-
 import std;
+import ssc.core;
 import boost.ut;
+
+#include "../src/random.hpp"
 
 int main()
 {

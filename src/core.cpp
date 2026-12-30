@@ -8,18 +8,9 @@
 #include <sys/random.h>
 #endif
 
-#ifdef SSC_BUILD_MODULES
 import std;
 import ssc.core;
 import ssc.core.random;
-#else
-#include <ssc/core.hpp>
-#include "random.hpp"
-#include <algorithm>
-#include <cstring>
-#include <string>
-#include <utility>
-#endif
 
 namespace ssc {
 

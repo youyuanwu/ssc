@@ -10,7 +10,7 @@ treating a different result as a regression.
 
 Run the [provider parity cases](provider-parity.md) on each applicable
 configuration. Keep the [module profile](modules.md) checks separate from
-cryptographic conformance: a header build does not validate BMI compatibility.
+cryptographic conformance: a header consumer does not validate BMI compatibility.
 
 ## .NET 11 certificate checker
 
@@ -162,7 +162,7 @@ Compared against `dotnet/runtime` v11.0.1:
 | Job | Configuration | Required evidence |
 | --- | --- | --- |
 | Native SSC | OpenSSL on Linux and Windows, Windows-native CNG, Windows dual-provider | Run the same [bext-ut cases through CTest](cmake.md); unsupported capabilities fail explicitly. No .NET or OpenSF checkout required. |
-| Installed consumer | Clean prefix, headers, named modules and mixed translation units | Same objects can cross translation units. Test a module-disabled installation too. |
+| Installed consumer | Clean prefix, headers, named modules and mixed translation units | Same objects can cross translation units. Also test headers with scanning off and no `modules` component requested. |
 | .NET exchange | SSC writes, .NET reads; .NET writes, SSC reads | Record runtime, OS, provider, profile and fixture ID for each direction. |
 | OpenSF adapter | Existing and adapted implementations with equivalent isolated inputs | Compare observable behavior, including errors, selection and ordering. |
 

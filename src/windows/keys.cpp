@@ -1,13 +1,4 @@
-#ifdef SSC_BUILD_MODULES
 module;
-#else
-#include "../backend.hpp"
-#include <algorithm>
-#include <array>
-#include <cstring>
-#include <type_traits>
-#include <utility>
-#endif
 
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
@@ -19,10 +10,8 @@ module;
 #include <ncrypt.h>
 #include <wincrypt.h>
 
-#ifdef SSC_BUILD_MODULES
 module ssc.crypto.backend;
 import std;
-#endif
 
 #include "ncrypt_key.hpp"
 

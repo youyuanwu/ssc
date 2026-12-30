@@ -1,10 +1,5 @@
 #pragma once
 
-#ifndef SSC_BUILD_MODULES
-#include <ssc/core.hpp>
-#include <optional>
-#endif
-
 namespace ssc::asn1 {
 
 inline unsigned octet(std::byte value) { return std::to_integer<unsigned>(value); }

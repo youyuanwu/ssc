@@ -1,8 +1,4 @@
-#ifdef SSC_BUILD_MODULES
 import ssc.x509;
-#else
-#include <ssc/x509.hpp>
-#endif
 
 import std;
 import boost.ut;
@@ -59,6 +55,7 @@ int main()
 {
     using namespace boost::ut;
     using namespace std::chrono;
+    using namespace std::chrono_literals;
 
     "error_domains_compose_without_numeric_collisions"_test = [] {
         std::error_code invalid = errc::invalid_argument;

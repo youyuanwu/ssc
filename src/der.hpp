@@ -1,10 +1,5 @@
 #pragma once
 
-#ifndef SSC_BUILD_MODULES
-#include <ssc/x509.hpp>
-#include "der_reader.hpp"
-#endif
-
 namespace ssc::x509::der {
 
 inline std::unexpected<error> invalid(std::string_view operation)

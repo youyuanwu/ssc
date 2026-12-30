@@ -29,6 +29,7 @@ For `#include <ssc/crypto.hpp>`, use these lines after `project()` instead:
 find_package(ssc CONFIG REQUIRED)
 add_executable(cert_app main.cpp)
 target_link_libraries(cert_app PRIVATE ssc::crypto)
+set_property(TARGET cert_app PROPERTY CXX_SCAN_FOR_MODULES OFF)
 ```
 
 The header path still links a compiled library, but needs no module scanner.
@@ -43,8 +44,9 @@ or `ssc::crypto` with `ssc::x509`. Both include their crypto dependencies.
 ## From a Git submodule
 
 OpenSF can use the checkout under `third_party/ssc` instead of installing
-SSC. For a module build, enable standard module discovery before the parent
-first enables C++. For example:
+SSC. Building SSC from source always requires modules, even when the parent
+uses headers. Enable standard module discovery before the parent first
+enables C++. For example:
 
 ```cmake
 cmake_minimum_required(VERSION 3.30)
@@ -56,7 +58,6 @@ project(my_project LANGUAGES CXX)
 After defining the consumer target:
 
 ```cmake
-set(SSC_BUILD_MODULES ON)
 set(SSC_BUILD_TESTS OFF)
 add_subdirectory(third_party/ssc EXCLUDE_FROM_ALL)
 
@@ -64,17 +65,16 @@ target_link_libraries(my_service PRIVATE ssc::crypto_modules)
 set_property(TARGET my_service PROPERTY CXX_SCAN_FOR_MODULES ON)
 ```
 
-Here `my_service` is an existing target. For headers only, set
-`SSC_BUILD_MODULES` to `OFF`, link `ssc::crypto` and omit the scanning line.
+Here `my_service` is an existing target. If it uses headers, link
+`ssc::crypto` and leave scanning off for `my_service`.
 Do not also call `find_package(ssc)` for an in-tree dependency.
 
-`SSC_BUILD_MODULES=ON` (default) always uses `import std;` throughout the
-[SSC implementation](modules.md). Building SSC this way requires CMake
+The [SSC implementation](modules.md) uses `import std;`. Building SSC requires CMake
 3.30+, Ninja and `23 IN_LIST CMAKE_CXX_COMPILER_IMPORT_STD`; configuration
 fails rather than silently falling back. Standalone builds load the
-[gate helper](../../cmake/ImportStd.cmake) automatically. With both
-`SSC_BUILD_MODULES` and `SSC_BUILD_TESTS` off, omit the gate and use
-CMake 3.28+ with a C++23 compiler. The library is compiled in both modes.
+[gate helper](../../cmake/ImportStd.cmake) automatically. For a toolchain
+without module support, consume an ABI-compatible installed package via
+headers instead of building SSC in the application.
 Reconfigure with `--fresh` when changing the experimental gate or toolchain.
 
 Set `SSC_ENABLE_OPENSSL` and `SSC_ENABLE_CNG` **before** adding the source
@@ -142,12 +142,11 @@ Example registration after resolving the module target:
 
 ```cmake
 add_executable(ssc_crypto_test Crypto.Test.cpp)
-target_link_libraries(ssc_crypto_test PRIVATE ssc::crypto ${ssc_ut})
+target_link_libraries(ssc_crypto_test PRIVATE ssc::crypto_modules ${ssc_ut})
 add_test(NAME ssc.crypto COMMAND ssc_crypto_test)
 ```
 
-Tests require C++23 standard library module support even when
-`SSC_BUILD_MODULES=OFF`. Neither UT nor its module requirements are installed.
+Neither UT nor its module requirements are installed.
 If a parent enables SSC tests, it must enable standard module discovery
 before `project()` and enable testing at its top level.
 

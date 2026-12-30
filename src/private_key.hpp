@@ -1,9 +1,5 @@
 #pragma once
 
-#ifndef SSC_BUILD_MODULES
-#include <ssc/crypto.hpp>
-#endif
-
 namespace ssc::crypto::detail {
 
 struct private_key_impl;

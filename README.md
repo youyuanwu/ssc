@@ -368,9 +368,8 @@ libc++ and the system OpenSSL development package. The test configuration
 uses Clang/libc++ 20 with CMake 3.31 or newer. Replace the build directory
 above with `build/linux-dev`.
 
-Presets enable the bext-ut tests. All unit tests use `import boost.ut;` and
-require a Ninja toolchain with C++23 `import std;` support (CMake 3.30+),
-even if the library itself uses headers. Only test builds fetch the pinned
+Presets enable the bext-ut tests. All unit tests use `import boost.ut;`.
+Only test builds fetch the pinned
 dependency when neither `Boost::ut_module` nor `Boost::ut` is supplied.
 For offline builds point `FETCHCONTENT_SOURCE_DIR_UT` at a local checkout.
 Without a preset, tests are off by default.
@@ -389,20 +388,13 @@ nor the checker is needed to build, install or consume SSC.
 
 ## Building the implementation
 
-With `SSC_BUILD_MODULES=ON` (default), core, crypto and X.509 import `std`
+SSC always builds with C++23 modules. Core, crypto and X.509 import `std`
 and their public APIs internally. Private modules handle random filling,
 DER parsing and the OpenSSL, CNG and Crypt32 backends. This requires
 CMake 3.30+, Ninja and a C++23 toolchain with `import std;` support.
 Configuration fails if that support is missing. When using `add_subdirectory`,
 enable [standard module discovery](cmake/ImportStd.cmake) before the parent's
-first C++ `project()` call.
-
-For a traditional build with CMake 3.28+ and no module support, disable
-both SSC modules and the module-based tests:
-
-```powershell
-cmake -S . -B build\headers -G Ninja -DSSC_BUILD_MODULES=OFF -DSSC_BUILD_TESTS=OFF
-```
+first C++ `project()` call, even if the parent uses SSC through headers.
 
 The public interfaces wrap the same headers used by non-module consumers.
 Neither installed consumption path below requires `import std;` or private
@@ -410,7 +402,17 @@ modules.
 
 ## Consume the installed package
 
-Pass `-DCMAKE_PREFIX_PATH=<install-prefix>` to CMake. For a module consumer:
+Pass `-DCMAKE_PREFIX_PATH=<install-prefix>` to CMake. For an application
+using `#include <ssc/crypto.hpp>`, link the ordinary compiled target.
+No module scanner or `import std;` support is required in the application:
+
+```cmake
+find_package(ssc CONFIG REQUIRED)
+target_link_libraries(app PRIVATE ssc::crypto)
+set_property(TARGET app PROPERTY CXX_SCAN_FOR_MODULES OFF)
+```
+
+For a module consumer:
 
 ```cmake
 find_package(ssc CONFIG REQUIRED COMPONENTS modules)
@@ -433,10 +435,10 @@ int main()
 }
 ```
 
-For headers, use `find_package(ssc CONFIG REQUIRED)`, link `ssc::crypto`
-and replace the import with `#include <ssc/crypto.hpp>`. The same targets
-are available through `add_subdirectory`. Set `SSC_BUILD_MODULES=OFF` to
-omit module interfaces entirely. See [consumer tests](tests/consumer).
+For headers, replace the import with `#include <ssc/crypto.hpp>`. Both
+styles use the same compiled library and require a compatible compiler ABI,
+standard library and runtime. The same targets are available through
+`add_subdirectory`. See [consumer tests](tests/consumer).
 
 `provider_context::create()` prefers CNG when built, otherwise OpenSSL.
 Pass `ssc::provider::openssl` or `ssc::provider::cng` to request a specific

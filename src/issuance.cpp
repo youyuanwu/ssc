@@ -1,12 +1,6 @@
-#ifdef SSC_BUILD_MODULES
 import std;
 import ssc.x509;
 import ssc.x509.backend;
-#else
-#include "x509_backend.hpp"
-#include <algorithm>
-#include <set>
-#endif
 
 #include "private_key.hpp"
 

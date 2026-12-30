@@ -1,19 +1,12 @@
-#ifdef SSC_BUILD_MODULES
 module;
-#else
-#include "../x509_backend.hpp"
-#include <bit>
-#endif
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
 #include <wincrypt.h>
 
-#ifdef SSC_BUILD_MODULES
 module ssc.x509.backend;
 import std;
-#endif
 
 namespace ssc::x509::detail {
 

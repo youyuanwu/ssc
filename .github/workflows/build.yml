@@ -11,10 +11,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-2025, preset: windows-dev, config: Debug, modules: 'ON' }
-          - { os: windows-2025, preset: windows-cng, config: Release, modules: 'ON' }
-          - { os: windows-2025, preset: windows-openssl, config: Release, modules: 'OFF' }
-          - { os: ubuntu-24.04, preset: linux-dev, config: Debug, modules: 'ON' }
+          - { os: windows-2025, preset: windows-dev, config: Debug, consumer_modules: 'ON' }
+          - { os: windows-2025, preset: windows-cng, config: Release, consumer_modules: 'ON' }
+          - { os: windows-2025, preset: windows-openssl, config: Release, consumer_modules: 'OFF' }
+          - { os: ubuntu-24.04, preset: linux-dev, config: Debug, consumer_modules: 'ON' }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -41,13 +41,13 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           $dir = "build/${{ matrix.preset }}"
           $prefix = Join-Path $PWD 'build/install'
-          cmake --preset ${{ matrix.preset }} -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DSSC_BUILD_MODULES=${{ matrix.modules }}
+          cmake --preset ${{ matrix.preset }} -DCMAKE_BUILD_TYPE=${{ matrix.config }}
           cmake --build $dir --parallel 2
           ctest --test-dir $dir --output-on-failure --no-tests=error
           if ('${{ matrix.preset }}' -eq 'windows-dev') {
               cmake --build $dir --target ssc_dotnet_check --parallel 2
           }
           cmake --install $dir --prefix $prefix
-          cmake -G Ninja -S tests/consumer -B build/consumer "-DCMAKE_PREFIX_PATH=$prefix" -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DUSE_MODULES=${{ matrix.modules }}
+          cmake -G Ninja -S tests/consumer -B build/consumer "-DCMAKE_PREFIX_PATH=$prefix" -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DUSE_MODULES=${{ matrix.consumer_modules }}
           cmake --build build/consumer --parallel 2
           ctest --test-dir build/consumer --output-on-failure --no-tests=error

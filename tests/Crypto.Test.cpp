@@ -1,6 +1,5 @@
-#include <ssc/crypto.hpp>
-
 import std;
+import ssc.crypto;
 import boost.ut;
 
 using namespace ssc;

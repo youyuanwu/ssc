@@ -1,11 +1,6 @@
 #pragma once
 
 #include <cerrno>
-#ifndef SSC_BUILD_MODULES
-#include <ssc/x509.hpp>
-#include <fstream>
-#include <type_traits>
-#endif
 
 namespace ssc::x509::detail {
 

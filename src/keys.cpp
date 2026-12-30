@@ -1,14 +1,6 @@
-#ifdef SSC_BUILD_MODULES
 import std;
 import ssc.crypto;
 import ssc.crypto.backend;
-#else
-#include "backend.hpp"
-#include <algorithm>
-#include <array>
-#include <type_traits>
-#include <utility>
-#endif
 
 #include "public_key.hpp"
 

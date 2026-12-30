@@ -1,10 +1,5 @@
 #pragma once
 
-#ifndef SSC_BUILD_MODULES
-#include <ssc/crypto.hpp>
-#include <utility>
-#endif
-
 namespace ssc::crypto::detail {
 
 inline constexpr char rsa_oid[] = "1.2.840.113549.1.1.1";

@@ -1,12 +1,4 @@
-#ifdef SSC_BUILD_MODULES
 module;
-#else
-#include "../x509_backend.hpp"
-#include <algorithm>
-#include <ctime>
-#include <limits>
-#include <type_traits>
-#endif
 
 #include <openssl/err.h>
 #include <openssl/evp.h>
@@ -14,10 +6,8 @@ module;
 #include <openssl/pkcs7.h>
 #include <openssl/x509v3.h>
 
-#ifdef SSC_BUILD_MODULES
 module ssc.x509.backend;
 import std;
-#endif
 
 namespace ssc::x509::detail {
 

@@ -3,12 +3,13 @@
 #include <windows.h>
 #include <ncrypt.h>
 #include <wincrypt.h>
-#include "../src/x509_backend.hpp"
-#include "../src/windows/store.hpp"
 
 import std;
+import ssc.x509;
 import boost.ut;
 
+#include "../src/x509_backend.hpp"
+#include "../src/windows/store.hpp"
 #include "CertificateWithKey.hpp"
 
 using namespace ssc;

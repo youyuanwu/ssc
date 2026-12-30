@@ -1,14 +1,6 @@
-#ifdef SSC_BUILD_MODULES
 import std;
 import ssc.crypto;
 import ssc.crypto.backend;
-#else
-#include "backend.hpp"
-#include <algorithm>
-#include <limits>
-#include <optional>
-#include <utility>
-#endif
 
 #include "base64.hpp"
 #include "der_reader.hpp"
