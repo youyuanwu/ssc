@@ -23,10 +23,14 @@ private:
 namespace crypto {
 
 enum class errc { invalid_hash_algorithm = 1 };
+enum class key_errc { invalid_key_size = 1, unsupported_curve, invalid_signature_scheme, incompatible_key };
 
 [[nodiscard]] std::error_code make_error_code(errc code) noexcept;
+[[nodiscard]] std::error_code make_error_code(key_errc code) noexcept;
 
 enum class hash_algorithm { sha256, sha384, sha512 };
+enum class ec_curve { nist_p256 };
+enum class signature_scheme { rsa_pss_sha256, ecdsa_p256_sha256 };
 
 struct digest {
     hash_algorithm algorithm;
@@ -36,7 +40,7 @@ struct digest {
 
 [[nodiscard]] std::string to_hex(byte_view data);
 
-namespace detail { struct hash_state; struct public_key_impl; }
+namespace detail { struct hash_state; struct public_key_impl; struct private_key_impl; }
 
 class public_key {
 public:
@@ -46,11 +50,31 @@ public:
     [[nodiscard]] bytes export_subject_public_key_info() const;
     [[nodiscard]] result<std::string> export_subject_public_key_info_pem() const;
     [[nodiscard]] result<digest> spki_fingerprint(hash_algorithm algorithm) const;
+    [[nodiscard]] result<bool> verify(signature_scheme scheme, byte_view data, byte_view signature) const;
 
 private:
     friend struct detail::public_key_impl;
     explicit public_key(std::shared_ptr<const detail::public_key_impl> impl);
     std::shared_ptr<const detail::public_key_impl> impl_;
+};
+
+class private_key {
+public:
+    [[nodiscard]] static result<private_key> generate_rsa(unsigned bits);
+    [[nodiscard]] static result<private_key> generate_rsa(const provider_context& ctx, unsigned bits);
+    [[nodiscard]] static result<private_key> generate_ec(ec_curve curve);
+    [[nodiscard]] static result<private_key> generate_ec(const provider_context& ctx, ec_curve curve);
+    private_key(private_key&&) noexcept;
+    private_key& operator=(private_key&&) noexcept;
+    ~private_key();
+
+    [[nodiscard]] result<crypto::public_key> public_key() const;
+    [[nodiscard]] result<bytes> sign(signature_scheme scheme, byte_view data) const;
+
+private:
+    explicit private_key(std::unique_ptr<detail::private_key_impl> impl);
+    static result<private_key> generate(const provider_context& ctx, signature_scheme scheme, unsigned bits);
+    std::unique_ptr<detail::private_key_impl> impl_;
 };
 
 class hasher {
@@ -81,3 +105,4 @@ private:
 }
 
 template<> struct std::is_error_code_enum<ssc::crypto::errc> : std::true_type {};
+template<> struct std::is_error_code_enum<ssc::crypto::key_errc> : std::true_type {};

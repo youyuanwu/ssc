@@ -9,7 +9,7 @@ as the first argument to select a backend for hashing, HMAC, key generation
 or import. Keys and hash states retain that choice. Do not port application-specific
 cryptographic constructions as general-purpose primitives.
 
-## Proposed API
+## API
 
 | Operation | API sketch | Result on success |
 | --- | --- | --- |
@@ -37,12 +37,25 @@ the native object. OpenSSL uses `EVP_Q_digest` and `EVP_Q_mac` for one-shot
 operations and reinitializes the existing `EVP_MD_CTX` after finalization
 when reset is requested. Failed updates or finalization invalidate a stream.
 
-Start with SHA-256/384/512 and HMAC-SHA-256. Keep SHA-1 available only for
-legacy certificate identifiers, not as a signing default. Specify complete
-signature profiles rather than accepting arbitrary strings: for example
-RSA-PSS with SHA-256, MGF1-SHA-256 and a digest-length salt, or ECDSA P-256
-with SHA-256 and DER-encoded signatures. Convert native encodings internally.
-Do not silently switch schemes when a key cannot perform an operation.
+## Signature profiles
+
+| `signature_scheme` | Generation | Signature format |
+| --- | --- | --- |
+| `rsa_pss_sha256` | `generate_rsa(2048)`, `3072` or `4096` bits | RSA-PSS with SHA-256, MGF1-SHA-256 and a 32-byte salt |
+| `ecdsa_p256_sha256` | `generate_ec(ec_curve::nist_p256)` | ECDSA P-256 with SHA-256 and a DER sequence of two integers (`DSASignatureFormat.Rfc3279DerSequence` in .NET) |
+
+`private_key::sign` and `public_key::verify` take the original message and
+hash it once. The backend uses `EVP_PKEY_sign` / `EVP_PKEY_verify` or
+`BCryptSignHash` / `BCryptVerifySignature`. Crypt32 encodes BCrypt's two
+fixed-width components for export. SSC checks the bounded P-256 DER framing
+before verification and converts the components to fixed width for BCrypt.
+
+Verification accepts generated public keys and certificate public keys.
+RSA verification requires `rsaEncryption` and at least 2048 bits. EC verification
+requires P-256, not merely any 256-bit curve. An invalid signature, including
+malformed framing, returns `false`. An incompatible key, unknown scheme or
+provider failure returns an error. Never retry under a different scheme.
+Signature verification is not certificate trust or key usage validation.
 
 ## Certificate public keys
 
@@ -62,9 +75,13 @@ supplies the algorithm OID, bit length, PEM encoding and digest.
 
 ## Key lifetime and exchange
 
-See [key ownership and storage](keys.md) for persistence, export permissions
-and external signing. `private_key` is a move-only capability, not a byte
-array. Retain the provider reference while an operation is in flight. A key
+`private_key` is a move-only capability, not a byte array. Generation uses
+ephemeral EVP or BCrypt handles. `public_key()` exports only SPKI; the public
+object is usable after the private handle is destroyed. Moved-from private
+keys report `invalid_state`. There is no private export or persistence API yet.
+
+See [key ownership and storage](keys.md) for planned persistence, export
+permissions and external signing. A key
 can be usable for signing without being readable or exportable. Destroying a
 wrapper releases the reference, not a persisted key container.
 

@@ -16,6 +16,8 @@ Console.WriteLine($"{RuntimeInformation.FrameworkDescription} on {RuntimeInforma
 if (args.Length == 2 && args[1] == "--windows-stores") return CheckStores(args[0]);
 
 int failures = 0;
+CheckSignatures(args[0], true);
+CheckSignatures(args[0], false);
 foreach (string path in args.Skip(1))
 {
     using var cert = X509CertificateLoader.LoadCertificateFromFile(path);
@@ -132,6 +134,51 @@ foreach (string path in args.Skip(1))
     }
 }
 return failures == 0 ? 0 : 1;
+
+static void CheckSignatures(string executable, bool rsa)
+{
+    byte[] data = "SSC\0signatures"u8.ToArray();
+    var hash = HashAlgorithmName.SHA256;
+    const DSASignatureFormat der = DSASignatureFormat.Rfc3279DerSequence;
+    using AsymmetricAlgorithm signer = rsa ? RSA.Create(2048) : ECDsa.Create(ECCurve.NamedCurves.nistP256);
+    var request = signer is RSA r
+        ? new CertificateRequest("CN=SSC RSA", r, hash, RSASignaturePadding.Pss)
+        : new CertificateRequest("CN=SSC EC", (ECDsa)signer, hash);
+    var start = DateTimeOffset.UnixEpoch.AddYears(55);
+    using var cert = request.CreateSelfSigned(start, start.AddYears(1));
+    byte[] signature = signer is RSA rsaKey
+        ? rsaKey.SignData(data, hash, RSASignaturePadding.Pss)
+        : ((ECDsa)signer).SignData(data, hash, der);
+    string profile = rsa ? "rsa" : "ec";
+    using var probe = Process.Start(new ProcessStartInfo(Path.GetFullPath(executable))
+    {
+        UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardInput = true,
+        StandardInputEncoding = new UTF8Encoding(false),
+        ArgumentList = { "--signature", profile, Convert.ToHexString(signature) }
+    }) ?? throw new InvalidOperationException("Cannot start SSC signature probe");
+    probe.StandardInput.Write(cert.ExportCertificatePem());
+    probe.StandardInput.Close();
+    int count = 0;
+    while (probe.StandardOutput.ReadLine() is string line)
+    {
+        var fields = line.Split(':');
+        if (fields.Length != 3) throw new InvalidDataException("Invalid SSC signature response");
+        byte[] spki = Convert.FromHexString(fields[1]);
+        byte[] signed = Convert.FromHexString(fields[2]);
+        using AsymmetricAlgorithm verifier = rsa ? RSA.Create() : ECDsa.Create();
+        verifier.ImportSubjectPublicKeyInfo(spki, out int read);
+        if (read != spki.Length || !spki.AsSpan().SequenceEqual(verifier.ExportSubjectPublicKeyInfo()))
+            throw new InvalidDataException("SSC SPKI did not round-trip");
+        bool Verify(byte[] message) => verifier is RSA key
+            ? key.VerifyData(message, signed, hash, RSASignaturePadding.Pss)
+            : ((ECDsa)verifier).VerifyData(message, signed, hash, der);
+        if (!Verify(data) || Verify([])) throw new InvalidDataException("Invalid SSC signature result");
+        Console.WriteLine($"{profile} ({fields[0]}): signatures verified both ways");
+        count++;
+    }
+    probe.WaitForExit();
+    if (probe.ExitCode != 0 || count == 0) throw new InvalidDataException($"SSC {profile} signature probe failed");
+}
 
 static string Preview(string? s) => s == null ? "<missing>" : s.Length > 100 ? s[..100] + "..." : s;
 static string Text(string s) => Convert.ToHexString(Encoding.UTF8.GetBytes(s));

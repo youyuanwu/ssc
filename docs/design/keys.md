@@ -5,6 +5,9 @@
 Use `ssc.crypto` for key operations and `ssc.x509` for certificate association.
 An opaque `private_key` is a move-only capability. It can retain a reference
 to a provider-owned object without ever exposing the private bytes.
+The implemented [signature profiles](crypto.md#signature-profiles) support
+ephemeral generation, public key derivation, signing and verification.
+Association, persistence, private export and external signing below are planned.
 
 ## Attaching an existing key
 

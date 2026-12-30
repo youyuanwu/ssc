@@ -6,10 +6,10 @@ headers. Available components:
 | Module | Header | Functionality |
 | --- | --- | --- |
 | `ssc.core` | `<ssc/core.hpp>` | Results and errors, move-only secret storage, erasure, fixed-time comparison and OS random bytes |
-| `ssc.crypto` | `<ssc/crypto.hpp>` | Provider selection, one-shot and incremental SHA-256/384/512, HMAC-SHA-256, public key inspection, SPKI export and fingerprints |
+| `ssc.crypto` | `<ssc/crypto.hpp>` | Provider selection, one-shot and incremental SHA-256/384/512, HMAC-SHA-256, ephemeral RSA and EC keys, signatures, public key inspection, SPKI export and fingerprints |
 | `ssc.x509` | `<ssc/x509.hpp>` | Public DER/PEM certificates, names, validity, serials, version, signature OID, SHA-2 fingerprints, raw and typed extensions, PEM and PKCS#7 collections, memory, directory and Windows system stores, typed searches |
 
-Private keys, chain validation, CMS and TLS are
+Private key import, persistence and certificate association, chain validation, CMS and TLS are
 [planned](docs/design/README.md), not implemented yet.
 
 ## Handle errors
@@ -86,6 +86,33 @@ RSA or EC bits. `export_subject_public_key_info()` returns owning DER bytes;
 The pin covers the full SubjectPublicKeyInfo (SPKI), including parameters.
 It stays the same across renewals that reuse the same SPKI. It does not
 establish trust.
+
+## Sign and verify a message
+
+```cpp
+import std;
+import ssc.crypto;
+
+ssc::result<bool> sign_and_verify(ssc::byte_view message)
+{
+    using namespace ssc::crypto;
+    constexpr auto scheme = signature_scheme::ecdsa_p256_sha256;
+    auto signer = private_key::generate_ec(ec_curve::nist_p256);
+    if (!signer) return std::unexpected(signer.error());
+    auto key = signer->public_key();
+    if (!key) return std::unexpected(key.error());
+    auto signature = signer->sign(scheme, message);
+    if (!signature) return std::unexpected(signature.error());
+    return key->verify(scheme, message, *signature);
+}
+```
+
+For RSA, use `private_key::generate_rsa(3072)` and
+`signature_scheme::rsa_pss_sha256`. Both factories accept a provider context
+as the first argument. Private keys are move-only and ephemeral. Their public
+keys do not retain the private handle. Supply the original message, not a
+digest. Check the **contained boolean** after checking `result`: `false`
+means the signature did not verify. See [signature profiles](docs/design/crypto.md#signature-profiles).
 
 ## Collections and memory stores
 

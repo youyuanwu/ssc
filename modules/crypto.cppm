@@ -10,10 +10,14 @@ export namespace ssc {
 
     namespace crypto {
         using ::ssc::crypto::errc;
+        using ::ssc::crypto::key_errc;
         using ::ssc::crypto::make_error_code;
         using ::ssc::crypto::hash_algorithm;
         using ::ssc::crypto::digest;
         using ::ssc::crypto::public_key;
+        using ::ssc::crypto::private_key;
+        using ::ssc::crypto::ec_curve;
+        using ::ssc::crypto::signature_scheme;
         using ::ssc::crypto::to_hex;
         using ::ssc::crypto::hasher;
         using ::ssc::crypto::hash;

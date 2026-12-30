@@ -57,7 +57,7 @@ passing tests and the tested providers. Split a row if provider support differs.
 | --- | --- | --- | --- |
 | `CryptographicOperations`, `RandomNumberGenerator` | `SecureString`, `secure_erase`, `GenerateRandomString` | [Secret buffers, comparison and random bytes](core.md) | Supported: [Windows and Linux](../../tests/Core.Test.cpp) |
 | `SHA256`, `SHA384`, `SHA512`, `HMACSHA256` | `ComputeHash`, `ComputeHmac` | [Provider-backed digests and MACs](crypto.md) | Supported: [OpenSSL and CNG](../../tests/Crypto.Test.cpp) |
-| `RSA`, `ECDsa` | Key operations | [Asymmetric keys](crypto.md) | Planned |
+| `RSA`, `ECDsa` | Key operations | [Ephemeral key generation, RSA-PSS and ECDSA signatures](crypto.md#signature-profiles) | Supported subset: [OpenSSL and Windows CNG](../../tests/Crypto.Test.cpp), [.NET exchange](interop.md) |
 | `EnvelopedCms`, `SignedCms` | `EncryptText`, `DecryptText`, `SignMessage` | [Binary CMS operations](cms.md); SF handles text encoding | Planned |
 | `PemEncoding` | PEM certificate and key loading | [Labeled PEM blocks](encoding.md) | Planned |
 | `System.Formats.Asn1` | No standalone requirement | General-purpose ASN.1 reader/writer | Deferred |

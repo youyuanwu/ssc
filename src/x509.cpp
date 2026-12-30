@@ -375,7 +375,7 @@ result<std::string> certificate_collection::export_pkcs7_pem() const
 {
     auto encoded = export_pkcs7();
     if (!encoded) return std::unexpected(encoded.error());
-    auto pem = detail::backend_for(selected_provider()).encode_pem(*encoded, "PKCS7");
+    auto pem = crypto::detail::encode_pem(selected_provider(), *encoded, "PKCS7");
     if (pem && pem->size() > certificate_collection_limits{}.max_input_bytes) {
         return std::unexpected(error{errc::limit_exceeded, "PKCS7 PEM size"});
     }
@@ -393,7 +393,6 @@ result<crypto::public_key> certificate::public_key() const
             : public_key_impl(cert->context, std::move(oid), spki), cert(std::move(cert)) {}
 
         result<unsigned> key_size() const override { return cert->key_size(); }
-        result<std::string> encode_pem() const override { return cert->api.encode_pem(spki, "PUBLIC KEY"); }
         detail::certificate_ptr cert;
     };
 
@@ -509,7 +508,7 @@ byte_view certificate::raw_data() const & noexcept { return impl_->encoded(); }
 
 result<std::string> certificate::export_pem() const
 {
-    return impl_->api.encode_pem(impl_->encoded(), "CERTIFICATE");
+    return crypto::detail::encode_pem(selected_provider(), impl_->encoded(), "CERTIFICATE");
 }
 
 }

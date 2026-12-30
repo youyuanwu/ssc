@@ -1,7 +1,7 @@
 # SSC design
 
 **Status: in development.** See the [library README](../../README.md) for
-the implemented core, digest, public certificate, memory, directory and Windows
+the implemented core, digest, signing, public certificate, memory, directory and Windows
 store APIs. These documents also describe planned validation, CMS and TLS.
 
 SSC gives applications a portable way to work with certificates and the keys

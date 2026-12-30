@@ -21,7 +21,15 @@ the SSC root in a Visual Studio developer shell:
 cmake --build build\windows-dev --target ssc_dotnet_check --parallel 2
 ```
 
-The checker reads the public OpenSSL, .NET, authority, BMPString and RSA v1 fixtures and
+The checker first generates disposable RSA-2048 and P-256 keys in .NET and
+each enabled SSC provider. SSC verifies .NET signatures using the public
+certificate, and .NET imports SSC's SPKI, checks its round trip and verifies
+the SSC signature. Both directions sign a binary message with an embedded
+NUL and reject a different message. Only public data crosses the process
+boundary. The [signature profiles](crypto.md#signature-profiles) explicitly
+select RSA-PSS and DER ECDSA rather than platform defaults.
+
+The checker then reads the public OpenSSL, .NET, authority, BMPString and RSA v1 fixtures and
 compares every enabled provider with `X509CertificateLoader`. It checks
 DER and PEM, SHA-256, padded serials, versions, signature OIDs, display
 names, UTC instants, raw extensions, criticality and typed extension
@@ -50,8 +58,8 @@ To compare another public certificate after building the probe:
 dotnet run --file tests\dotnet\Check.cs -- build\windows-dev\tests\ssc_dotnet_probe.exe server.pem
 ```
 
-Use single public certificates only. No private keys, system stores or trust
-decisions are involved. The checker normalizes .NET local validity dates
+Use single public certificates only. No caller-supplied private keys,
+system stores or trust decisions are involved. The checker normalizes .NET local validity dates
 to UTC and requests SHA-256 explicitly. The native [strict framing tests](../../tests/X509.Test.cpp)
 intentionally reject trailing data and multiple objects even where the
 platform .NET loader accepts them.

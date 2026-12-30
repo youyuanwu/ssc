@@ -80,7 +80,7 @@ std::string public_key::algorithm() const { return impl_->algorithm; }
 
 result<unsigned> public_key::key_size() const
 {
-    if (impl_->algorithm != "1.2.840.113549.1.1.1" && impl_->algorithm != "1.2.840.10045.2.1") {
+    if (impl_->algorithm != detail::rsa_oid && impl_->algorithm != detail::ec_oid) {
         return std::unexpected(error{ssc::errc::not_supported, "public_key::key_size"});
     }
     return impl_->key_size();
@@ -91,7 +91,10 @@ bytes public_key::export_subject_public_key_info() const
     return bytes(impl_->spki.begin(), impl_->spki.end());
 }
 
-result<std::string> public_key::export_subject_public_key_info_pem() const { return impl_->encode_pem(); }
+result<std::string> public_key::export_subject_public_key_info_pem() const
+{
+    return detail::encode_pem(selected_provider(), impl_->spki, "PUBLIC KEY");
+}
 
 result<digest> public_key::spki_fingerprint(hash_algorithm algorithm) const
 {

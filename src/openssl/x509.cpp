@@ -36,20 +36,6 @@ static result<bytes> decode_base64(std::string_view text, std::size_t size)
     return output;
 }
 
-static result<std::string> encode_pem(byte_view der, const char* label)
-{
-    std::unique_ptr<BIO, decltype(&BIO_free)> bio(BIO_new(BIO_s_mem()), BIO_free);
-    if (!bio || PEM_write_bio(bio.get(), label, "",
-        reinterpret_cast<const unsigned char*>(der.data()), static_cast<long>(der.size())) <= 0) {
-        return failure("PEM_write_bio", errc::provider_failure);
-    }
-    char* text = nullptr;
-    auto length = BIO_get_mem_data(bio.get(), &text);
-    if (length <= 0) return failure("BIO_get_mem_data", errc::provider_failure);
-    if (text[length - 1] == '\n') --length;
-    return std::string(text, length);
-}
-
 template<auto Decode, auto Free>
 static auto decode(byte_view input)
 {
@@ -411,7 +397,7 @@ static result<store_ptr> open_memory(provider_context ctx)
     return std::make_unique<openssl_memory_store>(ctx);
 }
 
-const backend openssl_backend{decode_base64, encode_pem, encode_pkcs7, load_openssl, decode_name,
+const backend openssl_backend{decode_base64, encode_pkcs7, load_openssl, decode_name,
     constraints, usage, purposes, alt_names, subject_id, authority_id, open_memory};
 
 }

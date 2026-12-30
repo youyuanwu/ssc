@@ -23,6 +23,12 @@ static std::string hex(byte_view data)
     return result;
 }
 
+template<class T>
+static bool failed_with(const result<T>& value, std::error_code code)
+{
+    return !value && value.error().code == code;
+}
+
 int main()
 {
     using namespace boost::ut;
@@ -52,6 +58,67 @@ int main()
             expect(!value && value.error().code == crypto::errc::invalid_hash_algorithm);
             expect(!stream && stream.error().code == crypto::errc::invalid_hash_algorithm);
         }
+    };
+
+    "ephemeral_signers_export_independent_public_keys"_test = [] {
+        using namespace std::string_view_literals;
+        static_assert(!std::is_copy_constructible_v<private_key>);
+        constexpr auto rsa = signature_scheme::rsa_pss_sha256;
+        constexpr auto ec = signature_scheme::ecdsa_p256_sha256;
+        const auto message = as_bytes("a\0bc"sv);
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = provider_context::create(choice).value();
+            for (auto scheme : {rsa, ec}) {
+                auto generate = [&] {
+                    return scheme == rsa ? private_key::generate_rsa(ctx, 2048)
+                                         : private_key::generate_ec(ctx, ec_curve::nist_p256);
+                };
+                auto other = scheme == rsa ? ec : rsa;
+                bytes signature;
+                auto key = [&] {
+                    auto original = generate().value();
+                    auto signer = std::move(original);
+                    expect(failed_with(original.sign(scheme, message), ssc::errc::invalid_state));
+                    expect(failed_with(original.public_key(), ssc::errc::invalid_state));
+                    expect(failed_with(signer.sign(other, message), key_errc::incompatible_key));
+                    signature = signer.sign(scheme, message).value();
+                    auto empty = signer.sign(scheme, {}).value();
+                    auto pub = signer.public_key().value();
+                    expect(pub.verify(scheme, {}, empty).value());
+                    return pub;
+                }();
+                expect(key.selected_provider() == choice);
+                expect(key.key_size().value() == (scheme == rsa ? 2048u : 256u));
+                expect(key.export_subject_public_key_info_pem().value().starts_with("-----BEGIN PUBLIC KEY-----\n"));
+                expect(key.verify(scheme, message, signature).value());
+                expect(!key.verify(scheme, as_bytes("a"), signature).value());
+                expect(!key.verify(scheme, message, {}).value());
+                expect(failed_with(key.verify(other, message, signature), key_errc::incompatible_key));
+                auto wrong = generate().value().public_key().value();
+                expect(!wrong.verify(scheme, message, signature).value());
+                signature.back() ^= std::byte{1};
+                expect(!key.verify(scheme, message, signature).value());
+                signature.push_back(std::byte{});
+                expect(!key.verify(scheme, message, signature).value());
+            }
+        }
+    };
+
+    "signing_profiles_are_explicit_and_ecdsa_requires_der"_test = [] {
+        expect(failed_with(private_key::generate_rsa(1024), key_errc::invalid_key_size));
+        expect(failed_with(private_key::generate_ec(static_cast<ec_curve>(99)), key_errc::unsupported_curve));
+        auto signer = private_key::generate_ec(ec_curve::nist_p256).value();
+        auto key = signer.public_key().value();
+        auto invalid = static_cast<signature_scheme>(99);
+        expect(failed_with(signer.sign(invalid, {}), key_errc::invalid_signature_scheme));
+        expect(failed_with(key.verify(invalid, {}, {}), key_errc::invalid_signature_scheme));
+        constexpr auto scheme = signature_scheme::ecdsa_p256_sha256;
+        auto signature = signer.sign(scheme, {}).value();
+        expect(signature.front() == std::byte{0x30});
+        signature.insert(signature.begin() + 1, std::byte{0x81});
+        expect(!key.verify(scheme, {}, signature).value());
+        expect(!key.verify(scheme, {}, bytes(64)).value());
     };
 
     "sha2_and_hmac_known_answers"_test = [] {

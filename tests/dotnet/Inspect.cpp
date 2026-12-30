@@ -139,6 +139,25 @@ static void inspect(const certificate_collection& collection)
     }
 }
 
+static void check_signature(const provider_context& ctx, crypto::signature_scheme scheme,
+    std::string_view pem, byte_view signature)
+{
+    using namespace std::string_view_literals;
+    auto message = std::as_bytes(std::span("SSC\0signatures"sv));
+    auto cert = certificate_loader::load(ctx, std::as_bytes(std::span(pem))).value();
+    auto key = cert.public_key().value();
+    if (!key.verify(scheme, message, signature).value() || key.verify(scheme, {}, signature).value()) {
+        throw std::runtime_error("Unexpected verification result for .NET signature");
+    }
+    auto signer = scheme == crypto::signature_scheme::rsa_pss_sha256
+        ? crypto::private_key::generate_rsa(ctx, 2048).value()
+        : crypto::private_key::generate_ec(ctx, crypto::ec_curve::nist_p256).value();
+    auto spki = signer.public_key().value().export_subject_public_key_info();
+    auto signed_data = signer.sign(scheme, message).value();
+    std::cout << (ctx.selected_provider() == provider::cng ? "cng" : "openssl") << ':'
+        << crypto::to_hex(spki) << ':' << crypto::to_hex(signed_data) << '\n';
+}
+
 int main(int argc, char** argv)
 {
     if (argc < 2) {
@@ -147,7 +166,27 @@ int main(int argc, char** argv)
     }
     bool stores = argc == 2 && std::string_view(argv[1]) == "--windows-stores";
     bool exchanging = std::string_view(argv[1]) == "--exchange";
+    bool signatures = argc == 4 && std::string_view(argv[1]) == "--signature";
     std::string pem, pkcs7;
+    bytes signature;
+    if (signatures) {
+        std::string_view hex = argv[3];
+        if ((std::string_view(argv[2]) != "rsa" && std::string_view(argv[2]) != "ec") ||
+            hex.empty() || hex.size() % 2 || !std::getline(std::cin, pem, '\0')) {
+            std::cerr << "Expected --signature rsa|ec HEX and a certificate on stdin\n";
+            return 2;
+        }
+        while (!hex.empty()) {
+            unsigned value;
+            auto [end, ec] = std::from_chars(hex.data(), hex.data() + 2, value, 16);
+            if (ec != std::errc{} || end != hex.data() + 2) {
+                std::cerr << "Invalid signature hex\n";
+                return 2;
+            }
+            signature.push_back(static_cast<std::byte>(value));
+            hex.remove_prefix(2);
+        }
+    }
     if (exchanging && (argc < 3 || !std::getline(std::cin, pem, '\0') || !std::getline(std::cin, pkcs7, '\0'))) {
         std::cerr << "Expected PEM bundle and PKCS7 PEM on standard input\n";
         return 2;
@@ -160,6 +199,11 @@ int main(int argc, char** argv)
                 inspect_stores(ctx);
                 return 0;
             }
+            if (signatures) {
+                check_signature(ctx, std::string_view(argv[2]) == "rsa" ? crypto::signature_scheme::rsa_pss_sha256
+                    : crypto::signature_scheme::ecdsa_p256_sha256, pem, signature);
+                continue;
+            }
             auto store = certificate_store::open_memory(ctx).value();
             for (int i = exchanging ? 2 : 1; i < argc; ++i) store.add(certificate_loader::load_file(ctx, argv[i]).value()).value();
             auto snapshot = store.certificates().value();
@@ -169,6 +213,9 @@ int main(int argc, char** argv)
             const auto& e = failure.error();
             std::cerr << argv[1] << ": " << e.operation << " failed: " << e.code.message()
                 << " (" << e.code << ", native " << e.native_code << ")\n";
+            return 1;
+        } catch (const std::runtime_error& failure) {
+            std::cerr << failure.what() << '\n';
             return 1;
         }
     }

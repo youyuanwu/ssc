@@ -39,28 +39,6 @@ static result<bytes> decode_base64(std::string_view text, std::size_t size)
     return output;
 }
 
-static result<std::string> encode_pem(byte_view input, const char* label)
-{
-    auto data = reinterpret_cast<const BYTE*>(input.data());
-    auto size = static_cast<DWORD>(input.size());
-    constexpr DWORD flags = CRYPT_STRING_BASE64 | CRYPT_STRING_NOCR;
-    DWORD length = 0;
-    if (!CryptBinaryToStringA(data, size, flags, nullptr, &length)) {
-        return win_error("CryptBinaryToStringA", errc::provider_failure);
-    }
-    std::string pem = std::string("-----BEGIN ") + label + "-----\n";
-    auto offset = pem.size();
-    pem.resize(offset + length);
-    if (!CryptBinaryToStringA(data, size, flags, pem.data() + offset, &length)) {
-        return win_error("CryptBinaryToStringA", errc::provider_failure);
-    }
-    pem.resize(offset + length);
-    pem += "-----END ";
-    pem += label;
-    pem += "-----";
-    return pem;
-}
-
 template<class T>
 static auto decode_object(LPCSTR type, byte_view input)
 {
@@ -525,7 +503,7 @@ static result<store_ptr> open_system(provider_context ctx, store_name name, stor
     return adopt_system_store(ctx, std::move(store), mode);
 }
 
-const backend crypt32_backend{decode_base64, encode_pem, encode_pkcs7, load_crypt32, decode_name,
+const backend crypt32_backend{decode_base64, encode_pkcs7, load_crypt32, decode_name,
     constraints, usage, purposes, alt_names, subject_id, authority_id, open_memory, open_system};
 
 }
