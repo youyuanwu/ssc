@@ -12,16 +12,23 @@ Run the [provider parity cases](provider-parity.md) on each applicable
 configuration. Keep the [module profile](modules.md) checks separate from
 cryptographic conformance: a header consumer does not validate BMI compatibility.
 
-## .NET 11 certificate checker
+## .NET 11 interoperability checker
 
 Configure SSC with `SSC_BUILD_TESTS=ON`. The optional target runs
-[Check.cs](../../tests/dotnet/Check.cs) with the .NET 11 SDK and builds a
-[native probe](../../tests/dotnet/Inspect.cpp) linked only to SSC. From
+[Check.csproj](../../tests/dotnet/Check.csproj) with the .NET 11 SDK and builds a
+[native probe](../../tests/dotnet/main.cpp) linked only to SSC. From
 the SSC root in a Visual Studio developer shell:
 
 ```powershell
 cmake --build build\windows-dev --target ssc_dotnet_check --parallel 2
 ```
+
+The target runs all deterministic suites. The [checker README](../../tests/dotnet/README.md)
+explains how to run individual suites, follow a PFX exchange, diagnose
+protocol errors and add new checks. The [Windows store comparison](#windows-system-stores)
+remains opt-in.
+
+### Coverage
 
 The checker restores `System.Security.Cryptography.Pkcs` for .NET 11 and
 exchanges `EnvelopedCms` messages in both directions. It checks two RSA
@@ -110,7 +117,7 @@ the reference CI job runs on Windows with both providers.
 To compare another public certificate after building the probe:
 
 ```powershell
-dotnet run --file tests\dotnet\Check.cs -- build\windows-dev\tests\ssc_dotnet_probe.exe server.pem
+dotnet run --project tests\dotnet -- build\windows-dev\tests\ssc_dotnet_probe.exe --suite certificates server.pem
 ```
 
 Use single public certificates only. No caller-supplied private keys,
@@ -125,7 +132,7 @@ Run this separate, opt-in comparison with the Windows-native provider
 enabled, after building the probe:
 
 ```powershell
-dotnet run --file tests\dotnet\Check.cs -- build\windows-dev\tests\ssc_dotnet_probe.exe --windows-stores
+dotnet run --project tests\dotnet -- build\windows-dev\tests\ssc_dotnet_probe.exe --windows-stores
 ```
 
 SSC and .NET open existing `Root` and `CA` stores read-only for CurrentUser

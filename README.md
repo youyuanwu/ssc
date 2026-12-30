@@ -460,7 +460,15 @@ cmake --build build\windows-dev --target ssc_dotnet_check --parallel 2
 ```
 
 It compares the public fixtures and exchanges PFX identities, CMS envelopes and signatures with each enabled
-provider. The checker restores `System.Security.Cryptography.Pkcs`. Neither .NET
+provider. The [checker README](tests/dotnet/README.md) explains the runner,
+native probe and exchange protocol. Rerun individual suites
+with `--suite`, for example:
+
+```powershell
+dotnet run --project tests\dotnet -- build\windows-dev\tests\ssc_dotnet_probe.exe --suite pkcs12
+```
+
+The checker restores `System.Security.Cryptography.Pkcs`. Neither .NET
 nor the checker is needed to build, install or consume SSC.
 
 ## Building the implementation
