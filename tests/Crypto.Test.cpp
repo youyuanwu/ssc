@@ -101,6 +101,8 @@ int main()
                 auto key = [&] {
                     auto original = generate().value();
                     auto signer = std::move(original);
+                    expect(failed_with(original.delete_persisted(), ssc::errc::invalid_state));
+                    expect(failed_with(signer.delete_persisted(), ssc::errc::not_supported));
                     expect(failed_with(signer.export_unencrypted_pkcs8(), key_errc::key_not_exportable));
                     expect(failed_with(signer.export_unencrypted_pkcs8_pem(), key_errc::key_not_exportable));
                     expect(failed_with(original.sign(scheme, message), ssc::errc::invalid_state));

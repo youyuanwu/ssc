@@ -41,7 +41,7 @@ using ::BCryptGenerateSymmetricKey, ::BCryptImportKeyPair;
 
 using ::NCRYPT_KEY_HANDLE, ::NCryptDecrypt, ::NCryptExportKey, ::NCryptFreeObject, ::NCryptGetProperty, ::NCryptSignHash;
 using ::NCRYPT_HANDLE, ::NCryptOpenStorageProvider, ::NCryptImportKey, ::NCryptSetProperty, ::NCryptFinalizeKey;
-using ::NCryptCreatePersistedKey, ::NCryptOpenKey;
+using ::NCryptCreatePersistedKey, ::NCryptOpenKey, ::NCryptDeleteKey;
 using ::CERT_KEY_CONTEXT, ::CRYPT_KEY_PROV_INFO, ::PKCS12_PBES2_EXPORT_PARAMS, ::PFXExportCertStoreEx, ::PFXVerifyPassword;
 
 using ::CRYPT_ALGORITHM_IDENTIFIER, ::CRYPT_BIT_BLOB, ::CRYPT_DATA_BLOB, ::CRYPT_DER_BLOB, ::CRYPT_SEQUENCE_OF_ANY;

@@ -73,6 +73,14 @@ key. .NET creates fixed and generic ECDSA/ECDH fixtures, including both
 `nistP256` and `secp256r1`. SSC must reject agreement-only keys, P-384 and
 `secp256k1` (also 256 bits).
 
+For the SSC-created RSA and P-256 fixtures, deletion must fail while the
+handle is shared. SSC then deletes the reopened key and .NET confirms
+absence. SSC then tests sequential name reuse with the same algorithm and
+with the other algorithm (RSA to P-256 and vice versa). Each stale deletion
+must report `key_mismatch` and leave the replacement intact. .NET checks
+the algorithm and verifies absence after SSC deletes each replacement.
+This does not test or guarantee atomic deletion during concurrent rotation.
+
 The runner prints each fresh test name before creation. During cleanup it
 checks the CurrentUser scope, name and original public key before deleting
 through the verified handle, then checks that the key is absent. If the
@@ -96,7 +104,8 @@ an internal adapter, not a public arbitrary-store API. It checks scope and
 duplicate rejection, installs the association, reopens it and tests RSA CMS
 decryption. .NET verifies a signature and reinstalls the identity. For both
 installers, SSC checks direct NCrypt reopening from the stored properties
-and installs a renewal using the recovered key. SSC removes the certificate
+and installs a renewal using the recovered key. A certificate-derived
+signer cannot delete the container. SSC removes the certificate
 and signs with the retained key. The runner verifies the key survived
 removal, then deletes it. A final import must fail with `key_not_found` and
 leave the store empty. Cleanup checks that both the key and store are gone.

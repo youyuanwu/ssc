@@ -56,6 +56,12 @@ struct private_key_impl {
 
     static key_ptr retain(const private_key& key) { return key.impl_; }
     static private_key wrap(const key_ptr& key) { return private_key(key); }
+    static private_key wrap_persisted(const key_ptr& key)
+    {
+        private_key owner(key);
+        owner.manages_storage_ = true;
+        return owner;
+    }
 
     result<void> check_scheme(signature_scheme requested, std::string_view operation) const
     {

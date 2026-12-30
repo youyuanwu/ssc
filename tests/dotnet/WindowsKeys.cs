@@ -92,19 +92,40 @@ static partial class Checks
                 bool valid = signer is RSA verifier ? verifier.VerifyData(data, signature, hash, padding) :
                     ((ECDsa)signer).VerifyData(data, signature, hash, der);
                 if (!valid) throw new InvalidDataException("Invalid SSC persisted signature");
+                if (profile is "rsa" or "ec")
+                {
+                    var originalOid = PublicKey.CreateFromSubjectPublicKeyInfo(spki, out _).Oid.Value;
+                    foreach (var field in new[] { "replacement", "cross-algorithm" })
+                    {
+                        probe.Read("deleted");
+                        VerifyAbsent();
+                        probe.Send("absent", name);
+                        original = probe.ReadBytes(field);
+                        var replacement = PublicKey.CreateFromSubjectPublicKeyInfo(original, out int read);
+                        bool sameAlgorithm = replacement.Oid.Value == originalOid;
+                        if (read != original.Length || sameAlgorithm != (field == "replacement"))
+                            throw new InvalidDataException("Unexpected replacement algorithm");
+                    }
+                }
             });
+            if (profile is "rsa" or "ec") VerifyAbsent();
         }
         finally
         {
-            if (original != null)
+            if (original != null && CngKey.Exists(name, provider, options))
             {
                 using var key = CngKey.Open(name, provider, options);
                 if (key.IsMachineKey || key.KeyName != name || !original.AsSpan().SequenceEqual(PublicIdentity(key)))
                     throw new InvalidDataException($"Refusing to delete a different CurrentUser key: {name}");
                 key.Delete();
-                if (CngKey.Exists(name, provider, options)) throw new InvalidDataException($"Cleanup failed: {name}");
-                Console.WriteLine($"{profile}: disposable CurrentUser key removed");
             }
+            VerifyAbsent();
+            Console.WriteLine($"{profile}: disposable CurrentUser key removed");
+        }
+
+        void VerifyAbsent()
+        {
+            if (CngKey.Exists(name, provider, options)) throw new InvalidDataException($"Key still present: {name}");
         }
     }
 }

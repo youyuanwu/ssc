@@ -117,6 +117,10 @@ void check_windows_identities(const provider_context& ctx, std::string_view prof
         }
         return snapshot.at(0).get_private_key().value();
     }();
+    auto denied = signer.delete_persisted();
+    if (denied || denied.error().code != errc::not_supported) {
+        throw std::runtime_error("Certificate signer acquired storage authority");
+    }
     check_renewal(ctx, name, container, signer, scheme);
     auto leaf = certificate_loader::load(ctx, der).value();
     auto retained = leaf.copy_with_private_key(signer).value();

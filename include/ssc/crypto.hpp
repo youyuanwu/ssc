@@ -26,7 +26,7 @@ enum class errc { invalid_hash_algorithm = 1 };
 enum class key_errc {
     invalid_key_size = 1, unsupported_curve, invalid_signature_scheme, incompatible_key,
     key_not_found, key_already_present, key_mismatch, invalid_key_encoding, key_not_exportable,
-    key_decryption_failed
+    key_decryption_failed, key_in_use
 };
 
 [[nodiscard]] std::error_code make_error_code(errc code) noexcept;
@@ -101,6 +101,8 @@ public:
     private_key& operator=(private_key&&) noexcept;
     ~private_key();
 
+    // Do not reuse the container name concurrently. Deletion does not revoke other open handles.
+    [[nodiscard]] result<void> delete_persisted();
     [[nodiscard]] result<crypto::public_key> public_key() const;
     [[nodiscard]] result<secure_buffer> export_unencrypted_pkcs8() const;
     [[nodiscard]] result<secure_buffer> export_unencrypted_pkcs8_pem() const;
@@ -114,6 +116,7 @@ private:
     static result<private_key> generate(const provider_context& ctx, signature_scheme scheme, unsigned bits,
         key_export_policy policy);
     std::shared_ptr<const detail::private_key_impl> impl_;
+    bool manages_storage_ = false;
 };
 
 class hasher {

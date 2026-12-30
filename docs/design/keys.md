@@ -130,10 +130,55 @@ broader permissions. Public SPKI export, certificate requests and
 Releasing the final wrapper closes the handle, **not** the container.
 Creating a key does not install a certificate. Use
 [`import_identity`](stores.md#install-an-existing-windows-identity) separately.
-Plan cleanup with the provisioning tool
-that owns the key; SSC does not yet provide durable key deletion. The
-[opt-in .NET check](../../tests/dotnet/README.md#disposable-windows-keys)
-exercises CurrentUser creation, reopening, signing, CMS decryption and cleanup.
+
+## Delete a named Windows key
+
+Like [.NET CngKey.Delete](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.cngkey.delete),
+`private_key::delete_persisted()` is an explicit operation on a key instance.
+Success deletes the stored key and invalidates the wrapper. Further use,
+including another deletion, returns `ssc::errc::invalid_state`. Failure
+does not consume the wrapper. Deletion never removes certificates.
+
+Only a wrapper returned by `create_persisted_rsa`, `create_persisted_ec`
+or `open_persisted` has storage management rights. Moving the wrapper
+transfers those rights. Ephemeral keys and signers from `get_private_key()`
+return `ssc::errc::not_supported`, even when the latter can sign a renewal.
+If a request, certificate or another wrapper still shares the same SSC key
+implementation, deletion returns `key_errc::key_in_use`.
+
+**Use a fresh container name for each rotation.** Like .NET, SSC does not
+lock other writers. Windows can delete a replacement if another writer
+reuses the name between the public-key check and `NCryptDeleteKey`, even
+when the call uses the previously checked handle. If names must be reused,
+serialize provisioning and retirement across all writers.
+
+**Deletion is not revocation.** Independent opens, installed certificates
+and other processes are not counted. Already-open handles can continue
+signing after deletion, and certificate properties may still refer to
+the missing container. Remove
+associations that should no longer be used and check for renewals sharing
+the key. When reopening for cleanup, compare the public key to the expected
+identity before deleting. For example, given an explicitly opened `key`
+and the `expected_spki` recorded at provisioning:
+
+```cpp
+ssc::result<void> retire(ssc::crypto::private_key& key, ssc::byte_view expected_spki)
+{
+    auto pub = key.public_key();
+    if (!pub) return std::unexpected(pub.error());
+    if (!std::ranges::equal(pub->export_subject_public_key_info(), expected_spki))
+        return std::unexpected(ssc::error{ssc::crypto::key_errc::key_mismatch, "retire"});
+    return key.delete_persisted();
+}
+```
+
+SSC silently reopens the container in its original scope and checks the
+algorithm family before comparing public parameters. A missing key reports
+`key_not_found`. If the name already refers to a different public key,
+including an RSA-to-EC or EC-to-RSA change, SSC returns `key_mismatch`
+without deleting the replacement. The check cannot distinguish two
+installations of the same key material. The [opt-in .NET check](../../tests/dotnet/README.md#disposable-windows-keys)
+exercises both successful deletion and sequential reuse of a name.
 
 ## Independent policy choices
 

@@ -357,6 +357,8 @@ int main()
                 const_cast<CERT_CONTEXT*>(context.get()), 0, nullptr) != 0);
             auto denied = acquired.export_unencrypted_pkcs8();
             expect(!denied && denied.error().code == crypto::key_errc::key_not_exportable);
+            auto deletion = acquired.delete_persisted();
+            expect(!deletion && deletion.error().code == errc::not_supported);
             expect(!acquired.export_encrypted_pkcs8({}, 2048));
             auto attached = leaf.copy_with_private_key(acquired).value();
             expect(attached.has_private_key());

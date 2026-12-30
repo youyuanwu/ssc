@@ -12,6 +12,15 @@ std::unexpected<error> ncrypt_failure(std::string_view operation, SECURITY_STATU
         static_cast<DWORD>(status)});
 }
 
+result<bytes> export_ncrypt_spki(NCRYPT_KEY_HANDLE key, signature_scheme scheme)
+{
+    return export_public_info(scheme, "CryptExportPublicKeyInfoEx",
+        [&](LPSTR oid, CERT_PUBLIC_KEY_INFO* info, DWORD* size) {
+            return CryptExportPublicKeyInfoEx(key, CERT_NCRYPT_KEY_SPEC, X509_ASN_ENCODING,
+                oid, 0, nullptr, info, size);
+        });
+}
+
 struct ncrypt_private_key final : private_key_impl {
     ncrypt_private_key(provider_context ctx, signature_scheme scheme, unsigned bits, byte_view spki)
         : private_key_impl(ctx, scheme, bits, key_export_policy::non_exportable), spki(spki.begin(), spki.end()) {}
@@ -26,11 +35,7 @@ struct ncrypt_private_key final : private_key_impl {
     result<bytes> export_spki() const override
     {
         if (!spki.empty()) return spki;
-        return export_public_info(scheme, "CryptExportPublicKeyInfoEx",
-            [&](LPSTR oid, CERT_PUBLIC_KEY_INFO* info, DWORD* size) {
-                return CryptExportPublicKeyInfoEx(key, CERT_NCRYPT_KEY_SPEC, X509_ASN_ENCODING,
-                    oid, 0, nullptr, info, size);
-            });
+        return export_ncrypt_spki(key, scheme);
     }
     result<secure_buffer> export_pkcs8() const override
     {
@@ -178,7 +183,7 @@ result<private_key> adopt_ncrypt_key(provider_context ctx, signature_scheme sche
         // A generic ECDSA/ECDH key with 256 bits need not be NIST P-256.
         if (auto loaded = signer->load_public_blob(); !loaded) return std::unexpected(loaded.error());
     }
-    return private_key_impl::wrap(signer);
+    return private_key_impl::wrap_persisted(signer);
 }
 
 result<private_key> acquire_ncrypt_key(provider_context ctx, PCCERT_CONTEXT cert,

@@ -22,6 +22,7 @@ struct ncrypt_key_name {
     key_storage_location location;
 };
 result<ncrypt_key_name> persisted_name(const private_key& key);
+result<void> delete_ncrypt_key(const private_key& key);
 
 struct ncrypt_handle {
     ncrypt_handle() = default;
@@ -84,6 +85,7 @@ result<bytes> export_public_info(signature_scheme scheme, std::string_view opera
 }
 
 result<DWORD> ncrypt_dword(NCRYPT_KEY_HANDLE key, LPCWSTR property, std::string_view operation);
+result<bytes> export_ncrypt_spki(NCRYPT_KEY_HANDLE key, signature_scheme scheme);
 result<private_key> adopt_ncrypt_key(provider_context ctx, signature_scheme scheme, unsigned bits,
     ncrypt_handle& handle, bool finalize);
 
