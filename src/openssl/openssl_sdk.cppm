@@ -37,6 +37,7 @@ inline constexpr auto V_ASN1_UNIVERSALSTRING = values::v_asn1_universalstring;
 inline constexpr auto V_ASN1_UTF8STRING = values::v_asn1_utf8string;
 inline constexpr auto V_ASN1_VISIBLESTRING = values::v_asn1_visiblestring;
 inline constexpr auto NID_undef = values::nid_undef;
+inline constexpr auto NID_aes_256_cbc = values::nid_aes_256_cbc;
 inline constexpr auto NID_X9_62_prime256v1 = values::nid_p256;
 inline constexpr auto NID_basic_constraints = values::nid_basic_constraints;
 inline constexpr auto NID_ext_key_usage = values::nid_ext_key_usage;

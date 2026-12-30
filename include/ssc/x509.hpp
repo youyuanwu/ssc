@@ -13,7 +13,9 @@ namespace ssc::x509 {
 enum class certificate_errc {
     invalid_encoding = 1,
     invalid_extension = 2,
-    duplicate_extension = 3
+    duplicate_extension = 3,
+    pkcs12_integrity_failed,
+    ambiguous_identity
 };
 
 enum class store_errc {
@@ -51,6 +53,19 @@ struct certificate_limits {
 struct certificate_collection_limits {
     std::size_t max_input_bytes = 64 * 1024 * 1024;
     std::size_t max_certificates = 4096;
+    certificate_limits per_certificate;
+};
+
+struct pkcs12_loader_limits {
+    std::size_t max_input_bytes = 16 * 1024 * 1024;
+    std::size_t max_certificates = 200;
+    std::size_t max_keys = 1;
+    std::size_t max_attributes = 1024;
+    std::size_t max_safes = 16;
+    std::size_t max_depth = 32;
+    std::size_t mac_iteration_limit = 300'000;
+    std::size_t individual_kdf_iteration_limit = 300'000;
+    std::size_t total_kdf_iteration_limit = 1'000'000;
     certificate_limits per_certificate;
 };
 
@@ -236,6 +251,7 @@ public:
     byte_view raw_data() const && = delete;
     [[nodiscard]] bytes export_der() const;
     [[nodiscard]] result<std::string> export_pem() const;
+    [[nodiscard]] result<secure_buffer> export_pkcs12(std::string_view password) const;
 
 private:
     friend class certificate_loader;
@@ -320,6 +336,18 @@ public:
         certificate_collection_limits limits = {});
     [[nodiscard]] static result<certificate_collection> load_pkcs7(const provider_context& ctx,
         byte_view input, certificate_collection_limits limits = {});
+    // Explicit UTF-8 password, including the empty string. Never persists keys.
+    [[nodiscard]] static result<certificate_collection> load_pkcs12(byte_view input, std::string_view password,
+        pkcs12_loader_limits limits = {}, crypto::key_export_policy policy = crypto::key_export_policy::non_exportable);
+    [[nodiscard]] static result<certificate_collection> load_pkcs12(const provider_context& ctx,
+        byte_view input, std::string_view password, pkcs12_loader_limits limits = {},
+        crypto::key_export_policy policy = crypto::key_export_policy::non_exportable);
+    [[nodiscard]] static result<certificate_collection> load_pkcs12_file(const std::filesystem::path& path,
+        std::string_view password, pkcs12_loader_limits limits = {},
+        crypto::key_export_policy policy = crypto::key_export_policy::non_exportable);
+    [[nodiscard]] static result<certificate_collection> load_pkcs12_file(const provider_context& ctx,
+        const std::filesystem::path& path, std::string_view password, pkcs12_loader_limits limits = {},
+        crypto::key_export_policy policy = crypto::key_export_policy::non_exportable);
 
 private:
     friend struct detail::directory_store;
@@ -363,6 +391,7 @@ public:
     [[nodiscard]] result<std::string> export_certificate_pems() const;
     [[nodiscard]] result<bytes> export_pkcs7() const;
     [[nodiscard]] result<std::string> export_pkcs7_pem() const;
+    [[nodiscard]] result<secure_buffer> export_pkcs12(std::string_view password) const;
 
     [[nodiscard]] result<certificate_collection> find(const by_fingerprint& filter) const;
     [[nodiscard]] result<certificate_collection> find(const by_subject& filter) const;
@@ -379,6 +408,7 @@ public:
     [[nodiscard]] result<certificate_collection> find_by_legacy_sha1_thumbprint(std::string_view hex) const;
 
 private:
+    friend class certificate_loader;
     friend class certificate_store;
     result<std::vector<certificate>::const_iterator> locate(const certificate& cert) const;
     template<class Predicate>

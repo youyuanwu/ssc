@@ -28,7 +28,7 @@ and module callers. Include `<system_error>` or `import std;` for comparisons.
 | `ssc::errc` | `ssc` | `invalid_argument`, `invalid_state`, `not_supported`, `limit_exceeded`, `provider_failure`, `provider_mismatch`, `random_failure`, `io_error` |
 | `ssc::crypto::errc` | `ssc.crypto` | `invalid_hash_algorithm` |
 | `ssc::crypto::key_errc` | `ssc.crypto.key` | `invalid_key_size`, `unsupported_curve`, `invalid_signature_scheme`, `incompatible_key`, `key_not_found`, `key_already_present`, `key_mismatch`, `invalid_key_encoding`, `key_not_exportable` |
-| `ssc::x509::certificate_errc` | `ssc.x509.certificate` | `invalid_encoding`, `invalid_extension`, `duplicate_extension` |
+| `ssc::x509::certificate_errc` | `ssc.x509.certificate` | `invalid_encoding`, `invalid_extension`, `duplicate_extension`, `pkcs12_integrity_failed`, `ambiguous_identity` |
 | `ssc::x509::store_errc` | `ssc.x509.store` | `not_found`, `store_not_found`, `already_exists`, `access_denied`, `read_only` |
 | `ssc::cms::errc` | `ssc.cms` | `invalid_envelope`, `recipient_not_found`, `decryption_failed`, `invalid_signed_data` |
 

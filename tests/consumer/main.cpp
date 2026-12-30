@@ -21,6 +21,8 @@ int main()
     if (envelope || envelope.error().code != ssc::cms::errc::invalid_envelope) return 5;
     auto signature = ssc::cms::check_signature(*ctx, {});
     if (signature || signature.error().code != ssc::cms::errc::invalid_signed_data) return 6;
+    auto pfx = ssc::x509::certificate_loader::load_pkcs12(*ctx, {}, "", ssc::x509::pkcs12_loader_limits{});
+    if (pfx || pfx.error().code != ssc::x509::certificate_errc::invalid_encoding) return 7;
     ssc::secure_buffer buffer(32);
     return ssc::random::fill(buffer.bytes()) ? 0 : 3;
 }

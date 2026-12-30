@@ -6,7 +6,7 @@ using namespace ssc::native::windows;
 
 namespace ssc::crypto::detail {
 
-static std::unexpected<error> ncrypt_failure(std::string_view operation, SECURITY_STATUS status)
+std::unexpected<error> ncrypt_failure(std::string_view operation, SECURITY_STATUS status)
 {
     return std::unexpected(error{ssc::errc::provider_failure, operation, error_source::ncrypt,
         static_cast<DWORD>(status)});

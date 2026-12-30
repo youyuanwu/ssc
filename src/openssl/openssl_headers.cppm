@@ -63,6 +63,8 @@ using ::GENERAL_NAMES, ::GENERAL_NAMES_free, ::GENERAL_NAMES_new, ::i2d_GENERAL_
 using ::d2i_AUTHORITY_KEYID, ::d2i_BASIC_CONSTRAINTS, ::d2i_EXTENDED_KEY_USAGE, ::d2i_GENERAL_NAMES;
 
 using ::PKCS7, ::PKCS7_add_certificate, ::PKCS7_free, ::PKCS7_sign, ::i2d_PKCS7;
+using ::PKCS12, ::PKCS12_create, ::PKCS12_free, ::PKCS12_verify_mac, ::d2i_PKCS12, ::i2d_PKCS12, ::UTF8_getc;
+using X509_stack = STACK_OF(X509);
 using ::CMS_ContentInfo, ::CMS_ContentInfo_free, ::CMS_RecipientInfo, ::CMS_RecipientInfo_decrypt;
 using ::CMS_RecipientInfo_get0_pkey_ctx, ::CMS_RecipientInfo_set0_pkey, ::CMS_SignerInfo_get0_pkey_ctx;
 using ::CMS_add1_recipient_cert, ::CMS_add1_signer, ::CMS_dataInit, ::CMS_decrypt, ::CMS_encrypt, ::CMS_final;
@@ -72,6 +74,9 @@ int ERR_GET_LIB(unsigned long code) { return ::ERR_GET_LIB(code); }
 int ERR_GET_REASON(unsigned long code) { return ::ERR_GET_REASON(code); }
 
 // Parentheses suppress function-like macros in declarations, not in the calls.
+X509_stack* (sk_X509_new_null)() { return sk_X509_new_null(); }
+int (sk_X509_push)(X509_stack* certs, X509* cert) { return sk_X509_push(certs, cert); }
+void (sk_X509_free)(X509_stack* certs) { sk_X509_free(certs); }
 void (OPENSSL_free)(void* data) { OPENSSL_free(data); }
 long (BIO_get_cipher_status)(BIO* bio) { return BIO_get_cipher_status(bio); }
 #ifdef BIO_eof
@@ -131,6 +136,7 @@ inline constexpr auto v_asn1_universalstring = V_ASN1_UNIVERSALSTRING;
 inline constexpr auto v_asn1_utf8string = V_ASN1_UTF8STRING;
 inline constexpr auto v_asn1_visiblestring = V_ASN1_VISIBLESTRING;
 inline constexpr auto nid_undef = NID_undef;
+inline constexpr auto nid_aes_256_cbc = NID_aes_256_cbc;
 inline constexpr auto nid_p256 = NID_X9_62_prime256v1;
 inline constexpr auto nid_basic_constraints = NID_basic_constraints;
 inline constexpr auto nid_ext_key_usage = NID_ext_key_usage;

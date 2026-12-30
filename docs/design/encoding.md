@@ -160,19 +160,61 @@ truncate to a machine integer. Keep text conversion outside binary CMS operation
 
 ## PFX limits and selection
 
-Following [.NET Pkcs12LoaderLimits](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.x509certificates.pkcs12loaderlimits?view=net-11.0),
-`pkcs12_loader_limits` bounds bytes, nesting, certificate and key counts,
-individual and aggregate KDF iterations and MAC iterations. Use finite
-defaults and [charge work incrementally](parsing.md) before each provider
-operation, including work on bags inside an encrypted safe.
-Reject conflicting duplicate attributes. Do not let a friendly name, storage
-hint or local key ID alone establish correspondence. Verify matching public
-keys. Never choose the first identity from an ambiguous collection.
+`certificate_loader::load_pkcs12` and `load_pkcs12_file` return a
+`certificate_collection`. Accept one password-protected PKCS#8 key and one
+matching X.509 certificate, plus optional public certificates. The loader
+requires a v3 DER PFX with a SHA-256 MAC. Safes can be `data` or
+`encryptedData`; encrypted safes and keys use PBES2 with PBKDF2-HMAC-SHA256
+and AES-256-CBC. Reject unencrypted key bags, nested safe-contents bags,
+TripleDES, SHA-1 and missing integrity protection. Do not retry other profiles.
 
-Preserve the distinction between absent and empty passwords where the format
-requires it. Return `limit_exceeded` for exceeded bounds and `not_supported`
-when the backend cannot enforce them. Use [secure storage](core.md) for
-private exports and temporary password material.
+The password is a required UTF-8 `std::string_view` of at most 4,096 bytes.
+Empty is supported; embedded NULs are rejected because the native writers
+use terminated strings. This is not the binary password API of PKCS#8.
+For an empty password only, accept both the empty and null PKCS#12 MAC
+encodings, as in .NET. Crypt32 handles this internally. OpenSSL tries the
+null encoding only after an empty-password MAC mismatch, never on a
+provider error. This does not retry key or safe decryption.
+
+`pkcs12_loader_limits` follows [.NET's defaults](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/Common/src/System/Security/Cryptography/X509Certificates/Pkcs12LoaderLimits.cs)
+for certificates and derivation work, with a narrower single-key profile.
+Callers can lower, not raise, the limits:
+
+| Resource | Maximum |
+| --- | ---: |
+| Input or output | 16 MiB |
+| Certificates / shrouded keys | 200 / 1 |
+| Safes / bag attributes | 16 / 1,024 |
+| DER depth / elements per decoded structure | 32 / 16,384 |
+| MAC iterations per attempt | 300,000 (at most two attempts for an empty password, one otherwise) |
+| Individual / total PBKDF2 iterations | 300,000 / 1,000,000 |
+| Salt | 1,024 bytes |
+
+The [reader](../../src/x509/pkcs12_decode.cpp) applies the MAC limit before
+verification, then [charges work incrementally](parsing.md) across all safes
+and keys, even for shrouded keys inside encrypted safes. Per-certificate
+limits apply separately. Wrong MAC passwords and MAC mismatches report
+`pkcs12_integrity_failed`. After MAC verification and successful decryption,
+key import preserves errors such as `unsupported_curve`. Standalone encrypted
+PKCS#8 still uses its generic decryption error. A repeated attribute OID or
+more than one value for an attribute on a bag reports `limit_exceeded`.
+Empty attribute sets such as the Microsoft machine-key marker are ignored.
+Friendly names, local key IDs and storage hints do not establish identity.
+The provider compares public keys; no match fails with `key_mismatch`,
+multiple matching certificates with `ambiguous_identity`. No partial result
+is returned. Chain validation and installation are separate concerns.
+
+`export_pkcs12(password)` on a certificate exports only its identity. On
+a collection it requires exactly one key-bearing entry and includes the
+public entries. Both require an explicitly exportable key and return a
+`secure_buffer`. [OpenSSL](../../src/openssl/openssl_pkcs12.cpp) uses
+`PKCS12_create` with AES-256-CBC and 100,000 iterations for both PBKDF2
+and the MAC. [Windows](../../src/windows/crypt32_pkcs12.cpp) uses
+`PFXExportCertStoreEx` with `AES256-SHA256`, encrypted certificates and
+system-selected iteration counts. The writer verifies the MAC, profile and
+bounds and decrypts certificate safes to compare the exact DER including
+duplicate counts, without reloading the certificates or unwrapping the key.
+Do not rely on ordering, bag metadata or randomized encodings.
 
 **Acceptance:** Exchange multi-certificate bundles with .NET, compare DER
 sets for unordered collections and check key associations after PFX import.

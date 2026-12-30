@@ -1,0 +1,124 @@
+# SSC interoperability checks against .NET 11
+
+The checker runs two programs. A C# runner uses .NET's cryptography APIs
+as a reference. A C++ child process (the **probe**) calls SSC using each
+enabled provider. They exchange data over local pipes, so neither program
+needs to load the other's libraries.
+
+For public certificates the runner compares individual fields. For randomized
+outputs such as signatures and PFX files, each side reads what the other
+produced and checks the result, not whether the encoded bytes are identical.
+These checks do not establish certificate trust.
+
+## Run the checks
+
+Run these examples from the **SSC repository root**, not this directory.
+Use an x64 Visual Studio developer shell with the .NET 11 SDK and the
+[SSC build prerequisites](../../README.md). The `windows-dev` preset enables
+tests and both CNG and OpenSSL. The first run restores
+`System.Security.Cryptography.Pkcs` for [Check.csproj](Check.csproj).
+
+```powershell
+cmake --preset windows-dev
+cmake --build build\windows-dev --target ssc_dotnet_check --parallel 1
+```
+
+The [CMake target](../CMakeLists.txt) builds `ssc_dotnet_probe` and runs
+all five deterministic suites with the seven public fixtures in [tests](..).
+To rerun one suite, use the built probe:
+
+```powershell
+$probe = 'build\windows-dev\tests\ssc_dotnet_probe.exe'
+dotnet run --project tests\dotnet -- $probe --suite pkcs12
+dotnet run --project tests\dotnet -- $probe --suite certificates tests\certificate.pem tests\authority.pem
+```
+
+`dotnet run` rebuilds the C# project, **not the C++ probe**. After a native
+change, rebuild `ssc_dotnet_probe` or rerun `ssc_dotnet_check`. Passing
+certificate paths without `--suite` runs all five suites with those fixtures.
+Supply only public certificates, one per file.
+
+| Suite | What it checks | Implementations |
+| --- | --- | --- |
+| `certificates` | Metadata, extensions, searches, collections, PEM and PKCS#7 | [C#](Certificates.cs) / [C++](Certificates.cpp) |
+| `enveloped` | CMS encryption and decryption with two RSA recipients | [C#](Enveloped.cs) / [C++](Enveloped.cpp) |
+| `signatures` | Key interchange, raw signatures and self-signed certificates | [C#](Signatures.cs) / [C++](Signatures.cpp) |
+| `signed` | Attached and detached CMS signatures | [C#](Signed.cs) / [C++](Signed.cpp) |
+| `pkcs12` | PFX exchange, key association, resource limits and rejection cases | [C#](Pkcs12.cs) / [C++](Pkcs12.cpp) |
+
+The [Windows store check](Stores.cs) is separate. Its [native half](Stores.cpp)
+requires CNG. Both sides open existing `Root` and `CA` stores read-only for
+CurrentUser and LocalMachine. Store contents can change between reads, so
+this is never part of the default run.
+
+```powershell
+dotnet run --project tests\dotnet -- $probe --windows-stores
+```
+
+## How an exchange works
+
+[Program.cs](Program.cs) selects the suites. For `signatures`, `signed` and
+`pkcs12`, [Identity.cs](Identity.cs) generates a disposable issuer for each
+profile: RSA-PSS (`rsa`), RSA PKCS#1 (`pkcs1`) and P-256 ECDSA (`ec`).
+[Probe.cs](Probe.cs) starts the native executable for each suite/profile,
+or once per primary certificate for `certificates`. [main.cpp](main.cpp)
+dispatches the suite once per available provider in that process.
+
+For example, `pkcs12/ec (cng)` identifies one exchange:
+
+1. .NET sends the public issuer certificate. [SSC](Identity.cpp) generates a
+   P-256 key and sends its public key as SubjectPublicKeyInfo (SPKI).
+2. .NET issues a leaf certificate for that SPKI. SSC attaches its private key.
+3. .NET exports a PFX containing the **issuer's** private key and the public
+   leaf. SSC imports it and checks which certificate has the key.
+4. SSC exports the reverse pairing: the **leaf's** private key and the public
+   issuer. .NET verifies the MAC, imports with `EphemeralKeySet`, checks both
+   certificates and signs with the recovered key.
+5. .NET sends additional fixtures for SSC to accept or reject. A successful
+   provider exchange ends with `done` before the next provider starts.
+
+### Pipe protocol
+
+The [C# runner](Probe.cs) and [C++ probe module](Probe.cppm) use **named,
+ordered** messages. The probe writes one line at a time to stdout. The runner
+replies on the probe's stdin only after seeing the expected request.
+
+| Probe stdout | Meaning |
+| --- | --- |
+| `provider=cng` or `provider=openssl` | Start a provider exchange. |
+| `?name` | Request input. The runner writes UTF-8 text followed by a NUL byte. Binary inputs are hex-encoded first. |
+| `name=value` | Return a field to the runner. Binary results use hex. |
+| `end-fields` | End the variable-length certificate field list. |
+| `done` | All native checks for this provider passed. |
+
+Keep stdout reserved for the protocol. Send native diagnostics to stderr.
+Never log pipe contents or put private material on the command line. Use
+only disposable test keys.
+
+## Debug or extend a suite
+
+If a check fails, look for the last suite/profile and provider label, then
+read the native stderr diagnostic or managed exception. An unexpected marker
+usually means a stale probe or a different message order on the two sides.
+The runner also rejects duplicate providers, no providers and nonzero probe
+exits. Certificate mismatches report the fixture, provider and field.
+
+To add a case, edit the paired files in the table. Match each call in order:
+
+| C# | C++ |
+| --- | --- |
+| `probe.Send("leaf", pem)` | `read_text("leaf")` |
+| `probe.Send("key", privatePem)` | `read_key("key")` (bounded secure buffer) |
+| `probe.Send("pfx", bytes)` | `read_bytes("pfx")` |
+| `probe.ReadBytes("pfx")` | `send("pfx", bytes)` |
+
+For a new identity suite, add its callback to `IdentitySuites` in
+[Identity.cs](Identity.cs) and update the usage text in [Program.cs](Program.cs).
+Declare the native entry point in [Probe.cppm](Probe.cppm), dispatch it in
+[main.cpp](main.cpp) and add the C++ source to [CMakeLists.txt](../CMakeLists.txt).
+The SDK project includes new C# files automatically. Run the suite alone,
+then the aggregate target to check that it works independently.
+
+See the [interoperability test plan](../../docs/design/interop.md) for
+coverage details and [API parity](../../docs/design/api-parity.md) for
+intentional differences from .NET.

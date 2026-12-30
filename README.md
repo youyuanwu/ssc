@@ -7,10 +7,10 @@ headers. Available components:
 | --- | --- | --- |
 | `ssc.core` | `<ssc/core.hpp>` | Results and errors, move-only secret storage, erasure, fixed-time comparison and OS random bytes |
 | `ssc.crypto` | `<ssc/crypto.hpp>` | Provider selection, one-shot and incremental SHA-256/384/512, HMAC-SHA256/512, ephemeral RSA and EC keys, encrypted and plain PKCS#8, signatures, public key inspection, SPKI export and fingerprints |
-| `ssc.x509` | `<ssc/x509.hpp>` | Self-signed certificates, public DER/PEM certificates, private key association, names, validity, serials, version, signature OID, SHA-2 fingerprints, legacy SHA-1 lookup, raw and typed extensions, PEM and PKCS#7 collections, memory, directory and Windows system stores, typed searches |
+| `ssc.x509` | `<ssc/x509.hpp>` | Self-signed certificates, public DER/PEM certificates, private key association, names, validity, serials, version, signature OID, SHA-2 fingerprints, legacy SHA-1 lookup, raw and typed extensions, PEM and PKCS#7 collections, single-identity PFX, memory, directory and Windows system stores, typed searches |
 | `ssc.cms` | `<ssc/cms.hpp>` | Multi-recipient RSA-OAEP SHA-256/AES-256-CBC EnvelopedData and single-signer attached or detached SignedData |
 
-Key persistence, PFX, chain validation and TLS are
+Key persistence, chain validation and TLS are
 [planned](docs/design/README.md), not implemented yet.
 See [intentional differences from .NET and OpenSF](docs/design/api-parity.md#intentional-differences)
 for certificate identity, lookup, store mutation and signing semantics.
@@ -213,6 +213,34 @@ ssc::result<ssc::secure_buffer> protect_key(
 non-exportable key. The [encrypted PKCS#8 profile](docs/design/encoding.md#encrypted-pkcs8)
 uses PBKDF2-HMAC-SHA256 and AES-256-CBC. Protect the file's integrity separately:
 CBC encryption does not authenticate it.
+
+## Exchange a PKCS#12 / PFX identity
+
+Use `certificate_loader::load_pkcs12` for DER bytes or `load_pkcs12_file`
+for a binary file. The collection contains exactly one RSA or P-256 identity
+and any additional public certificates. Look for `has_private_key()` rather
+than assuming a particular order. Import is ephemeral and non-exportable by
+default. No certificate is installed or trusted.
+
+```cpp
+import std;
+import ssc.x509;
+
+ssc::result<ssc::secure_buffer> change_password(ssc::byte_view pfx,
+    std::string_view current_password, std::string_view new_password)
+{
+    auto bundle = ssc::x509::certificate_loader::load_pkcs12(pfx, current_password,
+        {}, ssc::crypto::key_export_policy::exportable);
+    if (!bundle) return std::unexpected(bundle.error());
+    return bundle->export_pkcs12(new_password);
+}
+```
+
+Use `identity.export_pkcs12(password)` for the identity alone. Passwords
+are explicit UTF-8 strings without embedded NULs. An empty password is
+supported for interoperability, not secrecy. Use .NET's
+`Pkcs12ExportPbeParameters.Pbes2Aes256Sha256`; legacy PFX profiles are
+not supported. See [PFX limits and selection](docs/design/encoding.md#pfx-limits-and-selection).
 
 ## Attach a matching private key
 
@@ -431,8 +459,16 @@ With tests enabled and the .NET 11 SDK installed, run the optional
 cmake --build build\windows-dev --target ssc_dotnet_check --parallel 2
 ```
 
-It compares the public fixtures and exchanges CMS envelopes and signatures with each enabled
-provider. The checker restores `System.Security.Cryptography.Pkcs`. Neither .NET
+It compares the public fixtures and exchanges PFX identities, CMS envelopes and signatures with each enabled
+provider. The [checker README](tests/dotnet/README.md) explains the runner,
+native probe and exchange protocol. Rerun individual suites
+with `--suite`, for example:
+
+```powershell
+dotnet run --project tests\dotnet -- build\windows-dev\tests\ssc_dotnet_probe.exe --suite pkcs12
+```
+
+The checker restores `System.Security.Cryptography.Pkcs`. Neither .NET
 nor the checker is needed to build, install or consume SSC.
 
 ## Building the implementation

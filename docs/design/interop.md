@@ -12,16 +12,23 @@ Run the [provider parity cases](provider-parity.md) on each applicable
 configuration. Keep the [module profile](modules.md) checks separate from
 cryptographic conformance: a header consumer does not validate BMI compatibility.
 
-## .NET 11 certificate checker
+## .NET 11 interoperability checker
 
 Configure SSC with `SSC_BUILD_TESTS=ON`. The optional target runs
-[Check.cs](../../tests/dotnet/Check.cs) with the .NET 11 SDK and builds a
-[native probe](../../tests/dotnet/Inspect.cpp) linked only to SSC. From
+[Check.csproj](../../tests/dotnet/Check.csproj) with the .NET 11 SDK and builds a
+[native probe](../../tests/dotnet/main.cpp) linked only to SSC. From
 the SSC root in a Visual Studio developer shell:
 
 ```powershell
 cmake --build build\windows-dev --target ssc_dotnet_check --parallel 2
 ```
+
+The target runs all deterministic suites. The [checker README](../../tests/dotnet/README.md)
+explains how to run individual suites, follow a PFX exchange, diagnose
+protocol errors and add new checks. The [Windows store comparison](#windows-system-stores)
+remains opt-in.
+
+### Coverage
 
 The checker restores `System.Security.Cryptography.Pkcs` for .NET 11 and
 exchanges `EnvelopedCms` messages in both directions. It checks two RSA
@@ -41,6 +48,17 @@ other's signature and compares the embedded signer certificate and content.
 SSC rejects .NET messages with a missing certificate or multiple signers.
 These checks intentionally use signature-only verification, not a trust
 store. See [OpenSF signing differences](opensf.md#encrypted-and-signed-data).
+
+The PFX checks use .NET `ExportPkcs12(Pbes2Aes256Sha256, ...)` and
+`X509CertificateLoader.LoadPkcs12Collection` with `EphemeralKeySet`. They
+compare certificate DER and key associations in both directions and sign
+with the returned identity. `Pkcs12Builder` also exercises a shrouded key
+inside an encrypted safe, exact MAC and cumulative PBKDF2 limits, mismatched
+or multiple keys, TripleDES and SHA-1 rejection. Additional fixtures distinguish
+null and empty MAC encodings, empty machine-key markers, multi-valued key
+and certificate attributes, and an unsupported P-384 identity before and
+after MAC verification. These checks use disposable test material over
+the local child process pipes.
 
 The signature checks generate disposable RSA-2048 and P-256 keys in .NET and
 each enabled SSC provider. .NET uses `CopyWithPrivateKey` and signs through
@@ -99,7 +117,7 @@ the reference CI job runs on Windows with both providers.
 To compare another public certificate after building the probe:
 
 ```powershell
-dotnet run --file tests\dotnet\Check.cs -- build\windows-dev\tests\ssc_dotnet_probe.exe server.pem
+dotnet run --project tests\dotnet -- build\windows-dev\tests\ssc_dotnet_probe.exe --suite certificates server.pem
 ```
 
 Use single public certificates only. No caller-supplied private keys,
@@ -114,7 +132,7 @@ Run this separate, opt-in comparison with the Windows-native provider
 enabled, after building the probe:
 
 ```powershell
-dotnet run --file tests\dotnet\Check.cs -- build\windows-dev\tests\ssc_dotnet_probe.exe --windows-stores
+dotnet run --project tests\dotnet -- build\windows-dev\tests\ssc_dotnet_probe.exe --windows-stores
 ```
 
 SSC and .NET open existing `Root` and `CA` stores read-only for CurrentUser

@@ -60,6 +60,7 @@ target_sources(ssc_crypto PRIVATE
     src/crypto/public_key.cpp
     src/crypto/private_key.cpp
     src/crypto/key_encoding.cpp
+    src/crypto/pbes2.cpp
     src/crypto/encrypted_pkcs8.cpp)
 target_link_libraries(ssc_crypto PUBLIC ssc::core)
 target_sources(ssc_x509 PRIVATE
@@ -73,6 +74,8 @@ target_sources(ssc_x509 PRIVATE
     src/x509/extensions.cpp
     src/x509/pem_bundle.cpp
     src/x509/pkcs7.cpp
+    src/x509/pkcs12.cpp
+    src/x509/pkcs12_decode.cpp
     src/x509/collection.cpp
     src/x509/search.cpp
     src/x509/store.cpp
@@ -120,6 +123,7 @@ target_sources(ssc_x509 PRIVATE FILE_SET CXX_MODULES
     src/x509/der.cppm
     src/x509/file.cppm
     src/x509/input.cppm
+    src/x509/pkcs12.cppm
     src/x509/name_match.cppm)
 
 if(SSC_ENABLE_CNG)
@@ -133,14 +137,15 @@ if(SSC_ENABLE_CNG)
         src/windows/ncrypt_keys.cpp
         src/windows/cng_key_encoding.cpp)
     target_sources(ssc_x509 PRIVATE
-        src/windows/crypt32_certificate.cpp src/windows/crypt32_issuance.cpp src/windows/crypt32_store.cpp
+        src/windows/crypt32_certificate.cpp src/windows/crypt32_issuance.cpp src/windows/crypt32_pkcs12.cpp
+        src/windows/crypt32_store.cpp
         PRIVATE FILE_SET CXX_MODULES FILES
         src/windows/crypt32_names.cppm src/windows/crypt32_certificate.cppm src/windows/crypt32_extensions.cppm)
     target_sources(ssc_cms PRIVATE src/windows/crypt32_cms.cpp src/windows/crypt32_signed.cpp)
     target_link_libraries(ssc_cms PRIVATE crypt32)
     set_property(TARGET ssc_crypto ssc_x509_internal ssc_cms APPEND PROPERTY COMPILE_DEFINITIONS SSC_ENABLE_CNG)
     target_link_libraries(ssc_crypto PRIVATE bcrypt crypt32 ncrypt)
-    target_link_libraries(ssc_x509 PRIVATE crypt32)
+    target_link_libraries(ssc_x509 PRIVATE crypt32 ncrypt)
 endif()
 if(SSC_ENABLE_OPENSSL)
     find_package(OpenSSL 3 MODULE REQUIRED COMPONENTS Crypto)
@@ -151,7 +156,8 @@ if(SSC_ENABLE_OPENSSL)
     target_sources(ssc_crypto PRIVATE
         src/openssl/openssl_hash.cpp src/openssl/openssl_keys.cpp src/openssl/openssl_key_encoding.cpp)
     target_sources(ssc_x509 PRIVATE
-        src/openssl/openssl_certificate.cpp src/openssl/openssl_issuance.cpp src/openssl/openssl_store.cpp
+        src/openssl/openssl_certificate.cpp src/openssl/openssl_issuance.cpp src/openssl/openssl_pkcs12.cpp
+        src/openssl/openssl_store.cpp
         PRIVATE FILE_SET CXX_MODULES FILES src/openssl/openssl_names.cppm src/openssl/openssl_extensions.cppm)
     target_sources(ssc_cms PRIVATE src/openssl/openssl_cms.cpp)
     target_link_libraries(ssc_cms PRIVATE OpenSSL::Crypto)

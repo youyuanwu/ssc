@@ -1,6 +1,7 @@
 module ssc.x509.backend;
 import std;
 import ssc.native.openssl;
+import ssc.x509.pkcs12;
 import :openssl_names;
 import :openssl_extensions;
 
@@ -169,7 +170,7 @@ static result<certificate_ptr> load_openssl(provider_context ctx, certificate_li
         storage ? std::move(*storage) : bytes(der.begin(), der.end()));
 }
 
-const backend openssl_backend{encode_pkcs7, load_openssl, decode_name,
+const backend openssl_backend{encode_pkcs7, pkcs12::openssl_verify_mac, pkcs12::openssl_export, load_openssl, decode_name,
     openssl::constraints, openssl::usage, openssl::purposes, openssl::alt_names,
     openssl::subject_id, openssl::authority_id,
     openssl_subject, openssl_self_sign, openssl_memory};

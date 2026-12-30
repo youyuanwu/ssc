@@ -52,14 +52,6 @@ bool certificate::has_private_key() const noexcept
     return key_ || (impl_ && impl_->has_native_key());
 }
 
-static result<void> check_ec_signing_usage(const certificate& cert)
-{
-    auto usage = cert.get_extension<key_usage>();
-    if (!usage) return std::unexpected(usage.error());
-    if (*usage) return detail::check_ec_signing_usage((*usage)->value);
-    return {};
-}
-
 result<crypto::private_key> certificate::get_private_key() const
 {
     constexpr auto operation = "certificate::get_private_key";
@@ -72,7 +64,7 @@ result<crypto::private_key> certificate::get_private_key() const
     if (*oid == crypto::detail::rsa_oid) {
         scheme = crypto::signature_scheme::rsa_pss_sha256;
     } else if (*oid == crypto::detail::ec_oid) {
-        if (auto usage = check_ec_signing_usage(*this); !usage) return std::unexpected(usage.error());
+        if (auto usage = detail::check_ec_signing_usage(*this); !usage) return std::unexpected(usage.error());
         scheme = crypto::signature_scheme::ecdsa_p256_sha256;
     } else {
         return std::unexpected(error{crypto::key_errc::incompatible_key, operation});
@@ -101,7 +93,7 @@ result<certificate> certificate::copy_with_private_key(const crypto::private_key
         return std::unexpected(error{crypto::key_errc::incompatible_key, operation});
     }
     if (ec) {
-        if (auto usage = check_ec_signing_usage(*this); !usage) return std::unexpected(usage.error());
+        if (auto usage = detail::check_ec_signing_usage(*this); !usage) return std::unexpected(usage.error());
     }
     auto spki = subject_public_key_info(raw_data());
     if (!spki) return std::unexpected(spki.error());

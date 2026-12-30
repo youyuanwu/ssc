@@ -62,14 +62,16 @@ staged approach of [.NET's PKCS#12 loader](https://github.com/dotnet/runtime/blo
 
 1. Establish one budget from `pkcs12_loader_limits`. Check size, structure,
    declared algorithms and MAC parameters before invoking MAC verification.
-   Verify integrity when present before processing protected contents.
+   Require integrity before processing protected contents. The MAC iteration
+   limit applies per attempt. Only an empty password permits a second MAC
+   attempt for the alternative null encoding, as in .NET.
 2. For each safe, validate its parameters and charge its derivation work
    **before** asking the provider to decrypt it. Admit only supported
    algorithms whose costs can be bounded. Inspect the resulting contents
    under the same budget, including nested bags and encrypted private keys.
 3. Count certificates, keys and attributes across the entire load. Check
-   each key's derivation parameters before unwrapping it. Count retries
-   against the same budget. Enforce per-operation and cumulative limits;
+   each key's derivation parameters before unwrapping it. Retain the validated
+   parameters until admission completes. Enforce per-operation and cumulative PBKDF2 limits;
    a second safe does not get a fresh allowance.
 4. Import checked certificates and keys through the selected backend and
    confirm associations using public keys. Do not pass the original unchecked

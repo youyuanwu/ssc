@@ -80,6 +80,9 @@ struct backend {
     static const certificate_impl& native(const certificate& cert) { return *cert.impl_; }
 
     result<bytes> (*encode_pkcs7)(std::span<const certificate>);
+    result<void> (*verify_pkcs12_mac)(byte_view, std::string_view);
+    result<secure_buffer> (*export_pkcs12)(const certificate&, const crypto::private_key&,
+        std::span<const certificate>, std::string_view);
     result<certificate_ptr> (*load)(provider_context, certificate_limits, byte_view, bytes*);
     result<distinguished_name> (*name)(byte_view);
     result<void> (*constraints)(byte_view, basic_constraints&);
@@ -112,6 +115,14 @@ inline result<void> check_ec_signing_usage(key_usage usage)
     if (usage.has(key_usage_flags::key_agreement) && (usage.flags & signing) == key_usage_flags::none) {
         return std::unexpected(error{crypto::key_errc::incompatible_key, "EC signing usage"});
     }
+    return {};
+}
+
+inline result<void> check_ec_signing_usage(const certificate& cert)
+{
+    auto usage = cert.get_extension<key_usage>();
+    if (!usage) return std::unexpected(usage.error());
+    if (*usage) return check_ec_signing_usage((*usage)->value);
     return {};
 }
 

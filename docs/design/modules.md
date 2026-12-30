@@ -101,11 +101,12 @@ re-export internal modules.
 | `ssc_crypto_internal` | [`ssc.encoding.base64`](../../src/encoding/base64.cppm) | Base64 validation and provider dispatch |
 | `ssc_crypto_internal` | [`ssc.encoding.pem`](../../src/encoding/pem.cppm) | PEM framing for public and secure buffers |
 | `ssc_crypto_internal` | [`ssc.crypto.keys`](../../src/crypto/key_types.cppm) | Key ownership and signature profiles |
-| `ssc_crypto_internal` | [`ssc.crypto.key_formats`](../../src/crypto/key_formats.cppm) | Key input limits and validated provider inputs |
+| `ssc_crypto_internal` | [`ssc.crypto.key_formats`](../../src/crypto/key_formats.cppm) | Key input limits and shared [PBES2 inspection and decryption](../../src/crypto/pbes2.cpp) for PKCS#8 and PKCS#12 |
 | `ssc_crypto_internal` | [`ssc.crypto.windows`](../../src/windows/cng_keys.cppm), [`ssc.crypto.openssl`](../../src/openssl/openssl_keys.cppm) | Enabled key providers and native certificate signing bridges |
 | `ssc_crypto` | [`ssc.crypto.hash`](../../src/crypto/hash.cppm) | Hash state, digest and HMAC contracts |
 | `ssc_x509_internal` | [`ssc.x509.backend`](../../src/x509/backend.cppm) | Provider dispatch and shared [contracts](../../src/x509/types.cppm) |
 | `ssc_x509` | [`ssc.x509.der`](../../src/x509/der.cppm) | Certificate-specific structural checks |
+| `ssc_x509` | [`ssc.x509.pkcs12`](../../src/x509/pkcs12.cppm) | Staged PFX processing, native integrity checks and export |
 | `ssc_x509` | [`ssc.x509.input`](../../src/x509/input.cppm), [`ssc.x509.file`](../../src/x509/file.cppm) | Certificate PEM decoding, input limits and bounded file reads |
 | `ssc_x509` | [`ssc.x509.name_match`](../../src/x509/name_match.cppm) | ASCII comparison for directory extensions and name filters |
 | `ssc_cms_internal` | [`ssc.cms.backend`](../../src/cms/backend.cppm) | EnvelopedData and SignedData admission, identity selection and native provider contracts |

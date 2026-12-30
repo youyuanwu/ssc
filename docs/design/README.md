@@ -2,7 +2,7 @@
 
 **Status: in development.** See the [library README](../../README.md) for
 the implemented core, digest, signing, public certificate, memory, directory and Windows
-store APIs and CMS encryption and signatures. These documents also describe
+store APIs, single-identity PFX and CMS encryption and signatures. These documents also describe
 planned validation and TLS.
 
 SSC gives applications a portable way to work with certificates and the keys
