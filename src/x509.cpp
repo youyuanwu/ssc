@@ -11,6 +11,7 @@ import ssc.x509.backend;
 #endif
 
 #include "certificate_file.hpp"
+#include "public_key.hpp"
 
 namespace ssc::x509 {
 
@@ -384,6 +385,40 @@ result<std::string> certificate_collection::export_pkcs7_pem() const
 provider certificate::selected_provider() const noexcept { return impl_->context.selected_provider(); }
 unsigned certificate::version() const noexcept { return impl_->version(); }
 result<std::string> certificate::signature_algorithm() const { return impl_->signature_algorithm(); }
+
+result<crypto::public_key> certificate::public_key() const
+{
+    struct certificate_key final : crypto::detail::public_key_impl {
+        certificate_key(detail::certificate_ptr cert, std::string oid, byte_view spki)
+            : public_key_impl(cert->context, std::move(oid), spki), cert(std::move(cert)) {}
+
+        result<unsigned> key_size() const override { return cert->key_size(); }
+        result<std::string> encode_pem() const override { return cert->api.encode_pem(spki, "PUBLIC KEY"); }
+        detail::certificate_ptr cert;
+    };
+
+    // Preserve the exact AlgorithmIdentifier (including absent vs NULL parameters)
+    // instead of re-encoding it from a provider's decoded key.
+    auto outer = der::reader(raw_data()).take();
+    if (!outer || outer->tag != 0x30) return invalid("certificate");
+    auto tbs = der::reader(outer->value).take();
+    if (!tbs || tbs->tag != 0x30) return invalid("TBSCertificate");
+    der::reader fields(tbs->value);
+    auto serial = fields.take();
+    if (serial && serial->tag == 0xa0) serial = fields.take();
+    if (!serial || serial->tag != 0x02) return invalid("serial number");
+    // Signature, issuer, validity, subject, then SubjectPublicKeyInfo.
+    for (int i = 0; i < 4; ++i) {
+        auto field = fields.take();
+        if (!field || field->tag != 0x30) return invalid("TBSCertificate");
+    }
+    auto spki = fields.take();
+    if (!spki || spki->tag != 0x30) return invalid("SubjectPublicKeyInfo");
+    auto algorithm = impl_->key_algorithm();
+    if (!algorithm) return std::unexpected(algorithm.error());
+    return certificate_key::wrap(std::make_shared<certificate_key>(impl_, std::move(*algorithm), spki->encoded));
+}
+
 result<distinguished_name> certificate::subject_name() const { return impl_->subject(); }
 result<distinguished_name> certificate::issuer_name() const { return impl_->issuer(); }
 result<std::string> certificate::subject() const { return subject_name().transform(&distinguished_name::format); }

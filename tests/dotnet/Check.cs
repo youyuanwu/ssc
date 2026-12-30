@@ -223,12 +223,17 @@ static int CheckStores(string executable)
 
 static Dictionary<string, string> Describe(X509Certificate2 c)
 {
+    var spki = c.PublicKey.ExportSubjectPublicKeyInfo();
     var fields = new Dictionary<string, string>
     {
         ["DER"] = Convert.ToHexString(c.RawDataMemory.Span),
         ["PEM"] = Text(c.ExportCertificatePem()),
         ["Version"] = c.Version.ToString(),
         ["SignatureAlgorithm"] = c.SignatureAlgorithm.Value!,
+        ["PublicKey.Oid"] = c.PublicKey.Oid.Value!,
+        ["SPKI"] = Convert.ToHexString(spki),
+        ["SPKI.PEM"] = Text(PemEncoding.WriteString("PUBLIC KEY", spki)),
+        ["SPKI.SHA256"] = Convert.ToHexString(SHA256.HashData(spki)),
         ["SerialNumber"] = c.SerialNumber,
         ["SerialNumberBytes"] = Convert.ToHexString(c.SerialNumberBytes.Span),
         ["SHA256"] = c.GetCertHashString(HashAlgorithmName.SHA256),
@@ -237,6 +242,13 @@ static Dictionary<string, string> Describe(X509Certificate2 c)
         ["Subject"] = Text(c.Subject),
         ["Issuer"] = Text(c.Issuer)
     };
+    using AsymmetricAlgorithm? publicKey = c.PublicKey.Oid.Value switch
+    {
+        "1.2.840.113549.1.1.1" => c.PublicKey.GetRSAPublicKey(),
+        "1.2.840.10045.2.1" => c.PublicKey.GetECDsaPublicKey(),
+        _ => null
+    };
+    if (publicKey != null) fields.Add("PublicKey.Size", publicKey.KeySize.ToString());
     foreach (var type in new[] { X509NameType.SimpleName, X509NameType.DnsName, X509NameType.EmailName, X509NameType.UrlName })
         fields.Add(type.ToString(), Text(c.GetNameInfo(type, false)));
     foreach (var ext in c.Extensions)

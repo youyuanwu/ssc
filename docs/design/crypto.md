@@ -44,6 +44,22 @@ RSA-PSS with SHA-256, MGF1-SHA-256 and a digest-length salt, or ECDSA P-256
 with SHA-256 and DER-encoded signatures. Convert native encodings internally.
 Do not silently switch schemes when a key cannot perform an operation.
 
+## Certificate public keys
+
+`certificate::public_key()` returns `result<crypto::public_key>`. Copies share
+an immutable native owner. `algorithm()` returns the SPKI algorithm OID, like
+`.NET PublicKey.Oid`. An EC key does not by itself imply ECDSA or ECDH usage.
+`key_size()` queries the provider on demand for RSA (`rsaEncryption`) and
+EC (`id-ecPublicKey`) keys and returns `errc::not_supported` from SSC core for
+other OIDs. Inspection does not validate the key for a cryptographic operation.
+
+`export_subject_public_key_info()` copies the original DER slice, preserving
+algorithm parameters even when the provider cannot use that key type.
+`export_subject_public_key_info_pem()` encodes those bytes with the `PUBLIC KEY`
+label. `spki_fingerprint(algorithm)` hashes the same slice without exporting it.
+Only the bounded certificate field framing is read by SSC; the provider
+supplies the algorithm OID, bit length, PEM encoding and digest.
+
 ## Key lifetime and exchange
 
 See [key ownership and storage](keys.md) for persistence, export permissions
@@ -52,7 +68,7 @@ array. Retain the provider reference while an operation is in flight. A key
 can be usable for signing without being readable or exportable. Destroying a
 wrapper releases the reference, not a persisted key container.
 
-- Public keys import/export DER SubjectPublicKeyInfo (SPKI) and PEM.
+- Standalone public key import from DER SubjectPublicKeyInfo (SPKI) and PEM is planned.
 - Prefer encrypted PKCS#8 with an explicit password. Allow [explicit plain
   import](encoding.md) for existing identities. All exports require both
   key policy and provider permission. [Legacy plain export](keys.md) is a

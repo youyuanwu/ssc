@@ -21,11 +21,13 @@ the SSC root in a Visual Studio developer shell:
 cmake --build build\windows-dev --target ssc_dotnet_check --parallel 2
 ```
 
-The checker reads the public OpenSSL, .NET, authority and BMPString fixtures and
+The checker reads the public OpenSSL, .NET, authority, BMPString and RSA v1 fixtures and
 compares every enabled provider with `X509CertificateLoader`. It checks
 DER and PEM, SHA-256, padded serials, versions, signature OIDs, display
 names, UTC instants, raw extensions, criticality and typed extension
-fields. For each certificate it also searches the set of distinct inputs by
+fields. It compares the public key OID, RSA or EC bit length, SPKI DER from
+`PublicKey.ExportSubjectPublicKeyInfo()`, the corresponding `PUBLIC KEY` PEM
+and SHA-256 SPKI pin. For each certificate it also searches the set of distinct inputs by
 SHA-256 thumbprint, serial number and validity at both endpoints. It compares
 sorted SHA-256 IDs, not just match counts. A separate collection check compares
 the index of an appended duplicate, the ordered IDs after removing its first
@@ -48,7 +50,7 @@ To compare another public certificate after building the probe:
 dotnet run --file tests\dotnet\Check.cs -- build\windows-dev\tests\ssc_dotnet_probe.exe server.pem
 ```
 
-Use single public certificates only. No keys, system stores or trust
+Use single public certificates only. No private keys, system stores or trust
 decisions are involved. The checker normalizes .NET local validity dates
 to UTC and requests SHA-256 explicitly. The native [strict framing tests](../../tests/X509.Test.cpp)
 intentionally reject trailing data and multiple objects even where the

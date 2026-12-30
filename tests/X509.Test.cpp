@@ -113,6 +113,49 @@ int main()
         }
     };
 
+    "public_keys_retain_native_ownership_and_pin_the_complete_spki"_test = [] {
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = provider_context::create(choice).value();
+            auto check = [&](const char* path, std::string_view oid, unsigned bits, std::string_view pin) {
+                auto key = certificate_loader::load_file(ctx, path).value().public_key().value();
+                expect(key.selected_provider() == choice && key.algorithm() == oid);
+                expect(key.key_size().value() == bits);
+                auto hash = key.spki_fingerprint(crypto::hash_algorithm::sha256).value();
+                expect(crypto::to_hex(hash.value) == pin);
+                auto der = key.export_subject_public_key_info();
+                expect(crypto::hash(ctx, hash.algorithm, der).value() == hash);
+                auto pem = key.export_subject_public_key_info_pem().value();
+                expect(pem.starts_with("-----BEGIN PUBLIC KEY-----\n") && pem.ends_with("\n-----END PUBLIC KEY-----"));
+                auto invalid = key.spki_fingerprint(static_cast<crypto::hash_algorithm>(99));
+                expect(!invalid && invalid.error().code == crypto::errc::invalid_hash_algorithm);
+            };
+            check("certificate.pem", "1.2.840.10045.2.1", 256,
+                "DD13D034ED0DFB855E5CEED606A6CE6552E57E60606595C1B3EB1D077A9880BD");
+            check("rsa.pem", "1.2.840.113549.1.1.1", 2048,
+                "8ADEBAC76FA01099D91CD77CBB56485B95417437AF54B482C21C2A4BC5D279EE");
+        }
+    };
+
+    "spki_identity_includes_algorithm_but_not_certificate_metadata"_test = [] {
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = provider_context::create(choice).value();
+            auto cert = certificate_loader::load_file(ctx, "certificate.pem").value();
+            auto key = cert.public_key().value();
+            auto load = [&](bytes der) { return certificate_loader::load(ctx, der).value().public_key().value(); };
+            auto renamed = load(changed(cert.export_der(), "example.test"sv, 0, 'x'));
+            auto unknown = load(changed(cert.export_der(), "\x06\x07\x2a\x86\x48\xce\x3d\x02\x01"sv, 8, 99));
+            expect(unknown.algorithm() == "1.2.840.10045.2.99");
+            auto size = unknown.key_size();
+            expect(!size && size.error().code == errc::not_supported);
+            constexpr auto sha384 = crypto::hash_algorithm::sha384;
+            auto pin = key.spki_fingerprint(sha384).value();
+            expect(renamed.spki_fingerprint(sha384).value() == pin);
+            expect(unknown.spki_fingerprint(sha384).value() != pin);
+        }
+    };
+
     "expired_dotnet_certificate_loads_without_trust_or_extensions"_test = [] {
         for (auto choice : {provider::cng, provider::openssl}) {
             if (!provider_context::available(choice)) continue;

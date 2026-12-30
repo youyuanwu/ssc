@@ -36,7 +36,22 @@ struct digest {
 
 [[nodiscard]] std::string to_hex(byte_view data);
 
-namespace detail { struct hash_state; }
+namespace detail { struct hash_state; struct public_key_impl; }
+
+class public_key {
+public:
+    [[nodiscard]] provider selected_provider() const noexcept;
+    [[nodiscard]] std::string algorithm() const;
+    [[nodiscard]] result<unsigned> key_size() const;
+    [[nodiscard]] bytes export_subject_public_key_info() const;
+    [[nodiscard]] result<std::string> export_subject_public_key_info_pem() const;
+    [[nodiscard]] result<digest> spki_fingerprint(hash_algorithm algorithm) const;
+
+private:
+    friend struct detail::public_key_impl;
+    explicit public_key(std::shared_ptr<const detail::public_key_impl> impl);
+    std::shared_ptr<const detail::public_key_impl> impl_;
+};
 
 class hasher {
 public:

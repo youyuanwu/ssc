@@ -64,7 +64,7 @@ endif()
 add_custom_target(ssc_dotnet_check
     COMMAND "${CMAKE_COMMAND}" -E env DOTNET_GENERATE_ASPNET_CERTIFICATE=false DOTNET_CLI_TELEMETRY_OPTOUT=1
         dotnet run --file dotnet/Check.cs --artifacts-path "${CMAKE_CURRENT_BINARY_DIR}/dotnet" --
-        "$<TARGET_FILE:ssc_dotnet_probe>" certificate.pem dotnet.pem authority.pem bmp-name.pem
+        "$<TARGET_FILE:ssc_dotnet_probe>" certificate.pem dotnet.pem authority.pem bmp-name.pem rsa.pem
     DEPENDS ssc_dotnet_probe
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
     VERBATIM)

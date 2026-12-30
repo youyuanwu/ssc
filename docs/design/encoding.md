@@ -11,7 +11,7 @@ decode says nothing about trust.
 | DER / PEM certificate | `load`, `export_der`, `export_pem` | One public certificate. Preserve original DER for fingerprinting. |
 | PEM certificate bundle | `load_pem_bundle`, `import_from_pem`, `export_certificate_pems` | Preserve input order and duplicates, export public certificates only. |
 | PKCS#7 certificate collection | `load_pkcs7`, `export_pkcs7`, `export_pkcs7_pem` | Certificates-only SignedData; no assertion of signature or chain order. |
-| SPKI | `public_key` import/export | Public algorithm parameters and key material. |
+| SPKI | `export_subject_public_key_info`, `export_subject_public_key_info_pem` | Original public algorithm, parameters and key material. Standalone import is planned. |
 | Encrypted PKCS#8 | `private_key` import/export | Require an explicit password and [export permission](keys.md). |
 | Unencrypted PKCS#8, PKCS#1 RSA or SEC1 EC | Explicit private-key import | Accept PEM or format-tagged DER. Legacy plain export is PKCS#8 only. |
 | PKCS#10 | [Signing requests](issuance.md) | Verify the CSR signature; do not inherit its requested privileges. |

@@ -205,6 +205,7 @@ public:
     [[nodiscard]] provider selected_provider() const noexcept;
     [[nodiscard]] unsigned version() const noexcept;
     [[nodiscard]] result<std::string> signature_algorithm() const;
+    [[nodiscard]] result<crypto::public_key> public_key() const;
     [[nodiscard]] result<std::string> subject() const;
     [[nodiscard]] result<std::string> issuer() const;
     [[nodiscard]] result<distinguished_name> subject_name() const;

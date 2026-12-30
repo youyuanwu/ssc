@@ -8,6 +8,8 @@ import ssc.crypto.backend;
 #include <utility>
 #endif
 
+#include "public_key.hpp"
+
 namespace ssc {
 
 bool provider_context::available(provider choice) noexcept
@@ -69,6 +71,31 @@ std::string to_hex(byte_view data)
         text += digits[value & 15];
     }
     return text;
+}
+
+public_key::public_key(std::shared_ptr<const detail::public_key_impl> impl) : impl_(std::move(impl)) {}
+
+provider public_key::selected_provider() const noexcept { return impl_->context.selected_provider(); }
+std::string public_key::algorithm() const { return impl_->algorithm; }
+
+result<unsigned> public_key::key_size() const
+{
+    if (impl_->algorithm != "1.2.840.113549.1.1.1" && impl_->algorithm != "1.2.840.10045.2.1") {
+        return std::unexpected(error{ssc::errc::not_supported, "public_key::key_size"});
+    }
+    return impl_->key_size();
+}
+
+bytes public_key::export_subject_public_key_info() const
+{
+    return bytes(impl_->spki.begin(), impl_->spki.end());
+}
+
+result<std::string> public_key::export_subject_public_key_info_pem() const { return impl_->encode_pem(); }
+
+result<digest> public_key::spki_fingerprint(hash_algorithm algorithm) const
+{
+    return hash(impl_->context, algorithm, impl_->spki);
 }
 
 static result<detail::state_ptr> make_state(provider choice, hash_algorithm algorithm)

@@ -134,6 +134,18 @@ struct windows_certificate final : certificate_impl {
         return std::string(cert_->pCertInfo->SignatureAlgorithm.pszObjId);
     }
 
+    result<std::string> key_algorithm() const override
+    {
+        return std::string(cert_->pCertInfo->SubjectPublicKeyInfo.Algorithm.pszObjId);
+    }
+
+    result<unsigned> key_size() const override
+    {
+        auto bits = CertGetPublicKeyLength(X509_ASN_ENCODING, &cert_->pCertInfo->SubjectPublicKeyInfo);
+        if (!bits) return win_error("CertGetPublicKeyLength");
+        return bits;
+    }
+
     result<byte_view> encoded_name(bool for_issuer) const override
     {
         const auto& name = for_issuer ? cert_->pCertInfo->Issuer : cert_->pCertInfo->Subject;

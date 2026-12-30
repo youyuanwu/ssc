@@ -6,7 +6,7 @@ headers. Available components:
 | Module | Header | Functionality |
 | --- | --- | --- |
 | `ssc.core` | `<ssc/core.hpp>` | Results and errors, move-only secret storage, erasure, fixed-time comparison and OS random bytes |
-| `ssc.crypto` | `<ssc/crypto.hpp>` | Provider selection, one-shot and incremental SHA-256/384/512, HMAC-SHA-256 |
+| `ssc.crypto` | `<ssc/crypto.hpp>` | Provider selection, one-shot and incremental SHA-256/384/512, HMAC-SHA-256, public key inspection, SPKI export and fingerprints |
 | `ssc.x509` | `<ssc/x509.hpp>` | Public DER/PEM certificates, names, validity, serials, version, signature OID, SHA-2 fingerprints, raw and typed extensions, PEM and PKCS#7 collections, memory, directory and Windows system stores, typed searches |
 
 Private keys, chain validation, CMS and TLS are
@@ -64,6 +64,28 @@ See [certificate limits and ownership](docs/design/x509.md).
 uppercase hex, `serial_number_bytes()` includes the ASN.1 sign byte, and
 `normalized_serial_number()` returns the unsigned magnitude. `raw_data()`
 borrows DER from the certificate; `export_der()` makes an owning copy.
+
+## Inspect a certificate's public key
+
+```cpp
+import std;
+import ssc.x509;
+
+ssc::result<ssc::crypto::digest> public_key_pin(const ssc::x509::certificate& cert)
+{
+    auto key = cert.public_key();
+    if (!key) return std::unexpected(key.error());
+    return key->spki_fingerprint(ssc::crypto::hash_algorithm::sha256);
+}
+```
+
+The key outlives the certificate wrapper. `algorithm()` returns the subject
+key's dotted OID, not the issuer's signature algorithm. `key_size()` reports
+RSA or EC bits. `export_subject_public_key_info()` returns owning DER bytes;
+`export_subject_public_key_info_pem()` returns a `PUBLIC KEY` PEM result.
+The pin covers the full SubjectPublicKeyInfo (SPKI), including parameters.
+It stays the same across renewals that reuse the same SPKI. It does not
+establish trust.
 
 ## Collections and memory stores
 

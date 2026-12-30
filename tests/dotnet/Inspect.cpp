@@ -73,6 +73,15 @@ static void inspect(const certificate_collection& collection)
     text("PEM", cert.export_pem().value());
     std::cout << "Version=" << cert.version() << '\n';
     std::cout << "SignatureAlgorithm=" << cert.signature_algorithm().value() << '\n';
+    auto key = cert.public_key().value();
+    std::cout << "PublicKey.Oid=" << key.algorithm() << '\n';
+    auto bits = key.key_size();
+    if (bits) std::cout << "PublicKey.Size=" << *bits << '\n';
+    else if (bits.error().code != errc::not_supported) throw std::bad_expected_access<error>(bits.error());
+    std::cout << "SPKI=" << crypto::to_hex(key.export_subject_public_key_info()) << '\n';
+    text("SPKI.PEM", key.export_subject_public_key_info_pem().value());
+    auto pin = key.spki_fingerprint(crypto::hash_algorithm::sha256).value();
+    std::cout << "SPKI.SHA256=" << crypto::to_hex(pin.value) << '\n';
     std::cout << "SerialNumber=" << cert.serial_number().value() << '\n';
     std::cout << "SerialNumberBytes=" << crypto::to_hex(cert.serial_number_bytes().value()) << '\n';
     auto sha256 = cert.fingerprint_hex(crypto::hash_algorithm::sha256).value();

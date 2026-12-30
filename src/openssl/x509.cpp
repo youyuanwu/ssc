@@ -160,6 +160,22 @@ struct openssl_certificate final : certificate_impl {
         X509_ALGOR_get0(&id, nullptr, nullptr, X509_get0_tbs_sigalg(cert_.get()));
         return oid(id);
     }
+    result<std::string> key_algorithm() const override
+    {
+        ASN1_OBJECT* id = nullptr;
+        if (X509_PUBKEY_get0_param(&id, nullptr, nullptr, nullptr, X509_get_X509_PUBKEY(cert_.get())) != 1) {
+            return failure("X509_PUBKEY_get0_param");
+        }
+        return oid(id);
+    }
+    result<unsigned> key_size() const override
+    {
+        auto key = X509_get0_pubkey(cert_.get());
+        if (!key) return failure("X509_get0_pubkey");
+        int bits = EVP_PKEY_get_bits(key);
+        if (bits <= 0) return failure("EVP_PKEY_get_bits", errc::provider_failure);
+        return static_cast<unsigned>(bits);
+    }
     result<byte_view> encoded_name(bool for_issuer) const override
     {
         return name_der(for_issuer ? X509_get_issuer_name(cert_.get()) : X509_get_subject_name(cert_.get()));
