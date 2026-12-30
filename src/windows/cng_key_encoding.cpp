@@ -68,7 +68,7 @@ static CRYPT_DATA_BLOB blob(std::span<std::byte> data)
     return {static_cast<DWORD>(data.size()), reinterpret_cast<BYTE*>(data.data())};
 }
 
-static result<bytes> sequence(std::span<CRYPT_DER_BLOB> fields)
+result<bytes> encode_sequence(std::span<CRYPT_DER_BLOB> fields)
 {
     CRYPT_SEQUENCE_OF_ANY value{static_cast<DWORD>(fields.size()), fields.data()};
     return encode_object(X509_SEQUENCE_OF_ANY, &value);
@@ -87,7 +87,7 @@ static result<secure_buffer> encode_encrypted_key(CRYPT_DATA_BLOB salt, int iter
     auto prf_der = encode_object(X509_ALGORITHM_IDENTIFIER, &prf);
     if (!prf_der) return std::unexpected(prf_der.error());
     CRYPT_DER_BLOB fields[]{blob(*salt_der), blob(*count), blob(*prf_der)};
-    auto params = sequence(fields);
+    auto params = encode_sequence(fields);
     if (!params) return std::unexpected(params.error());
     auto pbkdf2 = std::to_array(szOID_PKCS_5_PBKDF2);
     CRYPT_ALGORITHM_IDENTIFIER kdf{pbkdf2.data(), blob(*params)};
@@ -100,7 +100,7 @@ static result<secure_buffer> encode_encrypted_key(CRYPT_DATA_BLOB salt, int iter
     auto cipher_der = encode_object(X509_ALGORITHM_IDENTIFIER, &cipher);
     if (!cipher_der) return std::unexpected(cipher_der.error());
     CRYPT_DER_BLOB algorithms[]{blob(*kdf_der), blob(*cipher_der)};
-    auto pbes2_params = sequence(algorithms);
+    auto pbes2_params = encode_sequence(algorithms);
     if (!pbes2_params) return std::unexpected(pbes2_params.error());
     auto pbes2 = std::to_array(szOID_PKCS_5_PBES2);
     CRYPT_ENCRYPTED_PRIVATE_KEY_INFO info{{pbes2.data(), blob(*pbes2_params)}, ciphertext};

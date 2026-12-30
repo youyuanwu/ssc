@@ -77,7 +77,6 @@ inline constexpr auto PKCS_7_ASN_ENCODING = values::pkcs_7_asn_encoding;
 inline constexpr auto PKCS_RSA_SSA_PSS_TRAILER_FIELD_BC = values::pkcs_rsa_ssa_pss_trailer_field_bc;
 inline constexpr auto X509_ASN_ENCODING = values::x509_asn_encoding;
 
-inline constexpr auto& CMS_SIGNER_INFO = values::cms_signer_info;
 inline constexpr auto& CNG_RSA_PRIVATE_KEY_BLOB = values::cng_rsa_private_key_blob;
 inline constexpr auto& PKCS_CONTENT_INFO = values::pkcs_content_info;
 inline constexpr auto& PKCS_CONTENT_INFO_SEQUENCE_OF_ANY = values::pkcs_content_info_sequence_of_any;
@@ -95,6 +94,7 @@ inline constexpr auto& X509_ECC_PRIVATE_KEY = values::x509_ecc_private_key;
 inline constexpr auto& X509_ECC_SIGNATURE = values::x509_ecc_signature;
 inline constexpr auto& X509_ENHANCED_KEY_USAGE = values::x509_enhanced_key_usage;
 inline constexpr auto& X509_INTEGER = values::x509_integer;
+inline constexpr auto& X509_MULTI_BYTE_UINT = values::x509_multi_byte_uint;
 inline constexpr auto& X509_KEY_USAGE = values::x509_key_usage;
 inline constexpr auto& X509_OBJECT_IDENTIFIER = values::x509_object_identifier;
 inline constexpr auto& X509_OCTET_STRING = values::x509_octet_string;
@@ -157,7 +157,6 @@ inline constexpr auto CERT_ID_KEY_IDENTIFIER = values::cert_id_key_identifier;
 inline constexpr auto CMSG_CONTENT_PARAM = values::cmsg_content_param;
 inline constexpr auto CMSG_ENVELOPED = values::cmsg_enveloped;
 inline constexpr auto CMSG_KEY_TRANS_RECIPIENT = values::cmsg_key_trans_recipient;
-inline constexpr auto CMSG_SIGNER_INFO_V1 = values::cmsg_signer_info_v1;
 
 #endif
 

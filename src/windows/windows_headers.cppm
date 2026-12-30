@@ -58,7 +58,7 @@ using ::CertFindExtension, ::CertFreeCertificateContext, ::CertGetCertificateCon
 using ::CertGetPublicKeyLength, ::CertOpenStore, ::CertSaveStore, ::CertSetCertificateContextProperty;
 inline bool (IS_CERT_RDN_CHAR_STRING)(DWORD type) noexcept { return IS_CERT_RDN_CHAR_STRING(type); }
 
-using ::CMSG_CMS_SIGNER_INFO, ::CMSG_ENVELOPED_ENCODE_INFO, ::CMSG_KEY_TRANS_RECIPIENT_ENCODE_INFO;
+using ::CMSG_ENVELOPED_ENCODE_INFO, ::CMSG_KEY_TRANS_RECIPIENT_ENCODE_INFO;
 using ::CMSG_RECIPIENT_ENCODE_INFO, ::CRYPT_CONTENT_INFO, ::CRYPT_CONTENT_INFO_SEQUENCE_OF_ANY;
 using ::CryptMsgClose, ::CryptMsgGetParam, ::CryptMsgOpenToEncode, ::CryptMsgUpdate;
 #endif
@@ -143,7 +143,6 @@ inline constexpr auto pkcs_7_asn_encoding = PKCS_7_ASN_ENCODING;
 inline constexpr auto pkcs_rsa_ssa_pss_trailer_field_bc = PKCS_RSA_SSA_PSS_TRAILER_FIELD_BC;
 inline constexpr auto x509_asn_encoding = X509_ASN_ENCODING;
 
-inline const auto cms_signer_info = CMS_SIGNER_INFO;
 inline const auto cng_rsa_private_key_blob = CNG_RSA_PRIVATE_KEY_BLOB;
 inline const auto pkcs_content_info = PKCS_CONTENT_INFO;
 inline const auto pkcs_content_info_sequence_of_any = PKCS_CONTENT_INFO_SEQUENCE_OF_ANY;
@@ -161,6 +160,7 @@ inline const auto x509_ecc_private_key = X509_ECC_PRIVATE_KEY;
 inline const auto x509_ecc_signature = X509_ECC_SIGNATURE;
 inline const auto x509_enhanced_key_usage = X509_ENHANCED_KEY_USAGE;
 inline const auto x509_integer = X509_INTEGER;
+inline const auto x509_multi_byte_uint = X509_MULTI_BYTE_UINT;
 inline const auto x509_key_usage = X509_KEY_USAGE;
 inline const auto x509_object_identifier = X509_OBJECT_IDENTIFIER;
 inline const auto x509_octet_string = X509_OCTET_STRING;
@@ -223,7 +223,6 @@ inline constexpr auto cert_id_key_identifier = CERT_ID_KEY_IDENTIFIER;
 inline constexpr auto cmsg_content_param = CMSG_CONTENT_PARAM;
 inline constexpr auto cmsg_enveloped = CMSG_ENVELOPED;
 inline constexpr auto cmsg_key_trans_recipient = CMSG_KEY_TRANS_RECIPIENT;
-inline constexpr auto cmsg_signer_info_v1 = CMSG_SIGNER_INFO_V1;
 
 #endif
 

@@ -121,7 +121,10 @@ KeyUsage, validity dates or certificate signatures.
 and `CMS_final` with binary content and no attributes. [Windows](../../src/windows/crypt32_signed.cpp)
 uses Crypt32 to encode the signer, content and outer message around a BCrypt
 or silent NCrypt signature. `CryptSignMessage` cannot consume an ephemeral
-BCrypt key. No private export is needed. The [bounded reader](../../src/cms/decode_signed.cpp)
+BCrypt key. SSC encodes the `SignerInfo` fields separately because the
+Windows Server 2025 `CMS_SIGNER_INFO` encoder can drop RSA-PSS parameters.
+ECDSA uses an OID without NULL parameters. No private export is needed.
+The [bounded reader](../../src/cms/decode_signed.cpp)
 checks both provider output and incoming DER. Without signed attributes the
 signed bytes are exactly the content, so both backends reuse the existing
 provider-backed public key verifier and its negative-verdict semantics.

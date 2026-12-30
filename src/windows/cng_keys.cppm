@@ -9,6 +9,7 @@ using namespace ssc::native::windows;
 
 export namespace ssc::crypto::detail {
 
+result<bytes> encode_sequence(std::span<CRYPT_DER_BLOB> fields);
 result<secure_buffer> decrypt_cng_key(byte_view password, const encrypted_key_input& input);
 result<secure_buffer> cng_decrypt_aes256_cbc(byte_view key, byte_view iv, byte_view ciphertext);
 result<key_ptr> generate_cng_key(provider_context ctx, signature_scheme scheme, unsigned bits, key_export_policy policy);
