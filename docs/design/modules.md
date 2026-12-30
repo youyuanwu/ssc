@@ -95,6 +95,8 @@ re-export internal modules.
 | Build target | Internal module | Purpose |
 | --- | --- | --- |
 | `ssc_core_internal` | [`ssc.core.random`](../../src/core/random.cppm) | Random-fill loop shared with the failure-injection test |
+| `ssc_core_internal` | [`ssc.native.windows`](../../src/windows/windows_sdk.cppm) | Windows RNG and erasure; additional BCrypt, NCrypt and Crypt32 declarations when CNG is enabled |
+| `ssc_crypto_internal` | [`ssc.native.openssl`](../../src/openssl/openssl_sdk.cppm) | OpenSSL declarations, constants and typed macro wrappers when OpenSSL is enabled |
 | `ssc_crypto_internal` | [`ssc.encoding.der`](../../src/encoding/der.cppm) | Bounded DER reader shared by key and certificate decoding |
 | `ssc_crypto_internal` | [`ssc.encoding.base64`](../../src/encoding/base64.cppm) | Base64 validation and provider dispatch |
 | `ssc_crypto_internal` | [`ssc.encoding.pem`](../../src/encoding/pem.cppm) | PEM framing for public and secure buffers |
@@ -106,6 +108,8 @@ re-export internal modules.
 | `ssc_x509` | [`ssc.x509.der`](../../src/x509/der.cppm) | Certificate-specific structural checks |
 | `ssc_x509` | [`ssc.x509.input`](../../src/x509/input.cppm), [`ssc.x509.file`](../../src/x509/file.cppm) | Certificate PEM decoding, input limits and bounded file reads |
 | `ssc_x509` | [`ssc.x509.name_match`](../../src/x509/name_match.cppm) | ASCII comparison for directory extensions and name filters |
+| `ssc_cms_internal` | [`ssc.cms.backend`](../../src/cms/backend.cppm) | EnvelopedData and SignedData admission, identity selection and native provider contracts |
+| `ssc_cms` | [`ssc.cms.der`](../../src/cms/cms_der.cppm) | Shared ContentInfo framing, issuer/serial, SHA-256 and MGF1 checks |
 
 Dotted names are independent modules. Use a partition (`:name`) for code
 shared only within its owning module:
@@ -135,15 +139,30 @@ by just one component stay in that component's `PRIVATE` file set. The
 shared [test fixture module](../../tests/CertificateWithKey.cppm) belongs
 only to the test build.
 
+Provider units import the private SDK modules and use the original SDK names.
+Only their [Windows](../../src/windows/windows_headers.cppm) and
+[OpenSSL](../../src/openssl/openssl_headers.cppm) `:headers` partitions include
+the native headers. Re-export declarations with `using`. For function-like
+macros, parenthesize the wrapper name in the declaration to suppress expansion,
+but call the macro normally in the body. Capture object-like macro values in
+the partition's non-exported `values` namespace. The primary interface can
+then declare typed constants with the original names because imports do not
+bring macros into scope.
+
+Keep Windows structure-layout switches such as
+`CMSG_ENVELOPED_ENCODE_INFO_HAS_CMS_FIELDS` in the headers partition.
+Independent native interoperability tests still include the SDK headers
+directly and must use compatible structure layouts.
+
 The DER and provider `.cpp` files are named module implementation units.
-Put SDK headers in global module fragments. Use `extern "C++"` when
+Use `extern "C++"` when
 completing types forward-declared in public headers, such as the hash
 state and key implementations. Other internal declarations and their
 definitions belong to the named module. Prefix provider file names with
-`openssl_`, `cng_`, `bcrypt_`, `ncrypt_` or `crypt32_` to keep object
+`openssl_`, `windows_`, `cng_`, `bcrypt_`, `ncrypt_` or `crypt32_` to keep object
 basenames distinct within each archive, including for MSVC incremental linking.
 
-All three implementation targets enable `CXX_MODULE_STD` and import `std`.
+All four implementation targets enable `CXX_MODULE_STD` and import `std`.
 Neither the private interfaces nor the CMake standard-library target are
 public package dependencies.
 

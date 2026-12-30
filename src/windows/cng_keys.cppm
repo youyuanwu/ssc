@@ -1,30 +1,24 @@
-module;
-
-#define NOMINMAX
-#define WIN32_LEAN_AND_MEAN
-#define WIN32_NO_STATUS
-#include <windows.h>
-#undef WIN32_NO_STATUS
-#include <ntstatus.h>
-#include <bcrypt.h>
-#include <ncrypt.h>
-#include <wincrypt.h>
-
 export module ssc.crypto.windows;
 import std;
+import ssc.native.windows;
 import ssc.crypto;
 import ssc.crypto.keys;
 import ssc.crypto.key_formats;
 
+using namespace ssc::native::windows;
+
 export namespace ssc::crypto::detail {
 
+result<bytes> encode_sequence(std::span<CRYPT_DER_BLOB> fields);
 result<secure_buffer> decrypt_cng_key(byte_view password, const encrypted_key_input& input);
+result<secure_buffer> cng_decrypt_aes256_cbc(byte_view key, byte_view iv, byte_view ciphertext);
 result<key_ptr> generate_cng_key(provider_context ctx, signature_scheme scheme, unsigned bits, key_export_policy policy);
 result<key_ptr> import_cng_key(provider_context ctx, const key_input& input, key_export_policy policy);
 result<bool> cng_verify(signature_scheme scheme, byte_view spki, byte_view digest, byte_view signature);
 
+enum class ncrypt_operation { sign, decrypt };
 result<private_key> acquire_ncrypt_key(provider_context ctx, PCCERT_CONTEXT cert,
-    signature_scheme scheme, unsigned bits, byte_view spki);
+    signature_scheme scheme, unsigned bits, byte_view spki, ncrypt_operation operation);
 
 }
 
@@ -43,16 +37,16 @@ std::unexpected<error> crypt_failure(std::string_view operation)
     return std::unexpected(error{ssc::errc::provider_failure, operation, error_source::crypt32, GetLastError()});
 }
 
-template<class Buffer = bytes>
-result<Buffer> encode_object(LPCSTR type, const void* object)
+export template<class Buffer = bytes>
+result<Buffer> encode_object(LPCSTR type, const void* object, DWORD encoding = X509_ASN_ENCODING)
 {
     DWORD size = 0;
-    if (!CryptEncodeObject(X509_ASN_ENCODING, type, object, nullptr, &size)) return crypt_failure("CryptEncodeObject");
+    if (!CryptEncodeObject(encoding, type, object, nullptr, &size)) return crypt_failure("CryptEncodeObject");
     Buffer der(size);
     std::span<std::byte> output;
     if constexpr (std::is_same_v<Buffer, secure_buffer>) output = der.bytes();
     else output = der;
-    if (!CryptEncodeObject(X509_ASN_ENCODING, type, object, reinterpret_cast<BYTE*>(output.data()), &size)) {
+    if (!CryptEncodeObject(encoding, type, object, reinterpret_cast<BYTE*>(output.data()), &size)) {
         return crypt_failure("CryptEncodeObject");
     }
     der.resize(size);
@@ -90,6 +84,7 @@ struct cng_private_key final : private_key_impl {
     result<secure_buffer> export_encrypted_pkcs8(byte_view password, int iterations) const override;
     result<bool> matches(byte_view spki) const override;
     result<bytes> sign_hash(signature_scheme requested, byte_view digest) const override;
+    result<secure_buffer> unwrap_oaep_sha256(byte_view encrypted) const override;
 
     bcrypt_key key;
 };

@@ -8,8 +8,9 @@ headers. Available components:
 | `ssc.core` | `<ssc/core.hpp>` | Results and errors, move-only secret storage, erasure, fixed-time comparison and OS random bytes |
 | `ssc.crypto` | `<ssc/crypto.hpp>` | Provider selection, one-shot and incremental SHA-256/384/512, HMAC-SHA256/512, ephemeral RSA and EC keys, encrypted and plain PKCS#8, signatures, public key inspection, SPKI export and fingerprints |
 | `ssc.x509` | `<ssc/x509.hpp>` | Self-signed certificates, public DER/PEM certificates, private key association, names, validity, serials, version, signature OID, SHA-2 fingerprints, legacy SHA-1 lookup, raw and typed extensions, PEM and PKCS#7 collections, memory, directory and Windows system stores, typed searches |
+| `ssc.cms` | `<ssc/cms.hpp>` | Multi-recipient RSA-OAEP SHA-256/AES-256-CBC EnvelopedData and single-signer attached or detached SignedData |
 
-Key persistence, PFX, chain validation, CMS and TLS are
+Key persistence, PFX, chain validation and TLS are
 [planned](docs/design/README.md), not implemented yet.
 See [intentional differences from .NET and OpenSF](docs/design/api-parity.md#intentional-differences)
 for certificate identity, lookup, store mutation and signing semantics.
@@ -348,6 +349,53 @@ request `open_mode::read_write` for `My`. Snapshots follow Windows enumeration
 order and outlive the store. OpenSSL returns `ssc::errc::not_supported` rather
 than switching providers. See the [optional .NET store comparison](docs/design/interop.md#windows-system-stores).
 
+## Encrypt binary CMS content
+
+Link `ssc::cms_modules` for `import ssc.cms;` or `ssc::cms` for the header.
+Use trusted public certificates for encryption and an explicit collection
+of identities with private keys for decryption.
+
+```cpp
+import std;
+import ssc.cms;
+
+ssc::result<ssc::secure_buffer> round_trip(ssc::byte_view input,
+    const ssc::x509::certificate_collection& recipients,
+    const ssc::x509::certificate_collection& identities)
+{
+    auto message = ssc::cms::encrypt(input, recipients,
+        ssc::cms::encryption_profile::rsa_oaep_sha256_aes256_cbc);
+    if (!message) return std::unexpected(message.error());
+    return ssc::cms::decrypt(*message, identities);
+}
+```
+
+This [EnvelopedCms profile](docs/design/cms.md) requires explicit RSA-OAEP
+SHA-256 in .NET. It does not read legacy RSA PKCS#1 v1.5 envelopes.
+**CBC does not authenticate content or sender.** Require an independently
+authenticated message before decrypting untrusted input.
+
+## Sign binary CMS content
+
+```cpp
+import std;
+import ssc.cms;
+
+ssc::result<ssc::cms::signature_check> round_trip(
+    const ssc::provider_context& ctx, ssc::byte_view data, const ssc::x509::certificate& identity)
+{
+    auto message = ssc::cms::sign(data, identity, ssc::cms::signature_mode::attached,
+        ssc::crypto::signature_scheme::rsa_pss_sha256);
+    if (!message) return std::unexpected(message.error());
+    return ssc::cms::check_signature(ctx, *message);
+}
+```
+
+Check `signature_valid` and independently establish trust in `signer` before
+using `content`. A successful call alone does not mean the signature is valid.
+For detached messages use `check_detached_signature(ctx, message, data)`.
+See [SignedData](docs/design/cms.md#signed-data) for the .NET profile and limits.
+
 ## Windows development
 
 The Windows-native backend requires Windows 10 or Windows Server 2016 or
@@ -383,15 +431,18 @@ With tests enabled and the .NET 11 SDK installed, run the optional
 cmake --build build\windows-dev --target ssc_dotnet_check --parallel 2
 ```
 
-It compares the public fixtures with each enabled provider. Neither .NET
+It compares the public fixtures and exchanges CMS envelopes and signatures with each enabled
+provider. The checker restores `System.Security.Cryptography.Pkcs`. Neither .NET
 nor the checker is needed to build, install or consume SSC.
 
 ## Building the implementation
 
-SSC always builds with C++23 modules. Core, crypto and X.509 import `std`
+SSC always builds with C++23 modules. Core, crypto, X.509 and CMS import `std`
 and their public APIs internally. [Internal modules](docs/design/modules.md#private-implementation-units)
 own the shared key types, PEM and DER codecs, file access and provider
-contracts. Only public SSC headers are installed. Building SSC requires
+contracts. Private `ssc.native.windows` and `ssc.native.openssl` modules
+compile the SDK headers once per library build. Neither is installed or
+required by consumers. Building SSC requires
 CMake 3.30+, Ninja and a C++23 toolchain with `import std;` support.
 Configuration fails if that support is missing. When using `add_subdirectory`,
 enable [standard module discovery](cmake/ImportStd.cmake) before the parent's

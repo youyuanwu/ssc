@@ -1,17 +1,8 @@
-module;
-
-#define NOMINMAX
-#define WIN32_LEAN_AND_MEAN
-#define WIN32_NO_STATUS
-#include <windows.h>
-#undef WIN32_NO_STATUS
-#include <ntstatus.h>
-#include <bcrypt.h>
-#include <ncrypt.h>
-#include <wincrypt.h>
-
 module ssc.crypto.windows;
 import std;
+import ssc.native.windows;
+
+using namespace ssc::native::windows;
 
 namespace ssc::crypto::detail {
 
@@ -26,12 +17,12 @@ result<bytes> encode_ec_signature(bytes& signature)
 
 result<bytes> cng_private_key::export_spki() const
 {
-    char rsa[] = szOID_RSA_RSA;
-    char ec[] = szOID_ECC_PUBLIC_KEY;
+    auto rsa = std::to_array(szOID_RSA_RSA);
+    auto ec = std::to_array(szOID_ECC_PUBLIC_KEY);
     DWORD size = 0;
     auto read = [&](CERT_PUBLIC_KEY_INFO* info) {
         return CryptExportPublicKeyInfoFromBCryptKeyHandle(key.get(), X509_ASN_ENCODING,
-            rsa_scheme(scheme) ? rsa : ec, 0, nullptr, info, &size);
+            rsa_scheme(scheme) ? rsa.data() : ec.data(), 0, nullptr, info, &size);
     };
     if (!read(nullptr)) return crypt_failure("CryptExportPublicKeyInfoFromBCryptKeyHandle");
     bytes buffer(size);
@@ -55,6 +46,25 @@ result<bytes> cng_private_key::sign_hash(signature_scheme requested, byte_view d
     if (rsa) return signature;
 
     return encode_ec_signature(signature);
+}
+
+result<secure_buffer> cng_private_key::unwrap_oaep_sha256(byte_view encrypted) const
+{
+    BCRYPT_OAEP_PADDING_INFO padding{BCRYPT_SHA256_ALGORITHM, nullptr, 0};
+    secure_buffer secret(bits / 8);
+    ULONG size = 0;
+    auto status = BCryptDecrypt(key.get(), reinterpret_cast<PUCHAR>(const_cast<std::byte*>(encrypted.data())),
+        static_cast<ULONG>(encrypted.size()), &padding, nullptr, 0, reinterpret_cast<PUCHAR>(secret.bytes().data()),
+        static_cast<ULONG>(secret.bytes().size()), &size, BCRYPT_PAD_OAEP);
+    if (!BCRYPT_SUCCESS(status) && status != STATUS_UNSUCCESSFUL && status != STATUS_DATA_ERROR &&
+        status != STATUS_INVALID_PARAMETER) {
+        return key_failure("BCryptDecrypt(RSA-OAEP)", status);
+    }
+    if (!BCRYPT_SUCCESS(status) || size != 32) {
+        return std::unexpected(error{key_errc::key_decryption_failed, "RSA-OAEP"});
+    }
+    secret.resize(size);
+    return secret;
 }
 
 result<key_ptr> generate_cng_key(provider_context ctx, signature_scheme scheme, unsigned bits, key_export_policy policy)

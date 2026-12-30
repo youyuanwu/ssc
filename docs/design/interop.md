@@ -23,7 +23,26 @@ the SSC root in a Visual Studio developer shell:
 cmake --build build\windows-dev --target ssc_dotnet_check --parallel 2
 ```
 
-The checker first generates disposable RSA-2048 and P-256 keys in .NET and
+The checker restores `System.Security.Cryptography.Pkcs` for .NET 11 and
+exchanges `EnvelopedCms` messages in both directions. It checks two RSA
+recipients (2048 and 3072 bits), both recipient identifier forms, DER set
+ordering, embedded zeros, mixed line endings and empty content. It uses
+explicit OAEP SHA-256 and rejects PKCS#1 v1.5 and OAEP SHA-1 inputs in SSC.
+Each recipient must decrypt independently in both directions. .NET matches
+recipient identifiers against certificates, not key sizes. The native tests
+also exercise a stale key sharing an identifier, an unrelated malformed SKI,
+an NCrypt usage denial and multi-block reads across providers.
+The [CMS tests](../../tests/Cms.Test.cpp) and [Windows store tests](../../tests/WindowsStore.Test.cpp)
+also compare the native calls used by OpenSF without linking its runtime.
+
+The `SignedCms` exchange covers attached and detached binary data, RSA-PSS,
+default RSA PKCS#1 and P-256 ECDSA with SHA-256. Each side verifies the
+other's signature and compares the embedded signer certificate and content.
+SSC rejects .NET messages with a missing certificate or multiple signers.
+These checks intentionally use signature-only verification, not a trust
+store. See [OpenSF signing differences](opensf.md#encrypted-and-signed-data).
+
+The signature checks generate disposable RSA-2048 and P-256 keys in .NET and
 each enabled SSC provider. .NET uses `CopyWithPrivateKey` and signs through
 the recovered key. SSC verifies that signature using the public certificate.
 .NET then issues a new certificate for SSC's SPKI and checks its round trip.

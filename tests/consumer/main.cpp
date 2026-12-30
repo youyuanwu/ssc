@@ -4,9 +4,9 @@ int main() { return mixed_round_trip() ? 0 : 1; }
 #else
 #ifdef USE_MODULES
 #include <system_error>
-import ssc.x509;
+import ssc.cms;
 #else
-#include <ssc/x509.hpp>
+#include <ssc/cms.hpp>
 #endif
 
 int main()
@@ -17,6 +17,10 @@ int main()
     if (!value || value->value.size() != 32) return 2;
     auto cert = ssc::x509::certificate_loader::load(ssc::byte_view{});
     if (cert || cert.error().code != ssc::x509::certificate_errc::invalid_encoding) return 4;
+    auto envelope = ssc::cms::decrypt({}, ssc::x509::certificate_collection(*ctx));
+    if (envelope || envelope.error().code != ssc::cms::errc::invalid_envelope) return 5;
+    auto signature = ssc::cms::check_signature(*ctx, {});
+    if (signature || signature.error().code != ssc::cms::errc::invalid_signed_data) return 6;
     ssc::secure_buffer buffer(32);
     return ssc::random::fill(buffer.bytes()) ? 0 : 3;
 }

@@ -1,8 +1,4 @@
-#ifdef _WIN32
-#define NOMINMAX
-#include <windows.h>
-#include <bcrypt.h>
-#else
+#ifndef _WIN32
 #include <cerrno>
 #include <string.h>
 #include <sys/random.h>
@@ -11,6 +7,10 @@
 import std;
 import ssc.core;
 import ssc.core.random;
+#ifdef _WIN32
+import ssc.native.windows;
+using namespace ssc::native::windows;
+#endif
 
 namespace ssc {
 

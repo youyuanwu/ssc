@@ -133,6 +133,7 @@ result<private_key> private_key::import_encrypted_pkcs8(const provider_context& 
         }
     };
     auto plain = decrypt();
+    if (!plain && plain.error().code == key_errc::key_decryption_failed) return detail::decryption_failed();
     if (!plain) return std::unexpected(plain.error());
     auto key = import_unencrypted_der(ctx, private_key_format::pkcs8, plain->bytes(), policy);
     if (!key && key.error().code != ssc::errc::provider_failure) return detail::decryption_failed();

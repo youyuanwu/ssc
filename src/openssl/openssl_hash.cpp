@@ -1,10 +1,8 @@
-module;
-
-#include <openssl/err.h>
-#include <openssl/evp.h>
-
 module ssc.crypto.hash;
 import std;
+import ssc.native.openssl;
+
+using namespace ssc::native::openssl;
 
 namespace ssc::crypto::detail {
 

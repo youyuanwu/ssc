@@ -2,7 +2,8 @@
 
 **Status: in development.** See the [library README](../../README.md) for
 the implemented core, digest, signing, public certificate, memory, directory and Windows
-store APIs. These documents also describe planned validation, CMS and TLS.
+store APIs and CMS encryption and signatures. These documents also describe
+planned validation and TLS.
 
 SSC gives applications a portable way to work with certificates and the keys
 behind them. A service should be able to load a PFX, find a renewal, validate
@@ -103,7 +104,7 @@ the standalone library is complete and validated.
 | 1 | Core, dual interfaces and provider-backed crypto | Test installed module, header and mixed consumers with OpenSSL on both platforms and CNG on Windows, including dual-provider builds. |
 | 2 | Certificates, extensions, keys, encoding and stores | Run the [store example](stores.md) on both platforms and exchange PFX files with .NET. |
 | 3 | Issuance, chains, identity and offline CRLs | Issue and validate an isolated hierarchy at a fixed time on both providers, including revoked leaves and intermediates. |
-| 4 | CMS | Exchange encrypted and signed binary messages with .NET and read existing OpenSF fixtures. |
+| 4 | CMS | Exchange OAEP envelopes and attached and detached signed messages with .NET; verify rejection of legacy OpenSF transport. |
 | 5 | Online revocation, health, TLS credentials and rotation | Test bounded retrieval and expiry warnings; renew without dropping connections or publishing an unusable key. |
 | 6 | OpenSF adoption | Compare legacy and adapted behavior before retiring each legacy path. |
 

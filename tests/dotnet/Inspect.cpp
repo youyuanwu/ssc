@@ -1,4 +1,4 @@
-import ssc.x509;
+import ssc.cms;
 
 import std;
 
@@ -144,6 +144,39 @@ static std::string_view pem_text(const secure_buffer& input)
     return {reinterpret_cast<const char*>(input.bytes().data()), input.bytes().size()};
 }
 
+static bytes decode_hex(std::string_view hex);
+
+static void check_signed_cms(const provider_context& ctx, crypto::signature_scheme scheme,
+    const certificate& expected, const certificate& signer)
+{
+    using namespace std::string_view_literals;
+    auto data = std::as_bytes(std::span("SSC\0signed\r\nbinary\n"sv));
+    for (auto mode : {cms::signature_mode::attached, cms::signature_mode::detached}) {
+        std::string hex;
+        if (!std::getline(std::cin, hex, '\0')) throw std::runtime_error("Expected .NET SignedData");
+        auto message = decode_hex(hex);
+        auto attached = mode == cms::signature_mode::attached;
+        auto result = (attached ? cms::check_signature(ctx, message) :
+            cms::check_detached_signature(ctx, message, data)).value();
+        if (!result.signature_valid || result.scheme != scheme ||
+            !std::ranges::equal(result.signer.raw_data(), expected.raw_data()) ||
+            !std::ranges::equal(result.content, attached ? data : byte_view{})) {
+            throw std::runtime_error("Unexpected .NET SignedData verification result");
+        }
+        std::cout << crypto::to_hex(cms::sign(data, signer, mode, scheme).value()) << std::endl;
+    }
+    if (scheme == crypto::signature_scheme::rsa_pss_sha256) {
+        for (auto reason : {"missing certificate", "multiple signers"}) {
+            std::string hex;
+            if (!std::getline(std::cin, hex, '\0')) throw std::runtime_error("Expected unsupported .NET SignedData");
+            auto result = cms::check_signature(ctx, decode_hex(hex));
+            if (result || result.error().code != cms::errc::invalid_signed_data) {
+                throw std::runtime_error(std::format("Expected SignedData rejection: {}", reason));
+            }
+        }
+    }
+}
+
 static void check_signature(const provider_context& ctx, crypto::signature_scheme scheme,
     std::string_view pem, byte_view signature, const std::array<secure_buffer, 4>& keys)
 {
@@ -208,6 +241,53 @@ static void check_signature(const provider_context& ctx, crypto::signature_schem
     using namespace std::chrono;
     auto self = request.create_self_signed(sys_days{year{2025}/January/1}, sys_days{year{2026}/January/1}).value();
     std::cout << crypto::to_hex(self.raw_data()) << std::endl;
+    check_signed_cms(ctx, scheme, cert, self);
+}
+
+static bytes decode_hex(std::string_view hex)
+{
+    bytes value;
+    if (hex.size() % 2) throw std::runtime_error("Invalid hex length");
+    while (!hex.empty()) {
+        unsigned n;
+        auto [end, ec] = std::from_chars(hex.data(), hex.data() + 2, n, 16);
+        if (ec != std::errc{} || end != hex.data() + 2) throw std::runtime_error("Invalid hex");
+        value.push_back(static_cast<std::byte>(n));
+        hex.remove_prefix(2);
+    }
+    return value;
+}
+
+static void check_cms(const provider_context& ctx, std::string_view pem, std::string_view other,
+    std::span<const secure_buffer, 2> keys, char** messages)
+{
+    using namespace std::string_view_literals;
+    auto data = std::as_bytes(std::span("SSC\0CMS\r\nbinary\n"sv));
+    certificate_collection recipients(ctx);
+    for (auto text : {other, pem}) {
+        (void)recipients.add(certificate_loader::load(ctx, std::as_bytes(std::span(text))).value()).value();
+    }
+    auto first = certificate_loader::load_pem(ctx, pem, pem_text(keys[0])).value();
+    auto second = certificate_loader::load_pem(ctx, other, pem_text(keys[1])).value();
+    std::cout << (ctx.selected_provider() == provider::cng ? "cng" : "openssl") << '\n';
+    for (int i = 0; i < 5; ++i) {
+        auto envelope = decode_hex(messages[i]);
+        byte_view expected = i == 2 ? byte_view{} : data;
+        for (const auto& cert : {first, second}) {
+            certificate_collection identities(ctx);
+            (void)identities.add(cert).value();
+            auto plain = cms::decrypt(envelope, identities);
+            if (i >= 3) {
+                if (plain || plain.error().code != errc::not_supported) throw std::runtime_error("Expected legacy CMS rejection");
+            } else if (!std::ranges::equal(plain.value().bytes(), expected)) {
+                throw std::runtime_error(".NET CMS content mismatch");
+            }
+        }
+        if (i >= 3) continue;
+        auto id = i == 1 ? cms::recipient_identifier::subject_key_identifier : cms::recipient_identifier::issuer_and_serial_number;
+        auto encoded = cms::encrypt(expected, recipients, cms::encryption_profile::rsa_oaep_sha256_aes256_cbc, id).value();
+        std::cout << crypto::to_hex(encoded) << '\n';
+    }
 }
 
 int main(int argc, char** argv)
@@ -219,9 +299,9 @@ int main(int argc, char** argv)
     bool stores = argc == 2 && std::string_view(argv[1]) == "--windows-stores";
     bool exchanging = std::string_view(argv[1]) == "--exchange";
     bool signatures = argc == 4 && std::string_view(argv[1]) == "--signature";
+    bool envelopes = argc == 7 && std::string_view(argv[1]) == "--cms";
     std::string_view profile = signatures ? argv[2] : "";
-    std::string pem, pkcs7;
-    bytes signature;
+    std::string pem, pkcs7, other;
     std::array<secure_buffer, 4> keys;
     if (signatures) {
         std::string_view hex = argv[3];
@@ -230,7 +310,13 @@ int main(int argc, char** argv)
             std::cerr << "Expected --signature rsa|pkcs1|ec HEX and a certificate on stdin\n";
             return 2;
         }
-        for (auto& input : keys) {
+    }
+    if (envelopes && (!std::getline(std::cin, pem, '\0') || !std::getline(std::cin, other, '\0'))) {
+        std::cerr << "Expected two CMS recipient certificates\n";
+        return 2;
+    }
+    if (signatures || envelopes) {
+        for (auto& input : std::span(keys).first(envelopes ? 2 : keys.size())) {
             input.resize(32769);
             if (!std::cin.getline(reinterpret_cast<char*>(input.bytes().data()), 32769, '\0') ||
                 std::cin.eof() || std::cin.gcount() <= 1) {
@@ -238,16 +324,6 @@ int main(int argc, char** argv)
                 return 2;
             }
             input.resize(static_cast<std::size_t>(std::cin.gcount() - 1));
-        }
-        while (!hex.empty()) {
-            unsigned value;
-            auto [end, ec] = std::from_chars(hex.data(), hex.data() + 2, value, 16);
-            if (ec != std::errc{} || end != hex.data() + 2) {
-                std::cerr << "Invalid signature hex\n";
-                return 2;
-            }
-            signature.push_back(static_cast<std::byte>(value));
-            hex.remove_prefix(2);
         }
     }
     if (exchanging && (argc < 3 || !std::getline(std::cin, pem, '\0') || !std::getline(std::cin, pkcs7, '\0'))) {
@@ -262,7 +338,12 @@ int main(int argc, char** argv)
                 inspect_stores(ctx);
                 return 0;
             }
+            if (envelopes) {
+                check_cms(ctx, pem, other, std::span(keys).first<2>(), argv + 2);
+                continue;
+            }
             if (signatures) {
+                auto signature = decode_hex(argv[3]);
                 auto scheme = profile == "rsa" ? crypto::signature_scheme::rsa_pss_sha256 :
                     profile == "pkcs1" ? crypto::signature_scheme::rsa_pkcs1_sha256 :
                     crypto::signature_scheme::ecdsa_p256_sha256;

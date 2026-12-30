@@ -1,0 +1,229 @@
+module;
+
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#define WIN32_NO_STATUS
+#define CMSG_ENVELOPED_ENCODE_INFO_HAS_CMS_FIELDS
+#include <windows.h>
+#undef WIN32_NO_STATUS
+#include <bcrypt.h>
+#ifdef SSC_ENABLE_CNG
+#include <ntstatus.h>
+#include <ncrypt.h>
+#include <wincrypt.h>
+
+#if NTDDI_VERSION < NTDDI_WINTHRESHOLD
+#error SSC CNG requires a Windows 10 or Windows Server 2016 target or newer
+#endif
+#endif
+
+export module ssc.native.windows:headers;
+
+export namespace ssc::native::windows {
+
+// The core library uses the OS RNG even in OpenSSL-only builds.
+using ::PUCHAR, ::ULONG, ::BCryptGenRandom;
+inline bool (BCRYPT_SUCCESS)(NTSTATUS status) noexcept { return BCRYPT_SUCCESS(status); }
+#undef SecureZeroMemory
+inline void* SecureZeroMemory(void* data, SIZE_T size) noexcept { return RtlSecureZeroMemory(data, size); }
+
+#ifdef SSC_ENABLE_CNG
+using ::BOOL, ::BYTE, ::DWORD, ::FILETIME, ::LPCSTR, ::LPCWSTR, ::LPSTR, ::NTSTATUS, ::PBYTE;
+using ::SECURITY_STATUS, ::ULONGLONG;
+using ::GetLastError, ::LocalFree, ::MultiByteToWideChar, ::WideCharToMultiByte;
+
+using ::BCRYPT_ALG_HANDLE, ::BCRYPT_HASH_HANDLE, ::BCRYPT_KEY_HANDLE, ::BCRYPT_ECCKEY_BLOB, ::BCRYPT_RSAKEY_BLOB;
+using ::BCRYPT_OAEP_PADDING_INFO, ::BCRYPT_PKCS1_PADDING_INFO, ::BCRYPT_PSS_PADDING_INFO;
+using ::BCryptCreateHash, ::BCryptDestroyHash, ::BCryptFinishHash, ::BCryptHash, ::BCryptHashData;
+using ::BCryptDecrypt, ::BCryptDeriveKeyPBKDF2, ::BCryptEncrypt, ::BCryptSignHash, ::BCryptVerifySignature;
+using ::BCryptDestroyKey, ::BCryptExportKey, ::BCryptFinalizeKeyPair, ::BCryptGenerateKeyPair;
+using ::BCryptGenerateSymmetricKey, ::BCryptImportKeyPair;
+
+using ::NCRYPT_KEY_HANDLE, ::NCryptDecrypt, ::NCryptExportKey, ::NCryptFreeObject, ::NCryptGetProperty, ::NCryptSignHash;
+
+using ::CRYPT_ALGORITHM_IDENTIFIER, ::CRYPT_BIT_BLOB, ::CRYPT_DATA_BLOB, ::CRYPT_DER_BLOB, ::CRYPT_SEQUENCE_OF_ANY;
+using ::CRYPT_ECC_PRIVATE_KEY_INFO, ::CRYPT_ENCRYPTED_PRIVATE_KEY_INFO, ::CRYPT_PRIVATE_KEY_INFO;
+using ::CRYPT_RSAES_OAEP_PARAMETERS, ::CRYPT_RSA_SSA_PSS_PARAMETERS;
+using ::CryptAcquireCertificatePrivateKey, ::CryptBinaryToStringA, ::CryptStringToBinaryA;
+using ::CryptDecodeObjectEx, ::CryptEncodeObject, ::CryptEncodeObjectEx, ::CryptHashCertificate2;
+using ::CryptExportPublicKeyInfoFromBCryptKeyHandle, ::CryptImportPublicKeyInfoEx2;
+
+using ::CERT_ALT_NAME_ENTRY, ::CERT_ALT_NAME_INFO, ::CERT_AUTHORITY_KEY_ID2_INFO, ::CERT_BASIC_CONSTRAINTS2_INFO;
+using ::CERT_CONTEXT, ::CERT_ECC_SIGNATURE, ::CERT_ENHKEY_USAGE, ::CERT_EXTENSION, ::CERT_INFO, ::CERT_NAME_INFO;
+using ::CERT_PUBLIC_KEY_INFO, ::CERT_RDN, ::CERT_RDN_ATTR, ::CERT_SIGNED_CONTENT_INFO, ::HCERTSTORE, ::PCCERT_CONTEXT;
+using ::CertAddCertificateLinkToStore, ::CertAddEncodedCertificateToStore, ::CertCloseStore, ::CertControlStore;
+using ::CertCreateCertificateContext, ::CertDeleteCertificateFromStore, ::CertDuplicateCertificateContext;
+using ::CertEnumCertificateContextProperties, ::CertEnumCertificatesInStore, ::CertFindCertificateInStore;
+using ::CertFindExtension, ::CertFreeCertificateContext, ::CertGetCertificateContextProperty, ::CertGetNameStringW;
+using ::CertGetPublicKeyLength, ::CertOpenStore, ::CertSaveStore, ::CertSetCertificateContextProperty;
+inline bool (IS_CERT_RDN_CHAR_STRING)(DWORD type) noexcept { return IS_CERT_RDN_CHAR_STRING(type); }
+
+using ::CMSG_ENVELOPED_ENCODE_INFO, ::CMSG_KEY_TRANS_RECIPIENT_ENCODE_INFO;
+using ::CMSG_RECIPIENT_ENCODE_INFO, ::CRYPT_CONTENT_INFO, ::CRYPT_CONTENT_INFO_SEQUENCE_OF_ANY;
+using ::CryptMsgClose, ::CryptMsgGetParam, ::CryptMsgOpenToEncode, ::CryptMsgUpdate;
+#endif
+
+}
+
+// Capture object-like macros for the macro-free primary interface.
+namespace ssc::native::windows::values {
+
+inline constexpr auto bcrypt_use_system_preferred_rng = BCRYPT_USE_SYSTEM_PREFERRED_RNG;
+
+#ifdef SSC_ENABLE_CNG
+inline constexpr auto cp_utf8 = CP_UTF8;
+inline constexpr auto mb_err_invalid_chars = MB_ERR_INVALID_CHARS;
+inline constexpr auto wc_err_invalid_chars = WC_ERR_INVALID_CHARS;
+inline constexpr auto error_success = ERROR_SUCCESS;
+inline constexpr auto error_access_denied = ERROR_ACCESS_DENIED;
+inline constexpr auto error_file_not_found = ERROR_FILE_NOT_FOUND;
+inline constexpr auto error_path_not_found = ERROR_PATH_NOT_FOUND;
+inline constexpr auto error_no_more_files = ERROR_NO_MORE_FILES;
+inline constexpr auto e_accessdenied = E_ACCESSDENIED;
+inline constexpr auto status_data_error = STATUS_DATA_ERROR;
+inline constexpr auto status_invalid_parameter = STATUS_INVALID_PARAMETER;
+inline constexpr auto status_invalid_signature = STATUS_INVALID_SIGNATURE;
+inline constexpr auto status_unsuccessful = STATUS_UNSUCCESSFUL;
+
+// SDK pseudo-handles and Crypt32 object IDs are integer-to-pointer casts, not constexpr.
+inline const auto bcrypt_aes_cbc_alg_handle = BCRYPT_AES_CBC_ALG_HANDLE;
+inline const auto bcrypt_ecdsa_p256_alg_handle = BCRYPT_ECDSA_P256_ALG_HANDLE;
+inline const auto bcrypt_hmac_sha256_alg_handle = BCRYPT_HMAC_SHA256_ALG_HANDLE;
+inline const auto bcrypt_hmac_sha512_alg_handle = BCRYPT_HMAC_SHA512_ALG_HANDLE;
+inline const auto bcrypt_rsa_alg_handle = BCRYPT_RSA_ALG_HANDLE;
+inline const auto bcrypt_sha256_alg_handle = BCRYPT_SHA256_ALG_HANDLE;
+inline const auto bcrypt_sha384_alg_handle = BCRYPT_SHA384_ALG_HANDLE;
+inline const auto bcrypt_sha512_alg_handle = BCRYPT_SHA512_ALG_HANDLE;
+inline constexpr auto bcrypt_block_padding = BCRYPT_BLOCK_PADDING;
+inline constexpr auto bcrypt_hash_reusable_flag = BCRYPT_HASH_REUSABLE_FLAG;
+inline constexpr auto bcrypt_pad_oaep = BCRYPT_PAD_OAEP;
+inline constexpr auto bcrypt_pad_pkcs1 = BCRYPT_PAD_PKCS1;
+inline constexpr auto bcrypt_pad_pss = BCRYPT_PAD_PSS;
+inline constexpr auto bcrypt_sha1_algorithm = BCRYPT_SHA1_ALGORITHM;
+inline constexpr auto bcrypt_sha256_algorithm = BCRYPT_SHA256_ALGORITHM;
+inline constexpr auto bcrypt_eccprivate_blob = BCRYPT_ECCPRIVATE_BLOB;
+inline constexpr auto bcrypt_eccpublic_blob = BCRYPT_ECCPUBLIC_BLOB;
+inline constexpr auto bcrypt_ecdh_public_p256_magic = BCRYPT_ECDH_PUBLIC_P256_MAGIC;
+inline constexpr auto bcrypt_ecdsa_private_p256_magic = BCRYPT_ECDSA_PRIVATE_P256_MAGIC;
+inline constexpr auto bcrypt_ecdsa_public_p256_magic = BCRYPT_ECDSA_PUBLIC_P256_MAGIC;
+inline constexpr auto bcrypt_rsafullprivate_blob = BCRYPT_RSAFULLPRIVATE_BLOB;
+inline constexpr auto bcrypt_rsaprivate_blob = BCRYPT_RSAPRIVATE_BLOB;
+inline constexpr auto bcrypt_rsapublic_blob = BCRYPT_RSAPUBLIC_BLOB;
+inline constexpr auto bcrypt_rsapublic_magic = BCRYPT_RSAPUBLIC_MAGIC;
+
+inline constexpr auto ncrypt_allow_decrypt_flag = NCRYPT_ALLOW_DECRYPT_FLAG;
+inline constexpr auto ncrypt_allow_signing_flag = NCRYPT_ALLOW_SIGNING_FLAG;
+inline constexpr auto ncrypt_key_usage_property = NCRYPT_KEY_USAGE_PROPERTY;
+inline constexpr auto ncrypt_pad_oaep_flag = NCRYPT_PAD_OAEP_FLAG;
+inline constexpr auto ncrypt_pad_pkcs1_flag = NCRYPT_PAD_PKCS1_FLAG;
+inline constexpr auto ncrypt_pad_pss_flag = NCRYPT_PAD_PSS_FLAG;
+inline constexpr auto ncrypt_silent_flag = NCRYPT_SILENT_FLAG;
+inline constexpr auto nte_bad_data = NTE_BAD_DATA;
+inline constexpr auto nte_bad_keyset = NTE_BAD_KEYSET;
+inline constexpr auto nte_bad_len = NTE_BAD_LEN;
+inline constexpr auto nte_invalid_parameter = NTE_INVALID_PARAMETER;
+inline constexpr auto nte_not_found = NTE_NOT_FOUND;
+
+inline constexpr auto at_keyexchange = AT_KEYEXCHANGE;
+inline constexpr auto at_signature = AT_SIGNATURE;
+inline constexpr auto crypt_acquire_no_healing = CRYPT_ACQUIRE_NO_HEALING;
+inline constexpr auto crypt_acquire_only_ncrypt_key_flag = CRYPT_ACQUIRE_ONLY_NCRYPT_KEY_FLAG;
+inline constexpr auto crypt_acquire_silent_flag = CRYPT_ACQUIRE_SILENT_FLAG;
+inline constexpr auto crypt_decode_alloc_flag = CRYPT_DECODE_ALLOC_FLAG;
+inline constexpr auto crypt_decode_nocopy_flag = CRYPT_DECODE_NOCOPY_FLAG;
+inline constexpr auto crypt_encode_alloc_flag = CRYPT_ENCODE_ALLOC_FLAG;
+inline constexpr auto crypt_encode_no_signature_byte_reversal_flag = CRYPT_ENCODE_NO_SIGNATURE_BYTE_REVERSAL_FLAG;
+inline constexpr auto crypt_e_exists = CRYPT_E_EXISTS;
+inline constexpr auto crypt_e_not_found = CRYPT_E_NOT_FOUND;
+inline constexpr auto crypt_oid_info_pubkey_sign_key_flag = CRYPT_OID_INFO_PUBKEY_SIGN_KEY_FLAG;
+inline constexpr auto crypt_string_base64 = CRYPT_STRING_BASE64;
+inline constexpr auto crypt_string_nocr = CRYPT_STRING_NOCR;
+inline constexpr auto crypt_string_strict = CRYPT_STRING_STRICT;
+inline constexpr auto pkcs_7_asn_encoding = PKCS_7_ASN_ENCODING;
+inline constexpr auto pkcs_rsa_ssa_pss_trailer_field_bc = PKCS_RSA_SSA_PSS_TRAILER_FIELD_BC;
+inline constexpr auto x509_asn_encoding = X509_ASN_ENCODING;
+
+inline const auto cng_rsa_private_key_blob = CNG_RSA_PRIVATE_KEY_BLOB;
+inline const auto pkcs_content_info = PKCS_CONTENT_INFO;
+inline const auto pkcs_content_info_sequence_of_any = PKCS_CONTENT_INFO_SEQUENCE_OF_ANY;
+inline const auto pkcs_encrypted_private_key_info = PKCS_ENCRYPTED_PRIVATE_KEY_INFO;
+inline const auto pkcs_private_key_info = PKCS_PRIVATE_KEY_INFO;
+inline const auto pkcs_rsaes_oaep_parameters = PKCS_RSAES_OAEP_PARAMETERS;
+inline const auto pkcs_rsa_ssa_pss_parameters = PKCS_RSA_SSA_PSS_PARAMETERS;
+inline const auto x509_algorithm_identifier = X509_ALGORITHM_IDENTIFIER;
+inline const auto x509_alternate_name = X509_ALTERNATE_NAME;
+inline const auto x509_authority_key_id2 = X509_AUTHORITY_KEY_ID2;
+inline const auto x509_basic_constraints2 = X509_BASIC_CONSTRAINTS2;
+inline const auto x509_cert = X509_CERT;
+inline const auto x509_cert_to_be_signed = X509_CERT_TO_BE_SIGNED;
+inline const auto x509_ecc_private_key = X509_ECC_PRIVATE_KEY;
+inline const auto x509_ecc_signature = X509_ECC_SIGNATURE;
+inline const auto x509_enhanced_key_usage = X509_ENHANCED_KEY_USAGE;
+inline const auto x509_integer = X509_INTEGER;
+inline const auto x509_multi_byte_uint = X509_MULTI_BYTE_UINT;
+inline const auto x509_key_usage = X509_KEY_USAGE;
+inline const auto x509_object_identifier = X509_OBJECT_IDENTIFIER;
+inline const auto x509_octet_string = X509_OCTET_STRING;
+inline const auto x509_public_key_info = X509_PUBLIC_KEY_INFO;
+inline const auto x509_sequence_of_any = X509_SEQUENCE_OF_ANY;
+inline const auto x509_unicode_name = X509_UNICODE_NAME;
+
+inline constexpr char oid_country_name[] = szOID_COUNTRY_NAME;
+inline constexpr char oid_ecc_curve_p256[] = szOID_ECC_CURVE_P256;
+inline constexpr char oid_ecc_public_key[] = szOID_ECC_PUBLIC_KEY;
+inline constexpr char oid_ecdsa_sha256[] = szOID_ECDSA_SHA256;
+inline constexpr char oid_aes256_cbc[] = szOID_NIST_AES256_CBC;
+inline constexpr char oid_sha256[] = szOID_NIST_sha256;
+inline constexpr char oid_hmac_sha256[] = PKCS12_PBKDF2_ID_HMAC_SHA256;
+inline constexpr char oid_pbes2[] = szOID_PKCS_5_PBES2;
+inline constexpr char oid_pbkdf2[] = szOID_PKCS_5_PBKDF2;
+inline constexpr char oid_oaep[] = szOID_RSAES_OAEP;
+inline constexpr char oid_mgf1[] = szOID_RSA_MGF1;
+inline constexpr char oid_rsa[] = szOID_RSA_RSA;
+inline constexpr char oid_rsa_sha256[] = szOID_RSA_SHA256RSA;
+inline constexpr char oid_pss[] = szOID_RSA_SSA_PSS;
+inline constexpr char oid_data[] = szOID_RSA_data;
+inline constexpr char oid_signed_data[] = szOID_RSA_signedData;
+
+inline constexpr auto cert_alt_name_directory_name = CERT_ALT_NAME_DIRECTORY_NAME;
+inline constexpr auto cert_alt_name_dns_name = CERT_ALT_NAME_DNS_NAME;
+inline constexpr auto cert_alt_name_ip_address = CERT_ALT_NAME_IP_ADDRESS;
+inline constexpr auto cert_alt_name_rfc822_name = CERT_ALT_NAME_RFC822_NAME;
+inline constexpr auto cert_alt_name_url = CERT_ALT_NAME_URL;
+inline constexpr auto cert_find_existing = CERT_FIND_EXISTING;
+inline constexpr auto cert_first_user_prop_id = CERT_FIRST_USER_PROP_ID;
+inline constexpr auto cert_hcryptprov_or_ncrypt_key_handle_prop_id = CERT_HCRYPTPROV_OR_NCRYPT_KEY_HANDLE_PROP_ID;
+inline constexpr auto cert_key_context_prop_id = CERT_KEY_CONTEXT_PROP_ID;
+inline constexpr auto cert_key_prov_handle_prop_id = CERT_KEY_PROV_HANDLE_PROP_ID;
+inline constexpr auto cert_key_prov_info_prop_id = CERT_KEY_PROV_INFO_PROP_ID;
+inline constexpr auto cert_key_spec_prop_id = CERT_KEY_SPEC_PROP_ID;
+inline constexpr auto cert_name_attr_type = CERT_NAME_ATTR_TYPE;
+inline constexpr auto cert_name_issuer_flag = CERT_NAME_ISSUER_FLAG;
+inline constexpr auto cert_ncrypt_key_handle_prop_id = CERT_NCRYPT_KEY_HANDLE_PROP_ID;
+inline constexpr auto cert_rdn_printable_string = CERT_RDN_PRINTABLE_STRING;
+inline constexpr auto cert_rdn_utf8_string = CERT_RDN_UTF8_STRING;
+inline constexpr auto cert_store_add_always = CERT_STORE_ADD_ALWAYS;
+inline constexpr auto cert_store_add_new = CERT_STORE_ADD_NEW;
+inline constexpr auto cert_store_ctrl_auto_resync = CERT_STORE_CTRL_AUTO_RESYNC;
+inline constexpr auto cert_store_defer_close_until_last_free_flag = CERT_STORE_DEFER_CLOSE_UNTIL_LAST_FREE_FLAG;
+inline constexpr auto cert_store_enum_archived_flag = CERT_STORE_ENUM_ARCHIVED_FLAG;
+inline constexpr auto cert_store_open_existing_flag = CERT_STORE_OPEN_EXISTING_FLAG;
+inline const auto cert_store_prov_memory = CERT_STORE_PROV_MEMORY;
+inline const auto cert_store_prov_system_w = CERT_STORE_PROV_SYSTEM_W;
+inline constexpr auto cert_store_readonly_flag = CERT_STORE_READONLY_FLAG;
+inline constexpr auto cert_store_save_as_pkcs7 = CERT_STORE_SAVE_AS_PKCS7;
+inline constexpr auto cert_store_save_to_memory = CERT_STORE_SAVE_TO_MEMORY;
+inline constexpr auto cert_system_store_current_user = CERT_SYSTEM_STORE_CURRENT_USER;
+inline constexpr auto cert_system_store_local_machine = CERT_SYSTEM_STORE_LOCAL_MACHINE;
+inline constexpr auto cert_v1 = CERT_V1;
+inline constexpr auto cert_v3 = CERT_V3;
+
+inline constexpr auto cert_id_issuer_serial_number = CERT_ID_ISSUER_SERIAL_NUMBER;
+inline constexpr auto cert_id_key_identifier = CERT_ID_KEY_IDENTIFIER;
+inline constexpr auto cmsg_content_param = CMSG_CONTENT_PARAM;
+inline constexpr auto cmsg_enveloped = CMSG_ENVELOPED;
+inline constexpr auto cmsg_key_trans_recipient = CMSG_KEY_TRANS_RECIPIENT;
+
+#endif
+
+}

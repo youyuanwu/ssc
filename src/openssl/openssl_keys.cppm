@@ -1,17 +1,17 @@
-module;
-
-#include <openssl/err.h>
-#include <openssl/evp.h>
-
 export module ssc.crypto.openssl;
 import std;
+import ssc.native.openssl;
 import ssc.crypto;
 import ssc.crypto.keys;
 import ssc.crypto.key_formats;
 
+using namespace ssc::native::openssl;
+
 export namespace ssc::crypto::detail {
 
 result<secure_buffer> decrypt_openssl_key(byte_view password, const encrypted_key_input& input);
+EVP_PKEY* openssl_handle(const private_key& key);
+result<void> configure_padding(EVP_PKEY_CTX*, signature_scheme);
 result<key_ptr> generate_openssl_key(provider_context ctx, signature_scheme scheme, unsigned bits, key_export_policy policy);
 result<key_ptr> import_openssl_key(provider_context ctx, const key_input& input, key_export_policy policy);
 result<bool> openssl_verify(signature_scheme scheme, byte_view spki, byte_view digest, byte_view signature);

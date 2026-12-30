@@ -38,7 +38,7 @@ if(NOT CMAKE_GENERATOR MATCHES "^Ninja" OR NOT 23 IN_LIST CMAKE_CXX_COMPILER_IMP
         "Header consumers can use an installed SSC package without module support.")
 endif()
 
-foreach(component IN ITEMS core crypto x509)
+foreach(component IN ITEMS core crypto x509 cms)
     add_library(ssc_${component} STATIC)
     add_library(ssc::${component} ALIAS ssc_${component})
     set_target_properties(ssc_${component} PROPERTIES
@@ -78,12 +78,17 @@ target_sources(ssc_x509 PRIVATE
     src/x509/store.cpp
     src/x509/directory_store.cpp)
 target_link_libraries(ssc_x509 PUBLIC ssc::crypto)
+target_sources(ssc_cms PRIVATE
+    src/cms/enveloped.cpp src/cms/decode.cpp src/cms/recipients.cpp
+    src/cms/signed.cpp src/cms/decode_signed.cpp
+    PRIVATE FILE_SET CXX_MODULES BASE_DIRS src FILES src/cms/cms_der.cppm)
+target_link_libraries(ssc_cms PUBLIC ssc::x509)
 
 include(cmake/sscModules.cmake)
 ssc_add_modules("${CMAKE_CURRENT_SOURCE_DIR}/modules")
 
 # Share internal BMIs across components and white-box tests, not with consumers.
-foreach(component IN ITEMS core crypto x509)
+foreach(component IN ITEMS core crypto x509 cms)
     add_library(ssc_${component}_internal OBJECT)
     set_target_properties(ssc_${component}_internal PROPERTIES CXX_SCAN_FOR_MODULES ON CXX_MODULE_STD ON)
     target_link_libraries(ssc_${component}_internal PUBLIC ssc_${component}_api)
@@ -91,6 +96,10 @@ foreach(component IN ITEMS core crypto x509)
 endforeach()
 target_sources(ssc_core_internal PUBLIC FILE_SET CXX_MODULES
     BASE_DIRS src FILES src/core/random.cppm)
+if(WIN32)
+    target_sources(ssc_core_internal PUBLIC FILE_SET CXX_MODULES FILES
+        src/windows/windows_headers.cppm src/windows/windows_sdk.cppm)
+endif()
 target_sources(ssc_crypto_internal PUBLIC FILE_SET CXX_MODULES
     BASE_DIRS src FILES
     src/encoding/der.cppm
@@ -103,6 +112,9 @@ target_sources(ssc_crypto PRIVATE FILE_SET CXX_MODULES
 target_sources(ssc_x509_internal PUBLIC FILE_SET CXX_MODULES
     BASE_DIRS src FILES src/x509/types.cppm src/x509/backend.cppm)
 target_link_libraries(ssc_x509_internal PUBLIC ssc_crypto_internal)
+target_sources(ssc_cms_internal PUBLIC FILE_SET CXX_MODULES
+    BASE_DIRS src FILES src/cms/backend.cppm)
+target_link_libraries(ssc_cms_internal PUBLIC ssc_x509_internal)
 target_sources(ssc_x509 PRIVATE FILE_SET CXX_MODULES
     BASE_DIRS src FILES
     src/x509/der.cppm
@@ -111,6 +123,8 @@ target_sources(ssc_x509 PRIVATE FILE_SET CXX_MODULES
     src/x509/name_match.cppm)
 
 if(SSC_ENABLE_CNG)
+    target_compile_definitions(ssc_core_internal PRIVATE SSC_ENABLE_CNG)
+    target_link_libraries(ssc_crypto_internal PUBLIC ssc_core_internal)
     target_sources(ssc_crypto_internal PUBLIC FILE_SET CXX_MODULES FILES src/windows/cng_keys.cppm)
     target_sources(ssc_crypto PRIVATE FILE_SET CXX_MODULES FILES src/windows/crypt32_base64.cppm)
     target_sources(ssc_crypto PRIVATE
@@ -122,28 +136,33 @@ if(SSC_ENABLE_CNG)
         src/windows/crypt32_certificate.cpp src/windows/crypt32_issuance.cpp src/windows/crypt32_store.cpp
         PRIVATE FILE_SET CXX_MODULES FILES
         src/windows/crypt32_names.cppm src/windows/crypt32_certificate.cppm src/windows/crypt32_extensions.cppm)
-    set_property(TARGET ssc_crypto ssc_x509_internal APPEND PROPERTY COMPILE_DEFINITIONS SSC_ENABLE_CNG)
+    target_sources(ssc_cms PRIVATE src/windows/crypt32_cms.cpp src/windows/crypt32_signed.cpp)
+    target_link_libraries(ssc_cms PRIVATE crypt32)
+    set_property(TARGET ssc_crypto ssc_x509_internal ssc_cms APPEND PROPERTY COMPILE_DEFINITIONS SSC_ENABLE_CNG)
     target_link_libraries(ssc_crypto PRIVATE bcrypt crypt32 ncrypt)
     target_link_libraries(ssc_x509 PRIVATE crypt32)
 endif()
 if(SSC_ENABLE_OPENSSL)
     find_package(OpenSSL 3 MODULE REQUIRED COMPONENTS Crypto)
     include(cmake/CheckOpenSSL.cmake)
-    target_sources(ssc_crypto_internal PUBLIC FILE_SET CXX_MODULES FILES src/openssl/openssl_keys.cppm)
+    target_sources(ssc_crypto_internal PUBLIC FILE_SET CXX_MODULES FILES
+        src/openssl/openssl_headers.cppm src/openssl/openssl_sdk.cppm src/openssl/openssl_keys.cppm)
     target_sources(ssc_crypto PRIVATE FILE_SET CXX_MODULES FILES src/openssl/openssl_base64.cppm)
     target_sources(ssc_crypto PRIVATE
         src/openssl/openssl_hash.cpp src/openssl/openssl_keys.cpp src/openssl/openssl_key_encoding.cpp)
     target_sources(ssc_x509 PRIVATE
         src/openssl/openssl_certificate.cpp src/openssl/openssl_issuance.cpp src/openssl/openssl_store.cpp
         PRIVATE FILE_SET CXX_MODULES FILES src/openssl/openssl_names.cppm src/openssl/openssl_extensions.cppm)
-    set_property(TARGET ssc_crypto ssc_x509_internal APPEND PROPERTY COMPILE_DEFINITIONS SSC_ENABLE_OPENSSL)
+    target_sources(ssc_cms PRIVATE src/openssl/openssl_cms.cpp)
+    target_link_libraries(ssc_cms PRIVATE OpenSSL::Crypto)
+    set_property(TARGET ssc_crypto ssc_x509_internal ssc_cms APPEND PROPERTY COMPILE_DEFINITIONS SSC_ENABLE_OPENSSL)
     target_link_libraries(ssc_crypto_internal PRIVATE OpenSSL::Crypto)
     target_link_libraries(ssc_crypto PRIVATE OpenSSL::Crypto)
     target_link_libraries(ssc_x509 PRIVATE OpenSSL::Crypto)
 endif()
 
 set(ssc_package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/ssc")
-install(TARGETS ssc_core ssc_crypto ssc_x509 EXPORT sscTargets
+install(TARGETS ssc_core ssc_crypto ssc_x509 ssc_cms EXPORT sscTargets
     ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
     FILE_SET HEADERS DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 install(EXPORT sscTargets NAMESPACE ssc:: DESTINATION "${ssc_package_dir}")
@@ -155,7 +174,8 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/sscConfig.cmake" cmake/CheckOpenSSL.c
 install(FILES LICENSE DESTINATION "${CMAKE_INSTALL_DATADIR}/ssc")
 
 install(FILES cmake/sscModules.cmake DESTINATION "${ssc_package_dir}")
-install(FILES modules/core.cppm modules/crypto.cppm modules/x509.cppm DESTINATION "${ssc_package_dir}/modules")
+install(FILES modules/core.cppm modules/crypto.cppm modules/x509.cppm modules/cms.cppm
+    DESTINATION "${ssc_package_dir}/modules")
 
 if(SSC_BUILD_TESTS)
     enable_testing()

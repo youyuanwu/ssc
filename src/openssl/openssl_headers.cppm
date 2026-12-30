@@ -1,0 +1,158 @@
+module;
+
+#include <openssl/cms.h>
+#include <openssl/cmserr.h>
+#include <openssl/err.h>
+#include <openssl/evp.h>
+#include <openssl/evperr.h>
+#include <openssl/pem.h>
+#include <openssl/pkcs7.h>
+#include <openssl/pkcs12.h>
+#include <openssl/proverr.h>
+#include <openssl/rsa.h>
+#include <openssl/rsaerr.h>
+#include <openssl/x509v3.h>
+
+export module ssc.native.openssl:headers;
+
+export namespace ssc::native::openssl {
+
+using ::ERR_clear_error, ::ERR_peek_error, ::ERR_peek_last_error, ::ERR_pop_to_mark, ::ERR_set_mark;
+
+using ::BIO, ::BIO_free, ::BIO_free_all, ::BIO_new_mem_buf, ::BIO_read_ex;
+using ::EVP_ENCODE_CTX, ::EVP_ENCODE_CTX_free, ::EVP_ENCODE_CTX_new;
+using ::EVP_DecodeFinal, ::EVP_DecodeInit, ::EVP_DecodeUpdate, ::EVP_EncodeFinal, ::EVP_EncodeInit, ::EVP_EncodeUpdate;
+using ::EVP_CIPHER_CTX, ::EVP_CIPHER_CTX_free, ::EVP_CIPHER_CTX_new;
+using ::EVP_DecryptFinal_ex, ::EVP_DecryptInit_ex, ::EVP_DecryptUpdate, ::EVP_aes_256_cbc;
+using ::EVP_DigestFinal_ex, ::EVP_DigestInit_ex2, ::EVP_DigestSignInit, ::EVP_DigestUpdate;
+using ::EVP_MD, ::EVP_MD_CTX, ::EVP_MD_CTX_free, ::EVP_MD_CTX_new, ::EVP_MD_get0_name, ::EVP_MD_get_size;
+using ::EVP_Q_digest, ::EVP_Q_mac, ::EVP_sha256, ::EVP_sha384, ::EVP_sha512;
+
+using ::EVP_PKEY, ::EVP_PKEY_CTX, ::EVP_PKEY_CTX_free, ::EVP_PKEY_CTX_new_from_pkey;
+using ::EVP_PKEY_CTX_set_rsa_mgf1_md, ::EVP_PKEY_CTX_set_rsa_oaep_md, ::EVP_PKEY_CTX_set_rsa_padding;
+using ::EVP_PKEY_CTX_set_rsa_pss_saltlen, ::EVP_PKEY_CTX_set_signature_md, ::EVP_PKEY_Q_keygen;
+using ::EVP_PKEY_eq, ::EVP_PKEY_free, ::EVP_PKEY_get_base_id, ::EVP_PKEY_get_bits, ::EVP_PKEY_get_group_name;
+using ::EVP_PKEY_pairwise_check, ::EVP_PKEY_sign, ::EVP_PKEY_sign_init, ::EVP_PKEY_up_ref;
+using ::EVP_PKEY_verify, ::EVP_PKEY_verify_init, ::EVP_PKCS82PKEY, ::EVP_PKEY2PKCS8;
+using ::PKCS5_PBKDF2_HMAC, ::PKCS5_pbe2_set_iv, ::PKCS8_PRIV_KEY_INFO, ::PKCS8_PRIV_KEY_INFO_free, ::PKCS8_set0_pbe;
+using ::d2i_PrivateKey, ::d2i_PKCS8_PRIV_KEY_INFO, ::i2d_PKCS8_PRIV_KEY_INFO, ::d2i_PUBKEY, ::i2d_PUBKEY;
+
+using ::ASN1_BIT_STRING, ::ASN1_BIT_STRING_free, ::ASN1_BIT_STRING_new, ::ASN1_BIT_STRING_set_bit;
+using ::ASN1_INTEGER_get_uint64, ::ASN1_INTEGER_new, ::ASN1_INTEGER_set_uint64, ::ASN1_OBJECT, ::ASN1_OBJECT_free;
+using ::ASN1_OCTET_STRING, ::ASN1_OCTET_STRING_free, ::ASN1_OCTET_STRING_new, ::ASN1_OCTET_STRING_set;
+using ::ASN1_STRING, ::ASN1_STRING_get0_data, ::ASN1_STRING_length, ::ASN1_STRING_set;
+using ::ASN1_STRING_to_UTF8, ::ASN1_STRING_type, ::ASN1_STRING_type_new;
+using ::ASN1_TIME, ::ASN1_TIME_adj, ::ASN1_TIME_check, ::ASN1_TIME_to_tm;
+using ::OBJ_obj2txt, ::OBJ_txt2nid, ::OBJ_txt2obj, ::d2i_ASN1_BIT_STRING, ::d2i_ASN1_OCTET_STRING;
+
+using ::X509, ::X509_free, ::X509_new, ::X509_add1_ext_i2d, ::X509_get_ext, ::X509_get_ext_by_OBJ, ::X509_get_ext_count;
+using ::X509_get0_notAfter, ::X509_get0_notBefore, ::X509_get0_pubkey, ::X509_get0_serialNumber;
+using ::X509_get0_tbs_sigalg, ::X509_get0_uids, ::X509_get_X509_PUBKEY, ::X509_get_issuer_name;
+using ::X509_get_serialNumber, ::X509_get_subject_name, ::X509_get_version, ::X509_getm_notAfter, ::X509_getm_notBefore;
+using ::X509_set_issuer_name, ::X509_set_pubkey, ::X509_set_subject_name, ::X509_set_version, ::X509_sign_ctx;
+using ::X509_ALGOR, ::X509_ALGOR_free, ::X509_ALGOR_get0, ::X509_PUBKEY_get0_param, ::X509_SIG, ::X509_SIG_free;
+using ::X509_EXTENSION_get_critical, ::X509_EXTENSION_get_data, ::X509_EXTENSION_get_object;
+using ::X509_NAME, ::X509_NAME_ENTRY_get_data, ::X509_NAME_ENTRY_get_object, ::X509_NAME_ENTRY_set;
+using ::X509_NAME_add_entry_by_txt, ::X509_NAME_entry_count, ::X509_NAME_free, ::X509_NAME_get0_der;
+using ::X509_NAME_get_entry, ::X509_NAME_get_index_by_NID, ::X509_NAME_new;
+using ::d2i_X509, ::d2i_X509_NAME, ::i2d_X509, ::i2d_X509_NAME, ::i2d_X509_SIG;
+using ::AUTHORITY_KEYID_free, ::BASIC_CONSTRAINTS, ::BASIC_CONSTRAINTS_free, ::BASIC_CONSTRAINTS_new;
+using ::EXTENDED_KEY_USAGE, ::EXTENDED_KEY_USAGE_free, ::EXTENDED_KEY_USAGE_new;
+using ::GENERAL_NAME, ::GENERAL_NAME_free, ::GENERAL_NAME_new, ::GENERAL_NAME_set0_value;
+using ::GENERAL_NAMES, ::GENERAL_NAMES_free, ::GENERAL_NAMES_new, ::i2d_GENERAL_NAME;
+using ::d2i_AUTHORITY_KEYID, ::d2i_BASIC_CONSTRAINTS, ::d2i_EXTENDED_KEY_USAGE, ::d2i_GENERAL_NAMES;
+
+using ::PKCS7, ::PKCS7_add_certificate, ::PKCS7_free, ::PKCS7_sign, ::i2d_PKCS7;
+using ::CMS_ContentInfo, ::CMS_ContentInfo_free, ::CMS_RecipientInfo, ::CMS_RecipientInfo_decrypt;
+using ::CMS_RecipientInfo_get0_pkey_ctx, ::CMS_RecipientInfo_set0_pkey, ::CMS_SignerInfo_get0_pkey_ctx;
+using ::CMS_add1_recipient_cert, ::CMS_add1_signer, ::CMS_dataInit, ::CMS_decrypt, ::CMS_encrypt, ::CMS_final;
+using ::CMS_get0_RecipientInfos, ::CMS_sign, ::d2i_CMS_ContentInfo, ::i2d_CMS_ContentInfo;
+
+int ERR_GET_LIB(unsigned long code) { return ::ERR_GET_LIB(code); }
+int ERR_GET_REASON(unsigned long code) { return ::ERR_GET_REASON(code); }
+
+// Parentheses suppress function-like macros in declarations, not in the calls.
+void (OPENSSL_free)(void* data) { OPENSSL_free(data); }
+long (BIO_get_cipher_status)(BIO* bio) { return BIO_get_cipher_status(bio); }
+#ifdef BIO_eof
+int (BIO_eof)(BIO* bio) { return BIO_eof(bio); }
+#else
+using ::BIO_eof;
+#endif
+
+int (sk_GENERAL_NAME_num)(const GENERAL_NAMES* names) { return sk_GENERAL_NAME_num(names); }
+int (sk_ASN1_OBJECT_num)(const EXTENDED_KEY_USAGE* ids) { return sk_ASN1_OBJECT_num(ids); }
+int (sk_CMS_RecipientInfo_num)(const STACK_OF(CMS_RecipientInfo)* entries) { return sk_CMS_RecipientInfo_num(entries); }
+GENERAL_NAME* (sk_GENERAL_NAME_value)(const GENERAL_NAMES* names, int i) { return sk_GENERAL_NAME_value(names, i); }
+ASN1_OBJECT* (sk_ASN1_OBJECT_value)(const EXTENDED_KEY_USAGE* ids, int i) { return sk_ASN1_OBJECT_value(ids, i); }
+CMS_RecipientInfo* (sk_CMS_RecipientInfo_value)(const STACK_OF(CMS_RecipientInfo)* entries, int i)
+{
+    return sk_CMS_RecipientInfo_value(entries, i);
+}
+int (sk_GENERAL_NAME_push)(GENERAL_NAMES* names, GENERAL_NAME* name) { return sk_GENERAL_NAME_push(names, name); }
+int (sk_ASN1_OBJECT_push)(EXTENDED_KEY_USAGE* ids, ASN1_OBJECT* id) { return sk_ASN1_OBJECT_push(ids, id); }
+
+}
+
+// Capture object-like macros for the macro-free primary interface.
+namespace ssc::native::openssl::values {
+
+inline constexpr auto err_lib_cms = ERR_LIB_CMS;
+inline constexpr auto err_lib_evp = ERR_LIB_EVP;
+inline constexpr auto err_lib_prov = ERR_LIB_PROV;
+inline constexpr auto err_lib_rsa = ERR_LIB_RSA;
+inline constexpr auto err_r_evp_lib = ERR_R_EVP_LIB;
+inline constexpr auto cms_r_cms_lib = CMS_R_CMS_LIB;
+inline constexpr auto evp_r_bad_decrypt = EVP_R_BAD_DECRYPT;
+inline constexpr auto prov_r_bad_decrypt = PROV_R_BAD_DECRYPT;
+inline constexpr auto prov_r_failed_to_decrypt = PROV_R_FAILED_TO_DECRYPT;
+inline constexpr auto rsa_r_data_too_large_for_modulus = RSA_R_DATA_TOO_LARGE_FOR_MODULUS;
+inline constexpr auto rsa_r_oaep_decoding_error = RSA_R_OAEP_DECODING_ERROR;
+inline constexpr auto rsa_r_padding_check_failed = RSA_R_PADDING_CHECK_FAILED;
+
+inline constexpr auto evp_max_md_size = EVP_MAX_MD_SIZE;
+
+inline constexpr auto evp_pkey_ec = EVP_PKEY_EC;
+inline constexpr auto evp_pkey_rsa = EVP_PKEY_RSA;
+inline constexpr auto rsa_pkcs1_oaep_padding = RSA_PKCS1_OAEP_PADDING;
+inline constexpr auto rsa_pkcs1_padding = RSA_PKCS1_PADDING;
+inline constexpr auto rsa_pkcs1_pss_padding = RSA_PKCS1_PSS_PADDING;
+inline constexpr auto rsa_pss_saltlen_digest = RSA_PSS_SALTLEN_DIGEST;
+
+inline constexpr auto mbstring_utf8 = MBSTRING_UTF8;
+inline constexpr auto v_asn1_bmpstring = V_ASN1_BMPSTRING;
+inline constexpr auto v_asn1_ia5string = V_ASN1_IA5STRING;
+inline constexpr auto v_asn1_neg_integer = V_ASN1_NEG_INTEGER;
+inline constexpr auto v_asn1_numericstring = V_ASN1_NUMERICSTRING;
+inline constexpr auto v_asn1_octet_string = V_ASN1_OCTET_STRING;
+inline constexpr auto v_asn1_printablestring = V_ASN1_PRINTABLESTRING;
+inline constexpr auto v_asn1_t61string = V_ASN1_T61STRING;
+inline constexpr auto v_asn1_universalstring = V_ASN1_UNIVERSALSTRING;
+inline constexpr auto v_asn1_utf8string = V_ASN1_UTF8STRING;
+inline constexpr auto v_asn1_visiblestring = V_ASN1_VISIBLESTRING;
+inline constexpr auto nid_undef = NID_undef;
+inline constexpr auto nid_p256 = NID_X9_62_prime256v1;
+inline constexpr auto nid_basic_constraints = NID_basic_constraints;
+inline constexpr auto nid_ext_key_usage = NID_ext_key_usage;
+inline constexpr auto nid_hmac_sha256 = NID_hmacWithSHA256;
+inline constexpr auto nid_key_usage = NID_key_usage;
+inline constexpr auto nid_subject_alt_name = NID_subject_alt_name;
+inline constexpr auto nid_subject_key_identifier = NID_subject_key_identifier;
+
+inline constexpr auto gen_dirname = GEN_DIRNAME;
+inline constexpr auto gen_dns = GEN_DNS;
+inline constexpr auto gen_email = GEN_EMAIL;
+inline constexpr auto gen_ipadd = GEN_IPADD;
+inline constexpr auto gen_uri = GEN_URI;
+inline constexpr auto x509v3_add_default = X509V3_ADD_DEFAULT;
+
+inline constexpr auto pkcs7_detached = PKCS7_DETACHED;
+inline constexpr auto pkcs7_partial = PKCS7_PARTIAL;
+inline constexpr auto cms_binary = CMS_BINARY;
+inline constexpr auto cms_detached = CMS_DETACHED;
+inline constexpr auto cms_key_param = CMS_KEY_PARAM;
+inline constexpr auto cms_noattr = CMS_NOATTR;
+inline constexpr auto cms_partial = CMS_PARTIAL;
+inline constexpr auto cms_use_keyid = CMS_USE_KEYID;
+
+}
