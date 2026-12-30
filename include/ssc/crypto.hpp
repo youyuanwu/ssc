@@ -25,7 +25,8 @@ namespace crypto {
 enum class errc { invalid_hash_algorithm = 1 };
 enum class key_errc {
     invalid_key_size = 1, unsupported_curve, invalid_signature_scheme, incompatible_key,
-    key_not_found, key_already_present, key_mismatch, invalid_key_encoding, key_not_exportable
+    key_not_found, key_already_present, key_mismatch, invalid_key_encoding, key_not_exportable,
+    key_decryption_failed
 };
 
 [[nodiscard]] std::error_code make_error_code(errc code) noexcept;
@@ -81,6 +82,14 @@ public:
         key_export_policy policy = key_export_policy::non_exportable);
     [[nodiscard]] static result<private_key> import_from_pem(const provider_context& ctx, std::string_view pem,
         key_export_policy policy = key_export_policy::non_exportable);
+    [[nodiscard]] static result<private_key> import_encrypted_pkcs8(byte_view password, byte_view input,
+        key_export_policy policy = key_export_policy::non_exportable);
+    [[nodiscard]] static result<private_key> import_encrypted_pkcs8(const provider_context& ctx,
+        byte_view password, byte_view input, key_export_policy policy = key_export_policy::non_exportable);
+    [[nodiscard]] static result<private_key> import_from_encrypted_pem(std::string_view pem, byte_view password,
+        key_export_policy policy = key_export_policy::non_exportable);
+    [[nodiscard]] static result<private_key> import_from_encrypted_pem(const provider_context& ctx,
+        std::string_view pem, byte_view password, key_export_policy policy = key_export_policy::non_exportable);
     private_key(private_key&&) noexcept;
     private_key& operator=(private_key&&) noexcept;
     ~private_key();
@@ -88,6 +97,8 @@ public:
     [[nodiscard]] result<crypto::public_key> public_key() const;
     [[nodiscard]] result<secure_buffer> export_unencrypted_pkcs8() const;
     [[nodiscard]] result<secure_buffer> export_unencrypted_pkcs8_pem() const;
+    [[nodiscard]] result<secure_buffer> export_encrypted_pkcs8(byte_view password, int iterations) const;
+    [[nodiscard]] result<secure_buffer> export_encrypted_pkcs8_pem(byte_view password, int iterations) const;
     [[nodiscard]] result<bytes> sign(signature_scheme scheme, byte_view data) const;
 
 private:

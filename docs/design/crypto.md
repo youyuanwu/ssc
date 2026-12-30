@@ -78,9 +78,9 @@ supplies the algorithm OID, bit length, PEM encoding and digest.
 `private_key` is a move-only capability, not a byte array. Generation uses
 ephemeral EVP or BCrypt handles. `public_key()` exports only SPKI; the public
 object is usable after the private handle is destroyed. Moved-from private
-keys report `invalid_state`. Both generation and [plain key import](encoding.md#unencrypted-private-keys)
+keys report `invalid_state`. Generation and all private-key imports
 default to `key_export_policy::non_exportable`. Only an explicit opt-in
-permits `export_unencrypted_pkcs8()` or `export_unencrypted_pkcs8_pem()`.
+permits private export, including encrypted output.
 No key persistence API is available yet.
 
 See [key ownership and storage](keys.md) for export permissions and planned
@@ -89,7 +89,7 @@ can be usable for signing without being readable or exportable. Destroying a
 wrapper releases the reference, not a persisted key container.
 
 - Standalone public key import from DER SubjectPublicKeyInfo (SPKI) and PEM is planned.
-- Encrypted PKCS#8 with an explicit password is planned. Allow [explicit plain
+- Prefer [encrypted PKCS#8](encoding.md#encrypted-pkcs8) with an explicit password. Allow [explicit plain
   import](encoding.md) for existing identities. All exports require both
   key policy and provider permission. [Legacy plain export](keys.md) is a
   separate operation, never a fallback. Return secrets in a `secure_buffer`.

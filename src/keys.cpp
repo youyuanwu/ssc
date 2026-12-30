@@ -30,6 +30,7 @@ std::error_code make_error_code(key_errc code) noexcept
             case key_errc::key_mismatch: return "Private key does not match the certificate";
             case key_errc::invalid_key_encoding: return "Invalid private key encoding";
             case key_errc::key_not_exportable: return "Private key export is not permitted";
+            case key_errc::key_decryption_failed: return "Incorrect password or invalid encrypted private key";
             }
             return "Unknown SSC key error";
         }
@@ -141,6 +142,13 @@ result<secure_buffer> private_key::export_unencrypted_pkcs8_pem() const
     auto der = export_unencrypted_pkcs8();
     if (!der) return std::unexpected(der.error());
     return pem_buffer<secure_buffer>(impl_->context.selected_provider(), der->bytes(), "PRIVATE KEY");
+}
+
+result<secure_buffer> private_key::export_encrypted_pkcs8_pem(byte_view password, int iterations) const
+{
+    auto der = export_encrypted_pkcs8(password, iterations);
+    if (!der) return std::unexpected(der.error());
+    return pem_buffer<secure_buffer>(impl_->context.selected_provider(), der->bytes(), "ENCRYPTED PRIVATE KEY");
 }
 
 result<crypto::public_key> private_key::public_key() const

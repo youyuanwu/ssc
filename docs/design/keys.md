@@ -6,9 +6,9 @@ Use `ssc.crypto` for key operations and `ssc.x509` for certificate association.
 An opaque `private_key` is a move-only capability. It can retain a reference
 to a provider-owned object without ever exposing the private bytes.
 The implemented [signature profiles](crypto.md#signature-profiles) support
-ephemeral generation, [plain key interchange](encoding.md#unencrypted-private-keys),
+ephemeral generation, [encrypted PKCS#8](encoding.md#encrypted-pkcs8) and [plain key interchange](encoding.md#unencrypted-private-keys),
 public key derivation, signing, verification and certificate association.
-Persistence, encrypted export and external signing below are planned.
+Persistence and external signing below are planned.
 
 ## Attaching an existing key
 
@@ -63,7 +63,9 @@ operation errors when acquiring or using a key. Releasing a reference or
 removing a certificate does not destroy a persisted key. Never prompt for
 credentials during unattended operations. Reject unsupported guarantees.
 
-For legacy OpenSF writers, `export_unencrypted_pkcs8()` requests plain
+Prefer `export_encrypted_pkcs8()` or `export_encrypted_pkcs8_pem()` with
+explicit password bytes and an iteration count. Supplying a password does
+not grant export permission. For legacy OpenSF writers, `export_unencrypted_pkcs8()` requests plain
 PKCS#8 DER and `export_unencrypted_pkcs8_pem()` requests PEM. Both return
 a `secure_buffer`. Pass `key_export_policy::exportable`
 as the final argument to generation or import to allow it. Otherwise export

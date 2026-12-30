@@ -3,6 +3,7 @@ module;
 #else
 #include "../backend.hpp"
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <type_traits>
 #include <utility>
@@ -75,6 +76,83 @@ static result<Buffer> encode_object(LPCSTR type, const void* object)
     return der;
 }
 
+static result<bcrypt_key> derive_aes_key(byte_view password, byte_view salt, int iterations)
+{
+    secure_buffer secret(32);
+    auto data = reinterpret_cast<PUCHAR>(secret.bytes().data());
+    BYTE empty = 0;
+    auto pwd = password.empty() ? &empty : reinterpret_cast<PUCHAR>(const_cast<std::byte*>(password.data()));
+    auto status = BCryptDeriveKeyPBKDF2(BCRYPT_HMAC_SHA256_ALG_HANDLE, pwd, static_cast<ULONG>(password.size()),
+        reinterpret_cast<PUCHAR>(const_cast<std::byte*>(salt.data())), static_cast<ULONG>(salt.size()),
+        static_cast<ULONGLONG>(iterations), data, 32, 0);
+    if (!BCRYPT_SUCCESS(status)) return key_failure("BCryptDeriveKeyPBKDF2", status);
+    BCRYPT_KEY_HANDLE handle = nullptr;
+    status = BCryptGenerateSymmetricKey(BCRYPT_AES_CBC_ALG_HANDLE, &handle, nullptr, 0, data, 32, 0);
+    if (!BCRYPT_SUCCESS(status)) return key_failure("BCryptGenerateSymmetricKey", status);
+    return bcrypt_key(handle, BCryptDestroyKey);
+}
+
+result<secure_buffer> decrypt_cng_key(byte_view password, const encrypted_key_input& input)
+{
+    auto key = derive_aes_key(password, input.salt, input.iterations);
+    if (!key) return std::unexpected(key.error());
+    BYTE iv[16];
+    std::memcpy(iv, input.iv.data(), sizeof(iv));
+    const auto size = static_cast<ULONG>(input.ciphertext.size());
+    secure_buffer plain(size);
+    ULONG written = 0;
+    auto status = BCryptDecrypt(key->get(), reinterpret_cast<PUCHAR>(const_cast<std::byte*>(input.ciphertext.data())),
+        size, nullptr, iv, sizeof(iv), reinterpret_cast<PUCHAR>(plain.bytes().data()), size, &written, BCRYPT_BLOCK_PADDING);
+    if (status == STATUS_UNSUCCESSFUL || status == STATUS_DATA_ERROR) return decryption_failed();
+    if (!BCRYPT_SUCCESS(status)) return key_failure("BCryptDecrypt", status);
+    plain.resize(written);
+    return plain;
+}
+
+static CRYPT_DATA_BLOB blob(std::span<std::byte> data)
+{
+    return {static_cast<DWORD>(data.size()), reinterpret_cast<BYTE*>(data.data())};
+}
+
+static result<bytes> sequence(std::span<CRYPT_DER_BLOB> fields)
+{
+    CRYPT_SEQUENCE_OF_ANY value{static_cast<DWORD>(fields.size()), fields.data()};
+    return encode_object(X509_SEQUENCE_OF_ANY, &value);
+}
+
+static result<secure_buffer> encode_encrypted_key(CRYPT_DATA_BLOB salt, int iterations, CRYPT_DATA_BLOB iv,
+    CRYPT_DATA_BLOB ciphertext)
+{
+    auto salt_der = encode_object(X509_OCTET_STRING, &salt);
+    if (!salt_der) return std::unexpected(salt_der.error());
+    auto count = encode_object(X509_INTEGER, &iterations);
+    if (!count) return std::unexpected(count.error());
+    char sha256[] = PKCS12_PBKDF2_ID_HMAC_SHA256;
+    BYTE null_der[]{5, 0};
+    CRYPT_ALGORITHM_IDENTIFIER prf{sha256, {2, null_der}};
+    auto prf_der = encode_object(X509_ALGORITHM_IDENTIFIER, &prf);
+    if (!prf_der) return std::unexpected(prf_der.error());
+    CRYPT_DER_BLOB fields[]{blob(*salt_der), blob(*count), blob(*prf_der)};
+    auto params = sequence(fields);
+    if (!params) return std::unexpected(params.error());
+    char pbkdf2[] = szOID_PKCS_5_PBKDF2;
+    CRYPT_ALGORITHM_IDENTIFIER kdf{pbkdf2, blob(*params)};
+    auto kdf_der = encode_object(X509_ALGORITHM_IDENTIFIER, &kdf);
+    if (!kdf_der) return std::unexpected(kdf_der.error());
+    auto iv_der = encode_object(X509_OCTET_STRING, &iv);
+    if (!iv_der) return std::unexpected(iv_der.error());
+    char aes[] = szOID_NIST_AES256_CBC;
+    CRYPT_ALGORITHM_IDENTIFIER cipher{aes, blob(*iv_der)};
+    auto cipher_der = encode_object(X509_ALGORITHM_IDENTIFIER, &cipher);
+    if (!cipher_der) return std::unexpected(cipher_der.error());
+    CRYPT_DER_BLOB algorithms[]{blob(*kdf_der), blob(*cipher_der)};
+    auto pbes2_params = sequence(algorithms);
+    if (!pbes2_params) return std::unexpected(pbes2_params.error());
+    char pbes2[] = szOID_PKCS_5_PBES2;
+    CRYPT_ENCRYPTED_PRIVATE_KEY_INFO info{{pbes2, blob(*pbes2_params)}, ciphertext};
+    return encode_object<secure_buffer>(PKCS_ENCRYPTED_PRIVATE_KEY_INFO, &info);
+}
+
 struct cng_private_key final : private_key_impl {
     cng_private_key(provider_context ctx, signature_scheme scheme, unsigned bits, key_export_policy policy, bcrypt_key handle)
         : private_key_impl(ctx, scheme, bits, policy), key(std::move(handle)) {}
@@ -133,6 +211,30 @@ struct cng_private_key final : private_key_impl {
         info.Algorithm.Parameters = {static_cast<DWORD>(parameters.size()), reinterpret_cast<BYTE*>(parameters.data())};
         info.PrivateKey = {static_cast<DWORD>(inner->bytes().size()), reinterpret_cast<BYTE*>(inner->bytes().data())};
         return encode_object<secure_buffer>(PKCS_PRIVATE_KEY_INFO, &info);
+    }
+
+    result<secure_buffer> export_encrypted_pkcs8(byte_view password, int iterations) const override
+    {
+        std::array<std::byte, 32> random_bytes;
+        auto filled = random::fill(random_bytes);
+        if (!filled) return std::unexpected(filled.error());
+        auto salt = std::span(random_bytes).first<16>();
+        auto iv = std::span(random_bytes).last<16>();
+        auto aes = derive_aes_key(password, salt, iterations);
+        if (!aes) return std::unexpected(aes.error());
+        auto plain = export_pkcs8();
+        if (!plain) return std::unexpected(plain.error());
+        BYTE working_iv[16];
+        std::memcpy(working_iv, iv.data(), sizeof(working_iv));
+        bytes ciphertext(plain->bytes().size() + 16);
+        ULONG written = 0;
+        auto status = BCryptEncrypt(aes->get(), reinterpret_cast<PUCHAR>(plain->bytes().data()),
+            static_cast<ULONG>(plain->bytes().size()), nullptr, working_iv, sizeof(working_iv),
+            reinterpret_cast<PUCHAR>(ciphertext.data()), static_cast<ULONG>(ciphertext.size()), &written,
+            BCRYPT_BLOCK_PADDING);
+        if (!BCRYPT_SUCCESS(status)) return key_failure("BCryptEncrypt", status);
+        ciphertext.resize(written);
+        return encode_encrypted_key(blob(salt), iterations, blob(iv), blob(ciphertext));
     }
 
     result<bool> matches(byte_view spki) const override;

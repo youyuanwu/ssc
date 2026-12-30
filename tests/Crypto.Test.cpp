@@ -160,6 +160,75 @@ int main()
         }
     };
 
+    "encrypted_pkcs8_exchanges_exact_password_bytes_across_providers"_test = [] {
+        using namespace std::string_view_literals;
+        constexpr auto allow = key_export_policy::exportable;
+        for (auto source : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(source)) continue;
+            auto ctx = provider_context::create(source).value();
+            for (bool rsa : {false, true}) {
+                auto key = rsa ? private_key::generate_rsa(ctx, 2048, allow).value()
+                               : private_key::generate_ec(ctx, ec_curve::nist_p256, allow).value();
+                auto spki = key.public_key().value().export_subject_public_key_info();
+                auto password = rsa ? as_bytes("a\0b\xff"sv) : byte_view{};
+                auto der = key.export_encrypted_pkcs8(password, 2048).value();
+                auto other = key.export_encrypted_pkcs8(password, 2048).value();
+                expect(!std::ranges::equal(der.bytes(), other.bytes()));
+                auto pem = key.export_encrypted_pkcs8_pem(password, 2048).value();
+                std::string_view text(reinterpret_cast<const char*>(pem.bytes().data()), pem.bytes().size());
+                expect(text.starts_with("-----BEGIN ENCRYPTED PRIVATE KEY-----\n") &&
+                    text.ends_with("\n-----END ENCRYPTED PRIVATE KEY-----"));
+                expect(failed_with(private_key::import_from_pem(text), key_errc::invalid_key_encoding));
+                for (auto target : {provider::cng, provider::openssl}) {
+                    if (!provider_context::available(target)) continue;
+                    auto dst = provider_context::create(target).value();
+                    auto imported = private_key::import_encrypted_pkcs8(dst, password, der.bytes()).value();
+                    expect(std::ranges::equal(imported.public_key().value().export_subject_public_key_info(), spki));
+                    expect(failed_with(imported.export_encrypted_pkcs8(password, 2048), key_errc::key_not_exportable));
+                    expect(failed_with(imported.export_unencrypted_pkcs8(), key_errc::key_not_exportable));
+                    auto copy = private_key::import_from_encrypted_pem(dst, text, password, allow).value();
+                    expect(std::ranges::equal(copy.public_key().value().export_subject_public_key_info(), spki));
+                    expect(copy.export_encrypted_pkcs8_pem(password, 2048).has_value());
+                    expect(failed_with(private_key::import_encrypted_pkcs8(dst, as_bytes("a"), der.bytes()),
+                        key_errc::key_decryption_failed));
+                }
+            }
+        }
+    };
+
+    "encrypted_pkcs8_bounds_kdf_work_and_requires_one_supported_envelope"_test = [] {
+        auto key = private_key::generate_ec(ec_curve::nist_p256, key_export_policy::exportable).value();
+        expect(failed_with(key.export_encrypted_pkcs8({}, 0), ssc::errc::invalid_argument));
+        expect(failed_with(key.export_encrypted_pkcs8({}, -1), ssc::errc::invalid_argument));
+        expect(failed_with(key.export_encrypted_pkcs8({}, 1'000'001), ssc::errc::limit_exceeded));
+        auto low = key.export_encrypted_pkcs8({}, 1).value();
+        expect(private_key::import_encrypted_pkcs8({}, low.bytes()).has_value());
+        auto one = std::ranges::search(low.bytes(), as_bytes("\x02\x01\x01\x30"));
+        expect(!one.empty()) << fatal;
+        one[2] = std::byte{};
+        expect(failed_with(private_key::import_encrypted_pkcs8({}, low.bytes()), key_errc::invalid_key_encoding));
+        one[2] = std::byte{1};
+        auto prf = std::ranges::search(low.bytes(), as_bytes("\x06\x08\x2a\x86\x48\x86\xf7\x0d\x02\x09"));
+        expect(!prf.empty()) << fatal;
+        prf.back() = std::byte{0x0a};
+        expect(failed_with(private_key::import_encrypted_pkcs8({}, low.bytes()), ssc::errc::not_supported));
+        auto der = key.export_encrypted_pkcs8({}, 1'000'000).value();
+        expect(private_key::import_encrypted_pkcs8({}, der.bytes()).has_value());
+        auto count = std::ranges::search(der.bytes(), as_bytes("\x02\x03\x0f\x42\x40"));
+        expect(!count.empty()) << fatal;
+        count.back() = std::byte{0x41};
+        expect(failed_with(private_key::import_encrypted_pkcs8({}, der.bytes()), ssc::errc::limit_exceeded));
+        count.back() = std::byte{0x40};
+        auto aes = std::ranges::search(der.bytes(), as_bytes("\x06\x09\x60\x86\x48\x01\x65\x03\x04\x01\x2a"));
+        expect(!aes.empty()) << fatal;
+        aes.back() = std::byte{0x02};
+        expect(failed_with(private_key::import_encrypted_pkcs8({}, der.bytes()), ssc::errc::not_supported));
+        der.resize(der.bytes().size() + 1);
+        expect(failed_with(private_key::import_encrypted_pkcs8({}, der.bytes()), key_errc::invalid_key_encoding));
+        expect(failed_with(private_key::import_encrypted_pkcs8({}, bytes(16385)), ssc::errc::limit_exceeded));
+        expect(failed_with(private_key::import_from_encrypted_pem(std::string(32769, ' '), {}), ssc::errc::limit_exceeded));
+    };
+
     "key_import_rejects_invalid_framing_and_excess_input"_test = [] {
         for (auto text : {"-----BEGIN PRIVATE KEY-----\nAQID\n-----END PRIVATE KEY-----",
                           "-----BEGIN ENCRYPTED PRIVATE KEY-----\nAQID\n-----END ENCRYPTED PRIVATE KEY-----",

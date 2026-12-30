@@ -15,6 +15,7 @@ struct private_key_impl {
     virtual ~private_key_impl() = default;
     virtual result<bytes> export_spki() const = 0;
     virtual result<secure_buffer> export_pkcs8() const = 0;
+    virtual result<secure_buffer> export_encrypted_pkcs8(byte_view password, int iterations) const = 0;
     virtual result<bytes> sign_hash(byte_view digest) const = 0;
     virtual result<bool> matches(byte_view spki) const = 0;
 

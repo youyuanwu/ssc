@@ -47,6 +47,7 @@ hash algorithms now report `crypto::errc::invalid_hash_algorithm` rather than
 | Malformed selector or input limit exceeded | `invalid_argument` or `limit_exceeded` |
 | Duplicate or absent store entry | `already_exists` or `not_found` |
 | Absent, already associated or mismatched private key | `key_not_found`, `key_already_present` or `key_mismatch` |
+| Incorrect password or invalid decrypted key encoding | `key_decryption_failed` |
 | Unsupported provider capability or policy | `not_supported`, never a weaker substitute |
 | Conflicting cryptographic backends in one operation | `provider_mismatch`, never implicit key transfer |
 | Completed search with no matches | Successful empty collection |

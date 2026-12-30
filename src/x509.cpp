@@ -166,16 +166,37 @@ result<certificate> certificate_loader::load_pem(std::string_view cert_pem, std:
     return load_pem(*ctx, cert_pem, key_pem, limits);
 }
 
-result<certificate> certificate_loader::load_pem(const provider_context& ctx, std::string_view cert_pem,
-    std::string_view key_pem, certificate_limits limits)
+static result<certificate> load_identity(const provider_context& ctx, std::string_view cert_pem,
+    std::string_view key_pem, std::optional<byte_view> password, certificate_limits limits)
 {
     auto input = std::as_bytes(std::span(cert_pem));
     if (!input.empty() && input.front() == std::byte{0x30}) return invalid("expected certificate PEM");
-    auto cert = load(ctx, input, limits);
+    auto cert = certificate_loader::load(ctx, input, limits);
     if (!cert) return std::unexpected(cert.error());
-    auto key = crypto::private_key::import_from_pem(ctx, key_pem);
+    auto key = password ? crypto::private_key::import_from_encrypted_pem(ctx, key_pem, *password)
+                        : crypto::private_key::import_from_pem(ctx, key_pem);
     if (!key) return std::unexpected(key.error());
     return cert->copy_with_private_key(*key);
+}
+
+result<certificate> certificate_loader::load_pem(const provider_context& ctx, std::string_view cert_pem,
+    std::string_view key_pem, certificate_limits limits)
+{
+    return load_identity(ctx, cert_pem, key_pem, std::nullopt, limits);
+}
+
+result<certificate> certificate_loader::load_encrypted_pem(std::string_view cert_pem, std::string_view key_pem,
+    byte_view password, certificate_limits limits)
+{
+    auto ctx = provider_context::create();
+    if (!ctx) return std::unexpected(ctx.error());
+    return load_encrypted_pem(*ctx, cert_pem, key_pem, password, limits);
+}
+
+result<certificate> certificate_loader::load_encrypted_pem(const provider_context& ctx, std::string_view cert_pem,
+    std::string_view key_pem, byte_view password, certificate_limits limits)
+{
+    return load_identity(ctx, cert_pem, key_pem, password, limits);
 }
 
 result<certificate> certificate_loader::load_combined_pem(std::string_view pem, certificate_limits limits)
@@ -185,8 +206,8 @@ result<certificate> certificate_loader::load_combined_pem(std::string_view pem, 
     return load_combined_pem(*ctx, pem, limits);
 }
 
-result<certificate> certificate_loader::load_combined_pem(const provider_context& ctx, std::string_view pem,
-    certificate_limits limits)
+static result<certificate> load_combined_identity(const provider_context& ctx, std::string_view pem,
+    std::optional<byte_view> password, certificate_limits limits)
 {
     if (!valid_limits(limits)) return std::unexpected(error{errc::invalid_argument, "certificate limits"});
     if (pem.size() > limits.max_input_bytes) return std::unexpected(error{errc::limit_exceeded, "combined PEM"});
@@ -201,7 +222,27 @@ result<certificate> certificate_loader::load_combined_pem(const provider_context
     auto key = pem.substr(second);
     if (key.starts_with(begin_pem)) std::swap(cert, key);
     if (!cert.starts_with(begin_pem) || key.starts_with(begin_pem)) return invalid("expected one certificate");
-    return load_pem(ctx, cert, key, limits);
+    return load_identity(ctx, cert, key, password, limits);
+}
+
+result<certificate> certificate_loader::load_combined_pem(const provider_context& ctx, std::string_view pem,
+    certificate_limits limits)
+{
+    return load_combined_identity(ctx, pem, std::nullopt, limits);
+}
+
+result<certificate> certificate_loader::load_combined_encrypted_pem(std::string_view pem,
+    byte_view password, certificate_limits limits)
+{
+    auto ctx = provider_context::create();
+    if (!ctx) return std::unexpected(ctx.error());
+    return load_combined_encrypted_pem(*ctx, pem, password, limits);
+}
+
+result<certificate> certificate_loader::load_combined_encrypted_pem(const provider_context& ctx,
+    std::string_view pem, byte_view password, certificate_limits limits)
+{
+    return load_combined_identity(ctx, pem, password, limits);
 }
 
 result<certificate_collection> certificate_loader::load_pem_bundle(byte_view input, certificate_collection_limits limits)

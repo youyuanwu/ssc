@@ -146,10 +146,12 @@ static std::string_view pem_text(const secure_buffer& input)
 }
 
 static void check_signature(const provider_context& ctx, crypto::signature_scheme scheme,
-    std::string_view pem, byte_view signature, const std::array<secure_buffer, 3>& keys)
+    std::string_view pem, byte_view signature, const std::array<secure_buffer, 4>& keys)
 {
     using namespace std::string_view_literals;
     auto message = std::as_bytes(std::span("SSC\0signatures"sv));
+    auto password = scheme == crypto::signature_scheme::rsa_pss_sha256
+        ? std::as_bytes(std::span("SSC\0password"sv)) : byte_view{};
     auto cert = certificate_loader::load(ctx, std::as_bytes(std::span(pem))).value();
     auto key = cert.public_key().value();
     if (!key.verify(scheme, message, signature).value() || key.verify(scheme, {}, signature).value()) {
@@ -157,8 +159,9 @@ static void check_signature(const provider_context& ctx, crypto::signature_schem
     }
     for (std::size_t i = 0; i < keys.size(); ++i) {
         auto input = pem_text(keys[i]);
-        auto imported = i == 2 ? certificate_loader::load_combined_pem(ctx, input).value()
-                               : certificate_loader::load_pem(ctx, pem, input).value();
+        auto imported = i == 3 ? certificate_loader::load_encrypted_pem(ctx, pem, input, password).value()
+            : i == 2 ? certificate_loader::load_combined_pem(ctx, input).value()
+                     : certificate_loader::load_pem(ctx, pem, input).value();
         if (!std::ranges::equal(imported.raw_data(), cert.raw_data())) {
             throw std::runtime_error("Unexpected PEM certificate");
         }
@@ -170,9 +173,10 @@ static void check_signature(const provider_context& ctx, crypto::signature_schem
         }
     }
     auto identity = [&] {
+        constexpr auto allow = crypto::key_export_policy::exportable;
         auto signer = scheme == crypto::signature_scheme::rsa_pss_sha256
-            ? crypto::private_key::generate_rsa(ctx, 2048).value()
-            : crypto::private_key::generate_ec(ctx, crypto::ec_curve::nist_p256).value();
+            ? crypto::private_key::generate_rsa(ctx, 2048, allow).value()
+            : crypto::private_key::generate_ec(ctx, crypto::ec_curve::nist_p256, allow).value();
         auto spki = signer.public_key().value().export_subject_public_key_info();
         std::cout << (ctx.selected_provider() == provider::cng ? "cng" : "openssl") << ':'
             << crypto::to_hex(spki) << std::endl;
@@ -191,6 +195,8 @@ static void check_signature(const provider_context& ctx, crypto::signature_schem
     }();
     auto signed_data = identity.get_private_key().value().sign(scheme, message).value();
     std::cout << crypto::to_hex(signed_data) << std::endl;
+    auto wrapped = identity.get_private_key().value().export_encrypted_pkcs8(password, 12'345).value();
+    std::cout << crypto::to_hex(wrapped.bytes()) << std::endl;
 }
 
 int main(int argc, char** argv)
@@ -204,7 +210,7 @@ int main(int argc, char** argv)
     bool signatures = argc == 4 && std::string_view(argv[1]) == "--signature";
     std::string pem, pkcs7;
     bytes signature;
-    std::array<secure_buffer, 3> keys;
+    std::array<secure_buffer, 4> keys;
     if (signatures) {
         std::string_view hex = argv[3];
         if ((std::string_view(argv[2]) != "rsa" && std::string_view(argv[2]) != "ec") ||

@@ -46,6 +46,9 @@ trust.
 - Dispatch by requested format and PEM label. Never reinterpret a failed
   encrypted-key load as an unencrypted key. A missing password must not
   trigger a provider prompt.
+- For [encrypted PKCS#8](encoding.md#encrypted-pkcs8), validate the complete
+  PBES2 envelope and enforce 1 to 1,000,000 PBKDF2 iterations before calling
+  the selected provider. Validate the decrypted PrivateKeyInfo separately.
 - Preserve the exact signed bytes. Inspect extension OIDs for duplicates,
   normalize serial representations at the boundary and bound CRL entry counts.
   Structural decoding alone does not validate a certificate or CRL.

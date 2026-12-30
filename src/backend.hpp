@@ -28,6 +28,21 @@ struct key_input {
     byte_view encoded;
 };
 
+struct encrypted_key_input {
+    byte_view salt;
+    int iterations;
+    byte_view iv;
+    byte_view ciphertext;
+};
+
+inline std::unexpected<error> decryption_failed()
+{
+    return std::unexpected(error{key_errc::key_decryption_failed, "decrypt PKCS#8"});
+}
+
+result<secure_buffer> decrypt_openssl_key(byte_view password, const encrypted_key_input& input);
+result<secure_buffer> decrypt_cng_key(byte_view password, const encrypted_key_input& input);
+
 result<key_ptr> generate_openssl_key(provider_context ctx, signature_scheme scheme, unsigned bits, key_export_policy policy);
 result<key_ptr> generate_cng_key(provider_context ctx, signature_scheme scheme, unsigned bits, key_export_policy policy);
 result<key_ptr> import_openssl_key(provider_context ctx, const key_input& input, key_export_policy policy);

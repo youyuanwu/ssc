@@ -169,6 +169,9 @@ static void CheckSignatures(string executable, bool rsa)
         : X509SignatureGenerator.CreateForECDsa((ECDsa)signer);
     var certPem = cert.ExportCertificatePem();
     var keyPem = signer.ExportPkcs8PrivateKeyPem();
+    byte[] password = rsa ? "SSC\0password"u8.ToArray() : [];
+    var pbe = new PbeParameters(PbeEncryptionAlgorithm.Aes256Cbc, hash, 12_345);
+    var encrypted = signer.ExportEncryptedPkcs8PrivateKeyPem(password, pbe);
     var legacy = signer is RSA keyForPem
         ? keyForPem.ExportRSAPrivateKeyPem()
         : ((ECDsa)signer).ExportECPrivateKeyPem();
@@ -180,6 +183,7 @@ static void CheckSignatures(string executable, bool rsa)
     probe.StandardInput.Write(keyPem.Insert(keyPem.IndexOf('\n') + 5, " \t\r\n") + '\0');
     probe.StandardInput.Write(legacy + '\0');
     probe.StandardInput.Write(combined + '\0');
+    probe.StandardInput.Write(encrypted + '\0');
     probe.StandardInput.Flush();
     int count = 0;
     while (probe.StandardOutput.ReadLine() is string line)
@@ -200,7 +204,12 @@ static void CheckSignatures(string executable, bool rsa)
             ? key.VerifyData(message, signed, hash, RSASignaturePadding.Pss)
             : ((ECDsa)verifier).VerifyData(message, signed, hash, der);
         if (!Verify(data) || Verify([])) throw new InvalidDataException("Invalid SSC signature result");
-        Console.WriteLine($"{profile} ({fields[0]}): PKCS#8, legacy and combined PEM imported, signatures verified both ways");
+        byte[] wrapped = Convert.FromHexString(probe.StandardOutput.ReadLine() ?? throw new InvalidDataException("Missing encrypted PKCS#8"));
+        using AsymmetricAlgorithm restored = rsa ? RSA.Create() : ECDsa.Create();
+        restored.ImportEncryptedPkcs8PrivateKey(password, wrapped, out int consumed);
+        if (consumed != wrapped.Length || !spki.AsSpan().SequenceEqual(restored.ExportSubjectPublicKeyInfo()))
+            throw new InvalidDataException("Encrypted SSC key did not round-trip");
+        Console.WriteLine($"{profile} ({fields[0]}): encrypted PKCS#8 and signatures verified both ways; plain, legacy and combined PEM imported");
         count++;
     }
     probe.WaitForExit();

@@ -6,10 +6,10 @@ headers. Available components:
 | Module | Header | Functionality |
 | --- | --- | --- |
 | `ssc.core` | `<ssc/core.hpp>` | Results and errors, move-only secret storage, erasure, fixed-time comparison and OS random bytes |
-| `ssc.crypto` | `<ssc/crypto.hpp>` | Provider selection, one-shot and incremental SHA-256/384/512, HMAC-SHA-256, ephemeral RSA and EC keys, unencrypted key interchange, signatures, public key inspection, SPKI export and fingerprints |
+| `ssc.crypto` | `<ssc/crypto.hpp>` | Provider selection, one-shot and incremental SHA-256/384/512, HMAC-SHA-256, ephemeral RSA and EC keys, encrypted and plain PKCS#8, signatures, public key inspection, SPKI export and fingerprints |
 | `ssc.x509` | `<ssc/x509.hpp>` | Public DER/PEM certificates, private key association, names, validity, serials, version, signature OID, SHA-2 fingerprints, raw and typed extensions, PEM and PKCS#7 collections, memory, directory and Windows system stores, typed searches |
 
-Encrypted private keys, key persistence, PFX, chain validation, CMS and TLS are
+Key persistence, PFX, chain validation, CMS and TLS are
 [planned](docs/design/README.md), not implemented yet.
 See [intentional differences from .NET and OpenSF](docs/design/api-parity.md#intentional-differences)
 for certificate identity, lookup, store mutation and signing semantics.
@@ -148,6 +148,30 @@ For legacy writers, `export_unencrypted_pkcs8()` returns DER and
 wipe-on-destruction `secure_buffer` and require `key_export_policy::exportable`
 at generation or import. Do not log the output or copy it to ordinary strings.
 See [key formats and limits](docs/design/encoding.md#unencrypted-private-keys).
+
+## Exchange encrypted PKCS#8
+
+Use `certificate_loader::load_encrypted_pem(cert_pem, key_pem, password)`
+or `load_combined_encrypted_pem(text, password)` for a matching identity.
+For a key alone, pass the exact password bytes and choose the iteration
+count explicitly on export:
+
+```cpp
+import std;
+import ssc.crypto;
+
+ssc::result<ssc::secure_buffer> protect_key(
+    const ssc::crypto::private_key& exportable_key, const ssc::secure_string& password)
+{
+    auto bytes = std::as_bytes(std::span(password.view()));
+    return exportable_key.export_encrypted_pkcs8_pem(bytes, 600'000);
+}
+```
+
+`private_key::import_from_encrypted_pem(text, password)` defaults to a
+non-exportable key. The [encrypted PKCS#8 profile](docs/design/encoding.md#encrypted-pkcs8)
+uses PBKDF2-HMAC-SHA256 and AES-256-CBC. Protect the file's integrity separately:
+CBC encryption does not authenticate it.
 
 ## Attach a matching private key
 

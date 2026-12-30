@@ -294,6 +294,29 @@ int main()
         }
     };
 
+    "encrypted_pem_requires_an_explicit_password_and_a_matching_certificate"_test = [] {
+        auto ctx = provider_context::create().value();
+        auto signer = crypto::private_key::generate_ec(ctx, crypto::ec_curve::nist_p256,
+            crypto::key_export_policy::exportable).value();
+        auto fixture = certificate_loader::load_file(ctx, "dotnet.pem").value();
+        auto cert = with_subject_key(ctx, fixture, signer).export_pem().value();
+        auto encrypted = signer.export_encrypted_pkcs8_pem({}, 2048).value();
+        std::string pem(reinterpret_cast<const char*>(encrypted.bytes().data()), encrypted.bytes().size());
+        auto pair = certificate_loader::load_encrypted_pem(cert, pem, {}).value();
+        expect(pair.has_private_key());
+        expect(!pair.get_private_key().value().export_encrypted_pkcs8({}, 2048));
+        expect(!certificate_loader::load_pem(cert, pem));
+        expect(!certificate_loader::load_encrypted_pem(cert, pem, as_bytes("wrong")));
+        auto mismatch = certificate_loader::load_encrypted_pem(fixture.export_pem().value(), pem, {});
+        expect(!mismatch && mismatch.error().code == crypto::key_errc::key_mismatch);
+        expect(certificate_loader::load_combined_encrypted_pem(cert + "\n" + pem, {}).value().has_private_key());
+        expect(certificate_loader::load_combined_encrypted_pem(pem + "\n" + cert, {}).value().has_private_key());
+        expect(!certificate_loader::load_combined_encrypted_pem(pem + "\n" + cert + "\n" + pem, {}));
+        auto plain = signer.export_unencrypted_pkcs8_pem().value();
+        expect(!certificate_loader::load_encrypted_pem(cert,
+            {reinterpret_cast<const char*>(plain.bytes().data()), plain.bytes().size()}, {}));
+    };
+
     "expired_dotnet_certificate_loads_without_trust_or_extensions"_test = [] {
         for (auto choice : {provider::cng, provider::openssl}) {
             if (!provider_context::available(choice)) continue;

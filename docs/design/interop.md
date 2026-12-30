@@ -35,7 +35,11 @@ sends only its disposable test keys over the local child's redirected stdin
 as PKCS#8 with embedded whitespace, RSA PKCS#1 or EC SEC1 PEM, and combined
 certificate/key PEM. .NET `CreateFromPem` and SSC `load_combined_pem` read the
 same combined input, certificate first for RSA and key first for EC. SSC checks
-association, signing and denial of private re-export. Do not use production
+association, signing and denial of private re-export. The same exchange
+uses .NET encrypted PKCS#8 PEM and SSC encrypted DER, matching the restored
+SPKI in .NET. RSA exercises embedded NUL password bytes; P-256 uses an
+explicit empty password and covers Windows CNG's signing KeyUsage attribute.
+Do not use production
 keys or log the pipe contents. The [signature profiles](crypto.md#signature-profiles) explicitly
 select RSA-PSS and DER ECDSA rather than platform defaults.
 

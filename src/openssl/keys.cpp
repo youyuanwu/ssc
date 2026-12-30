@@ -8,6 +8,7 @@ module;
 #include <openssl/err.h>
 #include <openssl/evp.h>
 #include <openssl/pem.h>
+#include <openssl/pkcs12.h>
 #include <openssl/rsa.h>
 
 #ifdef SSC_BUILD_MODULES
@@ -58,6 +59,36 @@ result<void> openssl_encode_base64_lines(byte_view der, std::span<char> output)
 
 using evp_key = std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)>;
 using evp_operation = std::unique_ptr<EVP_PKEY_CTX, decltype(&EVP_PKEY_CTX_free)>;
+
+static const char* password_data(byte_view password)
+{
+    return password.empty() ? "" : reinterpret_cast<const char*>(password.data());
+}
+
+result<secure_buffer> decrypt_openssl_key(byte_view password, const encrypted_key_input& input)
+{
+    secure_buffer key(32);
+    auto secret = reinterpret_cast<unsigned char*>(key.bytes().data());
+    if (PKCS5_PBKDF2_HMAC(password_data(password), static_cast<int>(password.size()),
+        reinterpret_cast<const unsigned char*>(input.salt.data()), static_cast<int>(input.salt.size()),
+        input.iterations, EVP_sha256(), 32, secret) != 1) return key_failure("PKCS5_PBKDF2_HMAC");
+    std::unique_ptr<EVP_CIPHER_CTX, decltype(&EVP_CIPHER_CTX_free)> ctx(EVP_CIPHER_CTX_new(), EVP_CIPHER_CTX_free);
+    if (!ctx) return key_failure("EVP_CIPHER_CTX_new");
+    if (EVP_DecryptInit_ex(ctx.get(), EVP_aes_256_cbc(), nullptr, secret,
+        reinterpret_cast<const unsigned char*>(input.iv.data())) != 1) return key_failure("EVP_DecryptInit_ex");
+    secure_buffer plain(input.ciphertext.size() + 16);
+    auto out = reinterpret_cast<unsigned char*>(plain.bytes().data());
+    int written = 0, tail = 0;
+    if (EVP_DecryptUpdate(ctx.get(), out, &written, reinterpret_cast<const unsigned char*>(input.ciphertext.data()),
+        static_cast<int>(input.ciphertext.size())) != 1) return key_failure("EVP_DecryptUpdate");
+    const bool marked = ERR_set_mark() == 1;
+    const int status = EVP_DecryptFinal_ex(ctx.get(), out + written, &tail);
+    if (marked) ERR_pop_to_mark();
+    else ERR_clear_error();
+    if (status != 1) return decryption_failed();
+    plain.resize(static_cast<std::size_t>(written + tail));
+    return plain;
+}
 
 static result<evp_operation> signature_operation(EVP_PKEY* key, signature_scheme scheme, bool signing)
 {
@@ -110,6 +141,28 @@ struct openssl_private_key final : private_key_impl {
         secure_buffer der(size);
         auto cursor = reinterpret_cast<unsigned char*>(der.bytes().data());
         if (i2d_PKCS8_PRIV_KEY_INFO(info.get(), &cursor) != size) return key_failure("i2d_PKCS8_PRIV_KEY_INFO");
+        return der;
+    }
+
+    result<secure_buffer> export_encrypted_pkcs8(byte_view password, int iterations) const override
+    {
+        std::unique_ptr<PKCS8_PRIV_KEY_INFO, decltype(&PKCS8_PRIV_KEY_INFO_free)> info(
+            EVP_PKEY2PKCS8(key.get()), PKCS8_PRIV_KEY_INFO_free);
+        if (!info) return key_failure("EVP_PKEY2PKCS8");
+        std::unique_ptr<X509_ALGOR, decltype(&X509_ALGOR_free)> params(
+            PKCS5_pbe2_set_iv(EVP_aes_256_cbc(), iterations, nullptr, 16, nullptr, NID_hmacWithSHA256),
+            X509_ALGOR_free);
+        if (!params) return key_failure("PKCS5_pbe2_set_iv");
+        std::unique_ptr<X509_SIG, decltype(&X509_SIG_free)> encrypted(
+            PKCS8_set0_pbe(password_data(password), static_cast<int>(password.size()), info.get(), params.get()),
+            X509_SIG_free);
+        if (!encrypted) return key_failure("PKCS8_set0_pbe");
+        params.release();
+        int size = i2d_X509_SIG(encrypted.get(), nullptr);
+        if (size <= 0) return key_failure("i2d_X509_SIG");
+        secure_buffer der(size);
+        auto cursor = reinterpret_cast<unsigned char*>(der.bytes().data());
+        if (i2d_X509_SIG(encrypted.get(), &cursor) != size) return key_failure("i2d_X509_SIG");
         return der;
     }
 

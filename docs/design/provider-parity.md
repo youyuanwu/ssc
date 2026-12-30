@@ -36,6 +36,7 @@ portable fixtures.
 | Fixture | Required outcome |
 | --- | --- |
 | Plain PKCS#8 PEM pair; wrong key; encrypted key without password | Explicit plain import succeeds; wrong association fails; no prompting or retry |
+| Encrypted PKCS#8 DER and PEM, empty or binary password | Cross-provider round trip; reject the wrong password, unsupported profiles and counts above 1,000,000; retain export policy |
 | PFX exceeding a nested limit | Reject before the offending operation on all providers |
 | CN-only server; DNS SAN mismatch with matching CN; partial wildcard | Default mismatch in each case; legacy CN opt-in affects only the first |
 | Valid fixed path with current supplied CRLs | Trusted regardless of ambient revocation cache |
