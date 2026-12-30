@@ -1,14 +1,10 @@
-module;
-
-#define NOMINMAX
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-#include <wincrypt.h>
-
 module ssc.cms.backend;
 import std;
+import ssc.native.windows;
 import ssc.crypto.windows;
 import ssc.x509.backend;
+
+using namespace ssc::native::windows;
 
 namespace ssc::cms::detail {
 
@@ -34,8 +30,8 @@ static result<bytes> singleton(byte_view encoded, std::byte tag)
 
 static result<bytes> content_info(byte_view data, signature_mode mode)
 {
-    char oid[] = szOID_RSA_data;
-    CRYPT_CONTENT_INFO content{oid, {}};
+    auto oid = std::to_array(szOID_RSA_data);
+    CRYPT_CONTENT_INFO content{oid.data(), {}};
     if (mode == signature_mode::detached) return encode(PKCS_CONTENT_INFO, &content);
     auto input = blob(data);
     auto octets = encode(X509_OCTET_STRING, &input);
@@ -52,23 +48,24 @@ result<bytes> windows_sign(byte_view data, const x509::certificate& signer, cons
     // CryptSignMessage cannot sign with an ephemeral BCrypt handle.
     auto signature = key.sign(scheme, data);
     if (!signature) return std::unexpected(signature.error());
-    char sha256[] = szOID_NIST_sha256;
-    char pss[] = szOID_RSA_SSA_PSS;
-    char rsa[] = szOID_RSA_RSA;
-    char ec[] = szOID_ECDSA_SHA256;
+    auto sha256 = std::to_array(szOID_NIST_sha256);
+    auto pss = std::to_array(szOID_RSA_SSA_PSS);
+    auto rsa = std::to_array(szOID_RSA_RSA);
+    auto ec = std::to_array(szOID_ECDSA_SHA256);
     CMSG_CMS_SIGNER_INFO info{};
     info.dwVersion = CMSG_SIGNER_INFO_V1;
     info.SignerId.dwIdChoice = CERT_ID_ISSUER_SERIAL_NUMBER;
     info.SignerId.IssuerSerialNumber = {cert->pCertInfo->Issuer, cert->pCertInfo->SerialNumber};
-    info.HashAlgorithm.pszObjId = sha256;
+    info.HashAlgorithm.pszObjId = sha256.data();
     bytes parameters;
     if (scheme == crypto::signature_scheme::rsa_pss_sha256) {
         auto encoded = x509::detail::windows_pss_parameters();
         if (!encoded) return std::unexpected(encoded.error());
         parameters = std::move(*encoded);
-        info.HashEncryptionAlgorithm = {pss, blob(parameters)};
+        info.HashEncryptionAlgorithm = {pss.data(), blob(parameters)};
     } else {
-        info.HashEncryptionAlgorithm.pszObjId = scheme == crypto::signature_scheme::rsa_pkcs1_sha256 ? rsa : ec;
+        info.HashEncryptionAlgorithm.pszObjId = scheme == crypto::signature_scheme::rsa_pkcs1_sha256
+            ? rsa.data() : ec.data();
     }
     info.EncryptedHash = blob(*signature);
     auto entry = encode(CMS_SIGNER_INFO, &info);
@@ -85,8 +82,8 @@ result<bytes> windows_sign(byte_view data, const x509::certificate& signer, cons
     if (!content) return std::unexpected(content.error());
     BYTE version[]{2, 1, 1};
     CRYPT_DER_BLOB fields[]{{sizeof(version), version}, blob(*digests), blob(*content), blob(*certificates), blob(*signers)};
-    char oid[] = szOID_RSA_signedData;
-    CRYPT_CONTENT_INFO_SEQUENCE_OF_ANY message{oid, static_cast<DWORD>(std::size(fields)), fields};
+    auto oid = std::to_array(szOID_RSA_signedData);
+    CRYPT_CONTENT_INFO_SEQUENCE_OF_ANY message{oid.data(), static_cast<DWORD>(std::size(fields)), fields};
     return encode(PKCS_CONTENT_INFO_SEQUENCE_OF_ANY, &message);
 }
 

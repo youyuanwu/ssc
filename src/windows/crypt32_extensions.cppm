@@ -1,16 +1,11 @@
-module;
-
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
-#include <windows.h>
-#include <bcrypt.h>
-#include <wincrypt.h>
-
 module ssc.x509.backend:windows_extensions;
 import std;
+import ssc.native.windows;
 import :types;
 import :windows_names;
 import ssc.x509.der;
+
+using namespace ssc::native::windows;
 
 namespace ssc::x509::detail::windows {
 
@@ -18,7 +13,7 @@ result<void> constraints(byte_view input, basic_constraints& value)
 {
     auto bc = decode_object<CERT_BASIC_CONSTRAINTS2_INFO>(X509_BASIC_CONSTRAINTS2, input);
     if (!bc) return win_error("CryptDecodeObjectEx(X509_BASIC_CONSTRAINTS2)");
-    value.certificate_authority = bc->fCA != FALSE;
+    value.certificate_authority = bc->fCA != false;
     if (bc->fPathLenConstraint) value.path_length = bc->dwPathLenConstraint;
     return {};
 }

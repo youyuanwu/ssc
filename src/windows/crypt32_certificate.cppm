@@ -1,17 +1,12 @@
-module;
-
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
-#include <windows.h>
-#include <bcrypt.h>
-#include <wincrypt.h>
-
 module ssc.x509.backend:windows_certificate;
 import std;
+import ssc.native.windows;
 import :types;
 import :windows_names;
 import ssc.crypto.windows;
 import ssc.x509.der;
+
+using namespace ssc::native::windows;
 
 namespace ssc::x509::detail::windows {
 
@@ -132,7 +127,7 @@ struct windows_certificate final : certificate_impl {
         if (remaining && CertFindExtension(id.c_str(), remaining, ext + 1)) {
             return std::unexpected(error{certificate_errc::duplicate_extension, "duplicate extension"});
         }
-        return extension{id, ext->fCritical != FALSE, copy_bytes(ext->Value.pbData, ext->Value.cbData)};
+        return extension{id, ext->fCritical != false, copy_bytes(ext->Value.pbData, ext->Value.cbData)};
     }
 
     result<std::vector<extension>> extensions() const override
@@ -142,7 +137,7 @@ struct windows_certificate final : certificate_impl {
         entries.reserve(info.cExtension);
         for (DWORD i = 0; i < info.cExtension; ++i) {
             const auto& ext = info.rgExtension[i];
-            entries.push_back({ext.pszObjId, ext.fCritical != FALSE, copy_bytes(ext.Value.pbData, ext.Value.cbData)});
+            entries.push_back({ext.pszObjId, ext.fCritical != false, copy_bytes(ext.Value.pbData, ext.Value.cbData)});
         }
         return entries;
     }

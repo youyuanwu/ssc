@@ -1,20 +1,11 @@
-module;
-
-#define NOMINMAX
-#define WIN32_LEAN_AND_MEAN
-#define WIN32_NO_STATUS
-#include <windows.h>
-#undef WIN32_NO_STATUS
-#include <ntstatus.h>
-#include <bcrypt.h>
-#include <ncrypt.h>
-#include <wincrypt.h>
-
 export module ssc.crypto.windows;
 import std;
+import ssc.native.windows;
 import ssc.crypto;
 import ssc.crypto.keys;
 import ssc.crypto.key_formats;
+
+using namespace ssc::native::windows;
 
 export namespace ssc::crypto::detail {
 

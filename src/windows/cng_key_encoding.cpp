@@ -1,17 +1,8 @@
-module;
-
-#define NOMINMAX
-#define WIN32_LEAN_AND_MEAN
-#define WIN32_NO_STATUS
-#include <windows.h>
-#undef WIN32_NO_STATUS
-#include <ntstatus.h>
-#include <bcrypt.h>
-#include <ncrypt.h>
-#include <wincrypt.h>
-
 module ssc.crypto.windows;
 import std;
+import ssc.native.windows;
+
+using namespace ssc::native::windows;
 
 namespace ssc::crypto::detail {
 
@@ -90,29 +81,29 @@ static result<secure_buffer> encode_encrypted_key(CRYPT_DATA_BLOB salt, int iter
     if (!salt_der) return std::unexpected(salt_der.error());
     auto count = encode_object(X509_INTEGER, &iterations);
     if (!count) return std::unexpected(count.error());
-    char sha256[] = PKCS12_PBKDF2_ID_HMAC_SHA256;
+    auto sha256 = std::to_array(PKCS12_PBKDF2_ID_HMAC_SHA256);
     BYTE null_der[]{5, 0};
-    CRYPT_ALGORITHM_IDENTIFIER prf{sha256, {2, null_der}};
+    CRYPT_ALGORITHM_IDENTIFIER prf{sha256.data(), {2, null_der}};
     auto prf_der = encode_object(X509_ALGORITHM_IDENTIFIER, &prf);
     if (!prf_der) return std::unexpected(prf_der.error());
     CRYPT_DER_BLOB fields[]{blob(*salt_der), blob(*count), blob(*prf_der)};
     auto params = sequence(fields);
     if (!params) return std::unexpected(params.error());
-    char pbkdf2[] = szOID_PKCS_5_PBKDF2;
-    CRYPT_ALGORITHM_IDENTIFIER kdf{pbkdf2, blob(*params)};
+    auto pbkdf2 = std::to_array(szOID_PKCS_5_PBKDF2);
+    CRYPT_ALGORITHM_IDENTIFIER kdf{pbkdf2.data(), blob(*params)};
     auto kdf_der = encode_object(X509_ALGORITHM_IDENTIFIER, &kdf);
     if (!kdf_der) return std::unexpected(kdf_der.error());
     auto iv_der = encode_object(X509_OCTET_STRING, &iv);
     if (!iv_der) return std::unexpected(iv_der.error());
-    char aes[] = szOID_NIST_AES256_CBC;
-    CRYPT_ALGORITHM_IDENTIFIER cipher{aes, blob(*iv_der)};
+    auto aes = std::to_array(szOID_NIST_AES256_CBC);
+    CRYPT_ALGORITHM_IDENTIFIER cipher{aes.data(), blob(*iv_der)};
     auto cipher_der = encode_object(X509_ALGORITHM_IDENTIFIER, &cipher);
     if (!cipher_der) return std::unexpected(cipher_der.error());
     CRYPT_DER_BLOB algorithms[]{blob(*kdf_der), blob(*cipher_der)};
     auto pbes2_params = sequence(algorithms);
     if (!pbes2_params) return std::unexpected(pbes2_params.error());
-    char pbes2[] = szOID_PKCS_5_PBES2;
-    CRYPT_ENCRYPTED_PRIVATE_KEY_INFO info{{pbes2, blob(*pbes2_params)}, ciphertext};
+    auto pbes2 = std::to_array(szOID_PKCS_5_PBES2);
+    CRYPT_ENCRYPTED_PRIVATE_KEY_INFO info{{pbes2.data(), blob(*pbes2_params)}, ciphertext};
     return encode_object<secure_buffer>(PKCS_ENCRYPTED_PRIVATE_KEY_INFO, &info);
 }
 
@@ -128,18 +119,18 @@ result<secure_buffer> cng_private_key::export_pkcs8() const
     status = BCryptExportKey(key.get(), nullptr, type, data, size, &size, 0);
     if (!BCRYPT_SUCCESS(status)) return key_failure("BCryptExportKey", status);
 
-    char rsa_oid[] = szOID_RSA_RSA;
-    char ec_oid[] = szOID_ECC_PUBLIC_KEY;
+    auto rsa_oid = std::to_array(szOID_RSA_RSA);
+    auto ec_oid = std::to_array(szOID_ECC_PUBLIC_KEY);
     CRYPT_PRIVATE_KEY_INFO info{};
-    info.Algorithm.pszObjId = rsa ? rsa_oid : ec_oid;
+    info.Algorithm.pszObjId = rsa ? rsa_oid.data() : ec_oid.data();
     bytes parameters{std::byte{5}, std::byte{0}};
     auto encode_inner = [&]() -> result<secure_buffer> {
         if (rsa) return encode_object<secure_buffer>(CNG_RSA_PRIVATE_KEY_BLOB, data);
         if (size != sizeof(BCRYPT_ECCKEY_BLOB) + 96) {
             return std::unexpected(error{ssc::errc::provider_failure, "P-256 private blob size"});
         }
-        char curve[] = szOID_ECC_CURVE_P256;
-        LPSTR name = curve;
+        auto curve = std::to_array(szOID_ECC_CURVE_P256);
+        LPSTR name = curve.data();
         auto oid = encode_object(X509_OBJECT_IDENTIFIER, &name);
         if (!oid) return std::unexpected(oid.error());
         parameters = std::move(*oid);

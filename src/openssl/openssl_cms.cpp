@@ -1,16 +1,10 @@
-module;
-
-#include <openssl/cms.h>
-#include <openssl/cmserr.h>
-#include <openssl/err.h>
-#include <openssl/proverr.h>
-#include <openssl/rsa.h>
-#include <openssl/rsaerr.h>
-
 module ssc.cms.backend;
 import std;
+import ssc.native.openssl;
 import ssc.crypto.openssl;
 import ssc.x509.backend;
+
+using namespace ssc::native::openssl;
 
 namespace ssc::cms::detail {
 

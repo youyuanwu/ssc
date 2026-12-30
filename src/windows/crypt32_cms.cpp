@@ -1,16 +1,11 @@
-module;
-
-#define NOMINMAX
-#define WIN32_LEAN_AND_MEAN
-#define CMSG_ENVELOPED_ENCODE_INFO_HAS_CMS_FIELDS
-#include <windows.h>
-#include <wincrypt.h>
-
 module ssc.cms.backend;
 import std;
+import ssc.native.windows;
 import ssc.crypto.keys;
 import ssc.crypto.windows;
 import ssc.x509.backend;
+
+using namespace ssc::native::windows;
 
 namespace ssc::cms::detail {
 
@@ -35,13 +30,13 @@ result<secure_buffer> windows_decrypt(const envelope& message, const x509::certi
 
 result<bytes> windows_encrypt(byte_view data, const x509::certificate_collection& recipients, recipient_identifier id)
 {
-    char sha256[] = szOID_NIST_sha256;
-    char mgf1[] = szOID_RSA_MGF1;
-    char oaep[] = szOID_RSAES_OAEP;
-    char aes[] = szOID_NIST_AES256_CBC;
+    auto sha256 = std::to_array(szOID_NIST_sha256);
+    auto mgf1 = std::to_array(szOID_RSA_MGF1);
+    auto oaep = std::to_array(szOID_RSAES_OAEP);
+    auto aes = std::to_array(szOID_NIST_AES256_CBC);
     CRYPT_RSAES_OAEP_PARAMETERS params{};
-    params.HashAlgorithm.pszObjId = sha256;
-    params.MaskGenAlgorithm = {mgf1, params.HashAlgorithm};
+    params.HashAlgorithm.pszObjId = sha256.data();
+    params.MaskGenAlgorithm = {mgf1.data(), params.HashAlgorithm};
     BYTE encoded_params[128];
     DWORD length = sizeof(encoded_params);
     if (!CryptEncodeObject(X509_ASN_ENCODING, PKCS_RSAES_OAEP_PARAMETERS, &params, encoded_params, &length)) {
@@ -59,7 +54,7 @@ result<bytes> windows_encrypt(byte_view data, const x509::certificate_collection
         const auto& info = *context->pCertInfo;
         auto& key = keys[i];
         key.cbSize = sizeof(key);
-        key.KeyEncryptionAlgorithm = {oaep, {length, encoded_params}};
+        key.KeyEncryptionAlgorithm = {oaep.data(), {length, encoded_params}};
         key.RecipientPublicKey = info.SubjectPublicKeyInfo.PublicKey;
         if (id == recipient_identifier::subject_key_identifier) {
             auto ski = recipient_ski(cert);
@@ -77,13 +72,13 @@ result<bytes> windows_encrypt(byte_view data, const x509::certificate_collection
     }
     CMSG_ENVELOPED_ENCODE_INFO info{};
     info.cbSize = sizeof(info);
-    info.ContentEncryptionAlgorithm.pszObjId = aes;
+    info.ContentEncryptionAlgorithm.pszObjId = aes.data();
     info.cRecipients = static_cast<DWORD>(entries.size());
     info.rgCmsRecipients = entries.data();
     std::unique_ptr<void, decltype(&CryptMsgClose)> message(CryptMsgOpenToEncode(
         PKCS_7_ASN_ENCODING | X509_ASN_ENCODING, 0, CMSG_ENVELOPED, &info, nullptr, nullptr), CryptMsgClose);
     if (!message) return failure("CryptMsgOpenToEncode");
-    if (!CryptMsgUpdate(message.get(), reinterpret_cast<const BYTE*>(data.data()), static_cast<DWORD>(data.size()), TRUE)) {
+    if (!CryptMsgUpdate(message.get(), reinterpret_cast<const BYTE*>(data.data()), static_cast<DWORD>(data.size()), true)) {
         return failure("CryptMsgUpdate");
     }
     DWORD size = 0;

@@ -1,13 +1,11 @@
-module;
-
-#include <openssl/err.h>
-#include <openssl/evp.h>
-
 export module ssc.crypto.openssl;
 import std;
+import ssc.native.openssl;
 import ssc.crypto;
 import ssc.crypto.keys;
 import ssc.crypto.key_formats;
+
+using namespace ssc::native::openssl;
 
 export namespace ssc::crypto::detail {
 

@@ -1,15 +1,10 @@
-module;
-
-#include <openssl/err.h>
-#include <openssl/evp.h>
-#include <openssl/pem.h>
-#include <openssl/pkcs7.h>
-#include <openssl/x509v3.h>
-
 module ssc.x509.backend;
 import std;
+import ssc.native.openssl;
 import :openssl_names;
 import :openssl_extensions;
+
+using namespace ssc::native::openssl;
 
 namespace ssc::x509::detail {
 

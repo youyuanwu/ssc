@@ -1,13 +1,9 @@
-module;
-
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
-#include <windows.h>
-#include <wincrypt.h>
-
 module ssc.encoding.base64:windows;
 import std;
+import ssc.native.windows;
 import ssc.core;
+
+using namespace ssc::native::windows;
 
 namespace ssc::encoding {
 

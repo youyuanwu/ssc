@@ -1,16 +1,11 @@
-module;
-
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
-#include <windows.h>
-#include <bcrypt.h>
-#include <wincrypt.h>
-
 module ssc.x509.backend;
 import std;
+import ssc.native.windows;
 import :windows_names;
 import :windows_certificate;
 import :windows_extensions;
+
+using namespace ssc::native::windows;
 
 namespace ssc::x509::detail {
 

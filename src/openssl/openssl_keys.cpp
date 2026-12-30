@@ -1,12 +1,8 @@
-module;
-
-#include <openssl/err.h>
-#include <openssl/evp.h>
-#include <openssl/pem.h>
-#include <openssl/rsa.h>
-
 module ssc.crypto.openssl;
 import std;
+import ssc.native.openssl;
+
+using namespace ssc::native::openssl;
 
 namespace ssc::crypto::detail {
 

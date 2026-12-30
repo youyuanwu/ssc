@@ -1,17 +1,8 @@
-module;
-
-#define NOMINMAX
-#define WIN32_LEAN_AND_MEAN
-#define WIN32_NO_STATUS
-#include <windows.h>
-#undef WIN32_NO_STATUS
-#include <ntstatus.h>
-#include <bcrypt.h>
-#include <ncrypt.h>
-#include <wincrypt.h>
-
 module ssc.crypto.windows;
 import std;
+import ssc.native.windows;
+
+using namespace ssc::native::windows;
 
 namespace ssc::crypto::detail {
 
@@ -83,7 +74,7 @@ struct ncrypt_private_key final : private_key_impl {
     }
 
     NCRYPT_KEY_HANDLE key = 0;
-    BOOL owned = FALSE;
+    BOOL owned = false;
     std::unique_ptr<const CERT_CONTEXT, decltype(&CertFreeCertificateContext)> owner{nullptr, CertFreeCertificateContext};
     bytes spki;
     bytes public_key_blob;

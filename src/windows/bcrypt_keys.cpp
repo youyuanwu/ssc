@@ -1,17 +1,8 @@
-module;
-
-#define NOMINMAX
-#define WIN32_LEAN_AND_MEAN
-#define WIN32_NO_STATUS
-#include <windows.h>
-#undef WIN32_NO_STATUS
-#include <ntstatus.h>
-#include <bcrypt.h>
-#include <ncrypt.h>
-#include <wincrypt.h>
-
 module ssc.crypto.windows;
 import std;
+import ssc.native.windows;
+
+using namespace ssc::native::windows;
 
 namespace ssc::crypto::detail {
 
@@ -26,12 +17,12 @@ result<bytes> encode_ec_signature(bytes& signature)
 
 result<bytes> cng_private_key::export_spki() const
 {
-    char rsa[] = szOID_RSA_RSA;
-    char ec[] = szOID_ECC_PUBLIC_KEY;
+    auto rsa = std::to_array(szOID_RSA_RSA);
+    auto ec = std::to_array(szOID_ECC_PUBLIC_KEY);
     DWORD size = 0;
     auto read = [&](CERT_PUBLIC_KEY_INFO* info) {
         return CryptExportPublicKeyInfoFromBCryptKeyHandle(key.get(), X509_ASN_ENCODING,
-            rsa_scheme(scheme) ? rsa : ec, 0, nullptr, info, &size);
+            rsa_scheme(scheme) ? rsa.data() : ec.data(), 0, nullptr, info, &size);
     };
     if (!read(nullptr)) return crypt_failure("CryptExportPublicKeyInfoFromBCryptKeyHandle");
     bytes buffer(size);

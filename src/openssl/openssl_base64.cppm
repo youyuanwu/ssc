@@ -1,11 +1,9 @@
-module;
-
-#include <openssl/err.h>
-#include <openssl/evp.h>
-
 module ssc.encoding.base64:openssl;
 import std;
+import ssc.native.openssl;
 import ssc.core;
+
+using namespace ssc::native::openssl;
 
 namespace ssc::encoding {
 

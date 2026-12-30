@@ -96,6 +96,10 @@ foreach(component IN ITEMS core crypto x509 cms)
 endforeach()
 target_sources(ssc_core_internal PUBLIC FILE_SET CXX_MODULES
     BASE_DIRS src FILES src/core/random.cppm)
+if(WIN32)
+    target_sources(ssc_core_internal PUBLIC FILE_SET CXX_MODULES FILES
+        src/windows/windows_headers.cppm src/windows/windows_sdk.cppm)
+endif()
 target_sources(ssc_crypto_internal PUBLIC FILE_SET CXX_MODULES
     BASE_DIRS src FILES
     src/encoding/der.cppm
@@ -119,6 +123,8 @@ target_sources(ssc_x509 PRIVATE FILE_SET CXX_MODULES
     src/x509/name_match.cppm)
 
 if(SSC_ENABLE_CNG)
+    target_compile_definitions(ssc_core_internal PRIVATE SSC_ENABLE_CNG)
+    target_link_libraries(ssc_crypto_internal PUBLIC ssc_core_internal)
     target_sources(ssc_crypto_internal PUBLIC FILE_SET CXX_MODULES FILES src/windows/cng_keys.cppm)
     target_sources(ssc_crypto PRIVATE FILE_SET CXX_MODULES FILES src/windows/crypt32_base64.cppm)
     target_sources(ssc_crypto PRIVATE
@@ -139,7 +145,8 @@ endif()
 if(SSC_ENABLE_OPENSSL)
     find_package(OpenSSL 3 MODULE REQUIRED COMPONENTS Crypto)
     include(cmake/CheckOpenSSL.cmake)
-    target_sources(ssc_crypto_internal PUBLIC FILE_SET CXX_MODULES FILES src/openssl/openssl_keys.cppm)
+    target_sources(ssc_crypto_internal PUBLIC FILE_SET CXX_MODULES FILES
+        src/openssl/openssl_headers.cppm src/openssl/openssl_sdk.cppm src/openssl/openssl_keys.cppm)
     target_sources(ssc_crypto PRIVATE FILE_SET CXX_MODULES FILES src/openssl/openssl_base64.cppm)
     target_sources(ssc_crypto PRIVATE
         src/openssl/openssl_hash.cpp src/openssl/openssl_keys.cpp src/openssl/openssl_key_encoding.cpp)
@@ -150,7 +157,6 @@ if(SSC_ENABLE_OPENSSL)
     target_link_libraries(ssc_cms PRIVATE OpenSSL::Crypto)
     set_property(TARGET ssc_crypto ssc_x509_internal ssc_cms APPEND PROPERTY COMPILE_DEFINITIONS SSC_ENABLE_OPENSSL)
     target_link_libraries(ssc_crypto_internal PRIVATE OpenSSL::Crypto)
-    target_link_libraries(ssc_x509_internal PRIVATE OpenSSL::Crypto)
     target_link_libraries(ssc_crypto PRIVATE OpenSSL::Crypto)
     target_link_libraries(ssc_x509 PRIVATE OpenSSL::Crypto)
 endif()

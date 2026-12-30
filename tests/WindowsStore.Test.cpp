@@ -1,4 +1,5 @@
 #define WIN32_LEAN_AND_MEAN
+#define CMSG_ENVELOPED_ENCODE_INFO_HAS_CMS_FIELDS
 #define CRYPT_DECRYPT_MESSAGE_PARA_HAS_EXTRA_FIELDS
 #define NOMINMAX
 #include <windows.h>
@@ -13,11 +14,11 @@ import boost.ut;
 
 using namespace ssc;
 using namespace ssc::x509;
-namespace native = ssc::x509::detail;
+namespace x509_detail = ssc::x509::detail;
 
-static native::store_handle memory_store()
+static x509_detail::store_handle memory_store()
 {
-    native::store_handle store(CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0, 0, nullptr));
+    x509_detail::store_handle store(CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0, 0, nullptr));
     if (!store) throw std::system_error(GetLastError(), std::system_category(), "CertOpenStore");
     return store;
 }
@@ -35,7 +36,7 @@ struct test_handle {
 enum class native_algorithm { rsa, ecdsa, ecdh };
 
 static certificate native_identity(const provider_context& ctx, native_algorithm algorithm, bool mismatch,
-    DWORD usage = NCRYPT_ALLOW_ALL_USAGES, native::store_handle* retained_store = nullptr)
+    DWORD usage = NCRYPT_ALLOW_ALL_USAGES, x509_detail::store_handle* retained_store = nullptr)
 {
     test_handle provider, key;
     check_native(NCryptOpenStorageProvider(&provider.value, MS_KEY_STORAGE_PROVIDER, 0), "NCryptOpenStorageProvider");
@@ -95,7 +96,7 @@ static certificate native_identity(const provider_context& ctx, native_algorithm
         retained_store->reset(CertDuplicateStore(store.get()));
         if (!*retained_store) throw std::system_error(GetLastError(), std::system_category(), "CertDuplicateStore");
     }
-    auto reader = native::adopt_system_store(ctx, std::move(store), open_mode::read_only);
+    auto reader = x509_detail::adopt_system_store(ctx, std::move(store), open_mode::read_only);
     std::vector<certificate> snapshot;
     reader->copy_to(snapshot).value();
     return snapshot.at(0);
@@ -107,7 +108,7 @@ int main()
 
     "cms_compares_opensf_crypt32_message_calls_in_an_isolated_store"_test = [] {
         auto ctx = provider_context::create(provider::cng).value();
-        native::store_handle store;
+        x509_detail::store_handle store;
         auto cert = native_identity(ctx, native_algorithm::rsa, false, NCRYPT_ALLOW_ALL_USAGES, &store);
         certificate_collection identities(ctx);
         expect(identities.add(cert).has_value()) << fatal;
@@ -172,7 +173,7 @@ int main()
             static_cast<DWORD>(message.size()), reinterpret_cast<BYTE*>(recovered.data()), &size, nullptr) != 0) << fatal;
         expect(std::ranges::equal(recovered, data));
 
-        auto target = native::windows_handle(cert);
+        auto target = x509_detail::windows_handle(cert);
         CRYPT_SIGN_MESSAGE_PARA writer{};
         writer.cbSize = sizeof(writer);
         writer.dwMsgEncodingType = reader.dwMsgAndCertEncodingType;
@@ -244,11 +245,11 @@ int main()
 
         // Model a logical Windows store with a private, writable physical store.
         auto physical = memory_store();
-        native::store_handle logical(CertOpenStore(CERT_STORE_PROV_COLLECTION, 0, 0, 0, nullptr));
+        x509_detail::store_handle logical(CertOpenStore(CERT_STORE_PROV_COLLECTION, 0, 0, 0, nullptr));
         expect(logical != nullptr) << fatal;
         expect(CertAddStoreToCollection(logical.get(), physical.get(),
             CERT_PHYSICAL_STORE_ADD_ENABLE_FLAG, 0) != 0) << fatal;
-        auto writer = native::adopt_system_store(ctx, std::move(logical), open_mode::read_write);
+        auto writer = x509_detail::adopt_system_store(ctx, std::move(logical), open_mode::read_write);
         auto key = crypto::private_key::generate_ec(ctx, crypto::ec_curve::nist_p256).value();
         auto attached = with_subject_key(ctx, cert, key).copy_with_private_key(key).value();
         auto persist = writer->add(attached);
@@ -263,7 +264,7 @@ int main()
         expect(!CertGetCertificateContextProperty(stored.get(), CERT_FIRST_USER_PROP_ID, nullptr, &size));
         stored.reset();
 
-        auto reader = native::adopt_system_store(ctx, std::move(physical), open_mode::read_only);
+        auto reader = x509_detail::adopt_system_store(ctx, std::move(physical), open_mode::read_only);
         auto add = reader->add(cert);
         auto remove = reader->remove(cert);
         expect(!add && add.error().code == store_errc::read_only);
@@ -359,7 +360,7 @@ int main()
         info.pwszProvName = provider_name;
         info.dwKeySpec = CERT_NCRYPT_KEY_SPEC;
         expect(CertSetCertificateContextProperty(entry, CERT_KEY_PROV_INFO_PROP_ID, 0, &info) != 0) << fatal;
-        auto reader = native::adopt_system_store(ctx, std::move(source), open_mode::read_only);
+        auto reader = x509_detail::adopt_system_store(ctx, std::move(source), open_mode::read_only);
         std::vector<certificate> snapshot;
         reader->copy_to(snapshot).value();
         expect(snapshot.at(0).has_private_key());
@@ -371,7 +372,7 @@ int main()
         expect(CertSetCertificateContextProperty(entry, CERT_KEY_PROV_INFO_PROP_ID, 0, &info) != 0) << fatal;
         auto legacy = snapshot.at(0).get_private_key();
         expect(!legacy && legacy.error().code == errc::not_supported);
-        auto writer = native::adopt_system_store(ctx, memory_store(), open_mode::read_write);
+        auto writer = x509_detail::adopt_system_store(ctx, memory_store(), open_mode::read_write);
         auto added = writer->add(snapshot.at(0));
         expect(!added && added.error().code == errc::not_supported);
         std::vector<certificate> empty;

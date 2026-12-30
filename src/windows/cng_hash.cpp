@@ -1,15 +1,8 @@
-module;
-
-#define NOMINMAX
-#include <windows.h>
-#include <bcrypt.h>
-
-#if NTDDI_VERSION < NTDDI_WINTHRESHOLD
-#error SSC CNG requires a Windows 10 or Windows Server 2016 target or newer
-#endif
-
 module ssc.crypto.hash;
 import std;
+import ssc.native.windows;
+
+using namespace ssc::native::windows;
 
 namespace ssc::crypto::detail {
 
