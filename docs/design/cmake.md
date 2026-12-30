@@ -150,6 +150,10 @@ Neither UT nor its module requirements are installed.
 If a parent enables SSC tests, it must enable standard module discovery
 before `project()` and enable testing at its top level.
 
+The [Windows CI jobs](../../.github/workflows/build.yml) pin CMake and Ninja
+and restore their PATH precedence after Visual Studio shell setup. CMake's
+experimental `import std` gate is [version-specific](../../cmake/ImportStd.cmake).
+
 Standalone test workflow with a compatible CMake 3.30+ and Ninja toolchain:
 
 ```powershell
