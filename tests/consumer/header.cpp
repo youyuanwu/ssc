@@ -1,0 +1,25 @@
+#include <ssc/x509.hpp>
+#include <utility>
+
+ssc::result<ssc::crypto::digest> module_digest(ssc::crypto::hasher stream);
+ssc::result<ssc::x509::certificate_collection> module_load();
+ssc::error module_store_error();
+
+bool mixed_round_trip()
+{
+    const auto failure = module_store_error();
+    if (failure.code != ssc::x509::store_errc::already_exists || failure.code.message().empty()) return false;
+    auto stream = ssc::crypto::hasher::create(ssc::crypto::hash_algorithm::sha256);
+    if (!stream) return false;
+    auto result = module_digest(std::move(*stream));
+    auto expected = ssc::crypto::hash(ssc::crypto::hash_algorithm::sha256, {});
+    auto collection = module_load();
+    if (!collection) return false;
+    auto matches = collection->find(ssc::x509::by_dns_san{"EXAMPLE.TEST"});
+    if (!matches || matches->size() != 1) return false;
+    auto extensions = matches->at(0).extensions();
+    if (!extensions) return false;
+    auto san = extensions->get<ssc::x509::subject_alternative_name>();
+    return result && expected && *result == *expected && san && *san &&
+        (*san)->value.dns_names.size() == 1 && (*san)->value.dns_names.front() == "example.test";
+}

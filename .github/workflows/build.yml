@@ -1,0 +1,66 @@
+name: Build and test
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2025, preset: windows-dev, config: Debug, consumer_modules: 'ON' }
+          - { os: windows-2025, preset: windows-cng, config: Release, consumer_modules: 'ON' }
+          - { os: windows-2025, preset: windows-openssl, config: Release, consumer_modules: 'OFF' }
+          - { os: ubuntu-24.04, preset: linux-dev, config: Debug, consumer_modules: 'ON' }
+    runs-on: ${{ matrix.os }}
+    env:
+      NINJA_STATUS: "[%f/%t | %r running] "
+    steps:
+      - uses: actions/checkout@v7
+      - uses: lukka/get-cmake@v4.5.2
+        if: runner.os == 'Windows'
+        with:
+          cmakeVersion: '4.3.1'
+          ninjaVersion: '1.13.2'
+      - uses: actions/setup-dotnet@v6
+        if: matrix.preset == 'windows-dev'
+        with:
+          dotnet-version: '11.0.x'
+      - name: Install Clang module dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build clang-20 clang-tools-20 libc++-20-dev libc++abi-20-dev libssl-dev
+          echo "/usr/lib/llvm-20/bin" >> "$GITHUB_PATH"
+          echo "CXX=clang++" >> "$GITHUB_ENV"
+          echo "CXXFLAGS=-stdlib=libc++" >> "$GITHUB_ENV"
+      - name: Test SSC and installed package
+        shell: pwsh
+        run: |
+          if ($IsWindows) {
+              # Keep the pinned tools ahead of Visual Studio's bundled CMake and Ninja.
+              $cmakeDir = Split-Path (Get-Command cmake.exe).Source
+              $ninjaDir = Split-Path (Get-Command ninja.exe).Source
+              $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+              $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+              & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+              $env:PATH = "$cmakeDir;$ninjaDir;$env:PATH"
+          }
+          $PSNativeCommandUseErrorActionPreference = $true
+          cmake --version
+          ninja --version
+          $dir = "build/${{ matrix.preset }}"
+          $prefix = Join-Path $PWD 'build/install'
+          cmake --preset ${{ matrix.preset }} -DCMAKE_BUILD_TYPE=${{ matrix.config }}
+          cmake --build $dir
+          ctest --test-dir $dir --output-on-failure --no-tests=error
+          if ('${{ matrix.preset }}' -eq 'windows-dev') {
+              cmake --build $dir --target ssc_dotnet_check
+          }
+          cmake --install $dir --prefix $prefix
+          cmake -G Ninja -S tests/consumer -B build/consumer "-DCMAKE_PREFIX_PATH=$prefix" -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DUSE_MODULES=${{ matrix.consumer_modules }}
+          cmake --build build/consumer
+          ctest --test-dir build/consumer --output-on-failure --no-tests=error

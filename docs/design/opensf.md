@@ -1,0 +1,203 @@
+# OpenSF coverage and future integration
+
+[Design index](README.md) | Integration plan
+
+Use [OpenSF at revision `5bd948f3`](https://github.com/youyuanwu/opensf/tree/5bd948f36a037be454ddd98d52176d740ae7d8c8)
+as the behavioral reference, not a build dependency. The adapter belongs in
+OpenSF. Existing native and managed APIs continue to call OpenSF, which
+translates its contracts to SSC. Preserve the original MIT copyright and
+license notices for ported code.
+
+## Standalone library roadmap
+
+Prioritize the operations OpenSF needs over broader .NET API coverage.
+**Finish and validate the standalone library before starting OpenSF
+integration.** Until then, use OpenSF as a behavioral reference only.
+Keep tests, disposable fixtures and provider implementations in SSC. Do not
+link SSC into OpenSF, add an adapter or switch runtime callers during these
+milestones. The compatibility contracts below describe the later integration.
+
+SSC already provides secure buffers and erasure, OS randomness, SHA-2,
+certificate inspection and searches, memory and Windows stores, read-only
+directory snapshots, RSA and EC signatures, key association, plain and
+encrypted PKCS#8, PEM identities and certificates-only PKCS#7.
+
+| Order | Library milestone | OpenSF use case and acceptance criteria |
+| --- | --- | --- |
+| 1 | [Crypto compatibility](crypto.md) (implemented) | Return a negative verdict for wrong-key RSA signatures on CNG. Match `ComputeHmac` (HMAC-SHA512) and support [legacy SHA-1 certificate lookup](identity.md#identifiers) without adding general SHA-1 signing. |
+| 2 | [Usable identities](keys.md) (partial) | Combined and separate PEM files, source paths and non-exportable NCrypt signers are implemented. Legacy CryptoAPI support and machine-scope validation remain. |
+| 3 | [Self-signed certificates](issuance.md) (implemented) | Generate client/server identities or explicit CA roots with a retained signer. CSR and issuer-signed workflows are lower priority. |
+| 4 | [CMS](cms.md) | Exchange PKCS#7 enveloped data for configuration and secrets, including historical encrypted values. Test signed-message compatibility separately from raw signatures; `AccountHelper` consumes the serialized bytes. |
+| 5 | [PFX and persistence](encoding.md#pfx-limits-and-selection) | Bound PKCS#12 import and export, preserve associations and intermediates, round-trip with .NET and cover explicit identity installation, removal and key lifetime in isolated stores. |
+| 6 | [Peer validation](validation.md) | Build chains with system or custom trust, identify issuers, check client/server purposes and hostnames, and distinguish revoked, offline and other failures by depth. |
+| 7 | [Native TLS handoff](native-interop.md) | Retain certificates, private keys and intermediates for OpenSSL and Schannel without serializing private key material. Test both client and server credentials. |
+| 8 | [Rotation and monitoring](tls.md) | Detect changes, prepare usable replacements before publication, retain the previous generation on failure and expose [expiry and health](health.md) information. |
+
+After these milestones, apply the [adoption gates](#adoption-gates).
+Fabric paths, selector syntax, primary/secondary policy, ACLs, account
+derivation, authorization, exception handling and cluster reporting stay
+in OpenSF. General external signers and hardware integrations can wait for
+a concrete requirement.
+
+## Source inventory
+
+Paths below are relative to
+[src/prod/src](https://github.com/youyuanwu/opensf/tree/5bd948f36a037be454ddd98d52176d740ae7d8c8/src/prod/src)
+unless noted. `Common/CertStore.cpp` is a Windows wrapper, not the entire
+cross-platform implementation.
+
+| Source | Reuse in SSC | Remain in OpenSF |
+| --- | --- | --- |
+| `Common/SecureString.cpp`, repository `opensf/os/{posix,windows}/System.cpp` | [Erasure and redaction](core.md) with move-only secret storage | Existing wide-string API and trace integration |
+| `Common/CryptoUtility.Linux.cpp`, `Common/AccountHelper.cpp` | [Provider hashes, HMAC and key operations](crypto.md) | Account-specific derivation, data layout and password policy |
+| `Common/CertStore.cpp`, `Common/CertificateManager.cpp` | [Store ownership](stores.md), PFX export and [self-signing](x509.md) | ACLs, key-container naming and display-name prefix deletion |
+| `Common/CryptoUtility.cpp`, `Common/CryptoUtility.Linux.cpp`, `Common/CertificateTypes.h` | Certificate loaders, directory reads, key associations, chains and [CMS](cms.md) | Platform defaults, `ErrorCode` translation, tracing and text conversion |
+| `Common/Thumbprint.cpp`, `Common/ThumbprintSet.cpp`, `Common/X509FindValue.cpp`, `Common/X509FindSubjectAltName.cpp`, `Common/X509PubKey.cpp` | Typed selectors, fingerprints, SAN extraction and public key identity | Fabric enum/string parsing and legacy matching rules |
+| `Common/SecurityConfig.Certificates.cpp`, `Transport/SecurityContextSsl.cpp` | [Chain status, purpose checks and identity comparisons](validation.md) | Issuer allowlists, peer exceptions, roles and CRL-offline policy |
+| `Common/CertDirMonitor.Linux.cpp`, `Transport/SecurityCredentials.cpp`, `Transport/TransportSecurity.cpp` | [Change detection, credential preparation and replacement](tls.md) | File copying, cluster health, refresh settings and transport negotiation |
+
+Do not port `stdafx.h`, Fabric types, the Windows compatibility layer, SF
+global initialization or the Common dependency graph. Replace them with
+standard types and private provider resources at the point of extraction.
+
+## Compatibility contracts
+
+### C++ integration
+
+Use the [CMake submodule path](cmake.md) from the OpenSF root. Keep SSC
+unit tests opt-in and separate from the OpenSF adapter integration suites.
+
+Prefer [named modules](modules.md) in new adapter translation units. For
+example, link `ssc::x509_modules`, enable module scanning on the importer
+and use `import ssc.x509;`. Existing header consumers can link `ssc::x509`
+and include `<ssc/x509.hpp>` without adopting module scanning. Use the
+same compiled library for both paths and keep SSC imports out of legacy
+public Fabric headers. Build the module interfaces with the importing
+toolchain, not a precompiled BMI from another build. Check OpenSF's
+`-fshort-wchar` and runtime settings against the [module profile](modules.md);
+do not mix incompatible profiles even for header consumers.
+
+### Provider selection
+
+Create an explicit [provider context](providers.md) in the OpenSF adapter.
+Use OpenSSL on Linux. On Windows, preserve CNG and the Windows certificate
+APIs for named stores, native key references and Windows trust policy.
+Allow OpenSSL on Windows for explicitly selected file-based identities and
+portable crypto operations. Pass the context through loading, store access
+and credential refresh rather than relying on the SSC build default.
+Reject incompatible choices before opening a store or changing credentials.
+Never retry a failed chain or key operation with a different backend.
+
+### Store discovery and selection
+
+1. Resolve Linux `My` or an empty store name via `SecurityConfig.X509Folder`
+   (default `/var/lib/sfcerts`). Distinguish an explicit file from a directory.
+   Preserve configured `.crt`/`.pem` discovery and `.prv` or combined PEM
+   key conventions. `LinuxCryptUtil::WritePrivateKey` uses
+   `PEM_write_PrivateKey` without a cipher. Use `load_pem_file` with one
+   path for a combined identity or two for separate inputs. `source_path()`
+   retains the certificate path, not an inferred key filename.
+   Do not teach public-only loaders to search for keys. For legacy writers,
+   `export_unencrypted_pkcs8_pem()` produces the `PRIVATE KEY` block, not
+   the file. The adapter still owns permissions and publication. Keep CoreFX
+   user-profile paths out of SSC defaults.
+
+   **Sidecar compatibility:** In the baseline, `ReadPrivateKey` and
+   `ReadPrivateKeyPaths` compute `CertPathToPrivKeyPath(x509FilePath)` but
+   read `x509FilePath` again before trying the thumbprint-named key. Do not
+   assume a same-stem `.prv` is actually loaded. Test combined PEM, same-stem
+   and thumbprint-named keys separately before deciding adapter precedence.
+2. Linux `GetCertificate` searches recursively, takes the first PEM
+   certificate per file and skips unreadable candidates. SSC's directory
+   store scans one level, reads every certificate in a bundle and reports
+   candidate failures. Where legacy behavior is required, enumerate in the
+   adapter, select the first certificate per file and report skipped files
+   through SF diagnostics. Do not silently treat an inaccessible directory
+   as an empty store.
+3. Translate legacy selectors, including SHA-1 thumbprints and Windows
+   subject-to-CN fallback where used. Translate an empty collection to
+   `CertificateNotFound`. Sort matches by descending expiry, retain equal
+   expiries and return the first match for the single-result overload.
+4. For transport credentials, secondary selection depends on whether a primary
+   credential was actually acquired, not just found. Preserve primary fallback
+   and the `UseSecondaryIfNewer` merge behavior. Do not substitute SSC's
+   default renewal policy without comparing outcomes.
+
+Replace `SecurityCredentials::AcquireSsl`'s local identity setup with the
+[native binding](native-interop.md) for the same role. Keep the binding
+alive alongside the connection generation; do not swap the certificate
+before its native key and chain have been accepted.
+
+### Self-generated identities
+
+For `SecuritySettings::GenerateClientCert` and `CreateSelfGeneratedCertSslServer`,
+generate a key, supply the `CN=` subject and create a self-signed certificate.
+OpenSF's `CryptoUtility::CreateSelfSignedCertificate` backdates by one day:
+pass `now - std::chrono::days{1}` and the configured expiration explicitly.
+Add DNS SANs as a noncritical `subject_alternative_name` when requested.
+`rsa_pkcs1_sha256` matches OpenSSL's usual RSA `X509_sign` SHA-256 profile.
+SSC uses a fresh positive serial rather than Linux OpenSF's fixed `1`.
+It does not write a private-key file, name a container, install a certificate
+or change trust. Those are separate operations.
+
+### Encrypted and signed data
+
+`Management/CentralSecretService/Crypto.cpp`, `Hosting2/ComConfigPackage.cpp`
+and `retail/native/FabricCommon/FabricCommon.cpp` consume certificate-based
+encryption. The managed `System.Fabric.Security.EncryptionUtility` also
+delegates to native entry points. Stored values must remain readable.
+
+Keep the legacy UTF-16 byte layout, Base64 wrapping and algorithm identifiers
+at the adapter boundary. Do not reinterpret SSC input as a native Linux
+`wchar_t` string. Test embedded nulls and non-ASCII text. Characterize existing
+PKCS#7 signing behavior separately from the binary CMS API, especially where
+`AccountHelper` consumes the signed message bytes. A valid new signature alone
+does not demonstrate compatibility with a byte-dependent consumer.
+
+### Trust and authorization
+
+Keep cluster peer authorization, issuer-store configuration, role assignment,
+revocation exceptions and offline-error caching in OpenSF. Preserve enough
+chain and provider detail to make those decisions explicitly. Do not turn
+OpenSF-specific exceptions into SSC-wide trust defaults.
+
+Map legacy CRL flags to [revocation mode and scope](revocation.md) explicitly.
+For example, `LinuxCryptUtil::ApplyCrlCheckingFlag` enables leaf checking
+without `X509_V_FLAG_CRL_CHECK_ALL`; do not silently expand that to SSC's
+`exclude_root` scope. Keep `CrlOfflineErrCache` separate from SSC's cache
+of signed evidence. Distinguish an offline diagnostic from a positive
+revocation or an invalid signature when translating results.
+
+`LinuxCryptUtil::VerifyCertificate` distinguishes `X509_V_ERR_UNABLE_TO_GET_CRL`
+from other errors. With the legacy exception explicitly enabled, the adapter
+may consider a failed result only when **all** other required stages passed,
+every required depth has a conclusive assessment and the only failure is an
+identified offline condition matching the legacy policy. Do not equate an
+empty caller-supplied list, invalid evidence, unknown cause or a skipped
+stage with a confirmed offline condition. Never change SSC's `trusted` value.
+If the provider cannot distinguish these cases, retain the existing path
+until parity is established rather than retrying with weaker checks.
+
+Test a retrieval outage alone, the same outage plus an expired intermediate,
+and the outage plus a wrong hostname. Only the first may be eligible. Also
+test revoked, stale and invalidly signed evidence and incomplete diagnostics.
+
+## Adoption gates
+
+1. Build and install SSC in a clean standalone checkout. Build module,
+   header and mixed consumers against the installed package without SF
+   include paths or compiler flags.
+   Run portable fixtures with OpenSSL on Linux and Windows and with CNG on
+   Windows. Use identical custom roots when comparing chain results.
+2. Capture disposable fixtures and expected outcomes from both platforms.
+   Use `Common/CryptoUtility.Test.cpp`, `Common/CertificateManager.Test.cpp`,
+   `Common/CertDirMonitor.Test.cpp` and `Transport/Security.functional.test.cpp`
+   as starting points, not dependencies of SSC tests.
+3. Compare legacy and adapted reads on the same fixtures: selected DER,
+   order, key usability, chain status, recovered plaintext and translated
+   errors. Compare writes in separate isolated stores, never twice against
+   the same live resource.
+4. Switch one operation at a time. Start with public certificate reads,
+   then key use and writes, CMS and finally live credential refresh. Keep
+   unsupported behaviors on their existing implementation until parity is
+   demonstrated. Do not retry a failed security check with weaker settings.

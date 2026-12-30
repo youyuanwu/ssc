@@ -1,0 +1,428 @@
+#pragma once
+
+#include <ssc/crypto.hpp>
+#include <chrono>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <utility>
+#include <variant>
+
+namespace ssc::x509 {
+
+enum class certificate_errc {
+    invalid_encoding = 1,
+    invalid_extension = 2,
+    duplicate_extension = 3
+};
+
+enum class store_errc {
+    not_found = 1,
+    already_exists = 2,
+    access_denied = 3,
+    read_only = 4,
+    store_not_found = 5
+};
+
+[[nodiscard]] std::error_code make_error_code(certificate_errc code) noexcept;
+[[nodiscard]] std::error_code make_error_code(store_errc code) noexcept;
+
+}
+
+template<> struct std::is_error_code_enum<ssc::x509::certificate_errc> : std::true_type {};
+template<> struct std::is_error_code_enum<ssc::x509::store_errc> : std::true_type {};
+
+namespace ssc::x509 {
+
+namespace detail {
+    struct backend;
+    struct certificate_impl;
+    struct store_impl;
+    struct directory_store;
+}
+
+struct certificate_limits {
+    std::size_t max_input_bytes = 2 * 1024 * 1024;
+    std::size_t max_der_bytes = 1024 * 1024;
+    std::size_t max_depth = 32;
+    std::size_t max_elements = 16384;
+};
+
+struct certificate_collection_limits {
+    std::size_t max_input_bytes = 64 * 1024 * 1024;
+    std::size_t max_certificates = 4096;
+    certificate_limits per_certificate;
+};
+
+struct name_attribute {
+    std::string oid;
+    bytes encoded_value;
+    std::optional<std::string> text;
+};
+
+using relative_distinguished_name = std::vector<name_attribute>;
+
+enum class name_type { simple_name, dns_name, email_name, url_name };
+
+class distinguished_name {
+public:
+    [[nodiscard]] static result<distinguished_name> from_der(byte_view der);
+    [[nodiscard]] std::string format() const;
+    [[nodiscard]] byte_view encoded() const noexcept { return encoded_; }
+    [[nodiscard]] const auto& rdns() const noexcept { return rdns_; }
+
+private:
+    friend struct detail::certificate_impl;
+    bytes encoded_;
+    std::vector<relative_distinguished_name> rdns_;
+};
+
+struct extension {
+    std::string oid;
+    bool critical;
+    bytes value;
+};
+
+template<class T>
+struct typed_extension {
+    static constexpr std::string_view oid = T::oid;
+    T value;
+    bool critical;
+    bytes raw_data;
+};
+
+struct basic_constraints {
+    static constexpr std::string_view oid = "2.5.29.19";
+    bool certificate_authority = false;
+    std::optional<std::uint32_t> path_length;
+};
+
+enum class key_usage_flags : std::uint16_t {
+    none = 0,
+    digital_signature = 0x80,
+    non_repudiation = 0x40,
+    key_encipherment = 0x20,
+    data_encipherment = 0x10,
+    key_agreement = 0x08,
+    key_cert_sign = 0x04,
+    crl_sign = 0x02,
+    encipher_only = 0x01,
+    decipher_only = 0x8000
+};
+
+constexpr key_usage_flags operator|(key_usage_flags a, key_usage_flags b) noexcept
+{
+    return static_cast<key_usage_flags>(std::to_underlying(a) | std::to_underlying(b));
+}
+
+constexpr key_usage_flags operator&(key_usage_flags a, key_usage_flags b) noexcept
+{
+    return static_cast<key_usage_flags>(std::to_underlying(a) & std::to_underlying(b));
+}
+
+struct key_usage {
+    static constexpr std::string_view oid = "2.5.29.15";
+    key_usage_flags flags = key_usage_flags::none;
+    [[nodiscard]] bool has(key_usage_flags mask) const noexcept { return (flags & mask) == mask; }
+};
+
+struct enhanced_key_usage {
+    static constexpr std::string_view oid = "2.5.29.37";
+    std::vector<std::string> purposes;
+};
+
+struct subject_alternative_name {
+    static constexpr std::string_view oid = "2.5.29.17";
+    std::vector<std::string> dns_names;
+    std::vector<bytes> ip_addresses;
+    std::vector<std::string> uris;
+    std::vector<std::string> emails;
+    std::vector<bytes> other_names;
+};
+
+struct subject_key_identifier {
+    static constexpr std::string_view oid = "2.5.29.14";
+    bytes key_identifier;
+};
+
+struct authority_key_identifier {
+    static constexpr std::string_view oid = "2.5.29.35";
+    std::optional<bytes> key_identifier;
+    std::optional<distinguished_name> named_issuer;
+    std::optional<bytes> raw_issuer;
+    std::optional<bytes> serial_number;
+};
+
+class extension_collection {
+public:
+    [[nodiscard]] auto begin() const noexcept { return entries_.begin(); }
+    [[nodiscard]] auto end() const noexcept { return entries_.end(); }
+    [[nodiscard]] std::size_t size() const noexcept { return entries_.size(); }
+    [[nodiscard]] result<std::optional<extension>> find(std::string_view oid) const;
+
+    template<class T>
+    [[nodiscard]] result<std::optional<typed_extension<T>>> get() const
+    {
+        return decoder_.get<T>(find(T::oid));
+    }
+
+private:
+    friend class certificate;
+    friend class certificate_request;
+    static bool valid_oid(std::string_view oid);
+    struct decoder {
+        certificate_limits limits;
+        const detail::backend* backend = nullptr;
+
+        template<class T>
+        result<std::optional<typed_extension<T>>> get(result<std::optional<extension>> found) const
+        {
+            if (!found) return std::unexpected(found.error());
+            if (!*found) return std::optional<typed_extension<T>>{};
+            auto& entry = **found;
+            auto status = check_value(entry.value);
+            T value{};
+            if (status) status = decode(entry.value, value);
+            if (!status) {
+                auto& failure = status.error();
+                if (failure.code == certificate_errc::invalid_encoding) failure.code = certificate_errc::invalid_extension;
+                return std::unexpected(failure);
+            }
+            return typed_extension<T>{std::move(value), entry.critical, std::move(entry.value)};
+        }
+
+        result<void> check_value(byte_view der) const;
+        result<void> decode(byte_view der, basic_constraints& value) const;
+        result<void> decode(byte_view der, key_usage& value) const;
+        result<void> decode(byte_view der, enhanced_key_usage& value) const;
+        result<void> decode(byte_view der, subject_alternative_name& value) const;
+        result<void> decode(byte_view der, subject_key_identifier& value) const;
+        result<void> decode(byte_view der, authority_key_identifier& value) const;
+    } decoder_;
+    std::vector<extension> entries_;
+};
+
+class certificate {
+public:
+    [[nodiscard]] provider selected_provider() const noexcept;
+    [[nodiscard]] unsigned version() const noexcept;
+    [[nodiscard]] result<std::string> signature_algorithm() const;
+    [[nodiscard]] result<crypto::public_key> public_key() const;
+    [[nodiscard]] bool has_private_key() const noexcept;
+    [[nodiscard]] result<crypto::private_key> get_private_key() const;
+    [[nodiscard]] result<certificate> copy_with_private_key(const crypto::private_key& key) const;
+    [[nodiscard]] result<std::string> subject() const;
+    [[nodiscard]] result<std::string> issuer() const;
+    [[nodiscard]] result<distinguished_name> subject_name() const;
+    [[nodiscard]] result<distinguished_name> issuer_name() const;
+    [[nodiscard]] result<std::string> get_name_info(name_type type, bool for_issuer = false) const;
+    [[nodiscard]] result<std::string> serial_number() const;
+    [[nodiscard]] result<bytes> serial_number_bytes() const;
+    [[nodiscard]] result<bytes> normalized_serial_number() const;
+    [[nodiscard]] result<std::chrono::sys_seconds> not_before() const;
+    [[nodiscard]] result<std::chrono::sys_seconds> not_after() const;
+    [[nodiscard]] result<extension_collection> extensions() const;
+    [[nodiscard]] result<std::optional<extension>> find_extension(std::string_view oid) const;
+    template<class T>
+    [[nodiscard]] result<std::optional<typed_extension<T>>> get_extension() const
+    {
+        return decoder().get<T>(find_extension(T::oid));
+    }
+    [[nodiscard]] result<crypto::digest> fingerprint(crypto::hash_algorithm algorithm) const;
+    [[nodiscard]] result<std::string> fingerprint_hex(crypto::hash_algorithm algorithm) const;
+    [[nodiscard]] result<bytes> legacy_sha1_thumbprint() const;
+    [[nodiscard]] std::optional<std::filesystem::path> source_path() const;
+    [[nodiscard]] byte_view raw_data() const & noexcept;
+    byte_view raw_data() const && = delete;
+    [[nodiscard]] bytes export_der() const;
+    [[nodiscard]] result<std::string> export_pem() const;
+
+private:
+    friend class certificate_loader;
+    friend class certificate_collection;
+    friend class certificate_store;
+    friend struct detail::backend;
+    friend struct detail::store_impl;
+    friend struct detail::directory_store;
+    result<void> check_provider(provider choice) const;
+    extension_collection::decoder decoder() const noexcept;
+    explicit certificate(std::shared_ptr<const detail::certificate_impl> impl) : impl_(std::move(impl)) {}
+    std::shared_ptr<const detail::certificate_impl> impl_;
+    std::shared_ptr<const crypto::detail::private_key_impl> key_;
+    std::shared_ptr<const std::filesystem::path> source_path_;
+};
+
+using request_extension = std::variant<basic_constraints, key_usage, enhanced_key_usage,
+    subject_alternative_name, subject_key_identifier>;
+
+class certificate_request {
+public:
+    [[nodiscard]] static result<certificate_request> create(std::string_view subject,
+        const crypto::private_key& signer, crypto::signature_scheme scheme);
+    [[nodiscard]] static result<certificate_request> create(const distinguished_name& subject,
+        const crypto::private_key& signer, crypto::signature_scheme scheme);
+    [[nodiscard]] result<void> add_extension(request_extension value, bool critical);
+    [[nodiscard]] result<certificate> create_self_signed(std::chrono::sys_seconds not_before,
+        std::chrono::sys_seconds not_after) const;
+
+private:
+    certificate_request(bytes subject, std::shared_ptr<const crypto::detail::private_key_impl> signer,
+        crypto::signature_scheme scheme)
+        : subject_(std::move(subject)), signer_(std::move(signer)), scheme_(scheme) {}
+    bytes subject_;
+    std::shared_ptr<const crypto::detail::private_key_impl> signer_;
+    crypto::signature_scheme scheme_;
+    std::vector<std::pair<request_extension, bool>> extensions_;
+};
+
+class certificate_collection;
+
+class certificate_loader {
+public:
+    [[nodiscard]] static result<certificate> load(byte_view input, certificate_limits limits = {});
+    [[nodiscard]] static result<certificate> load(const provider_context& ctx, byte_view input,
+        certificate_limits limits = {});
+    [[nodiscard]] static result<certificate> load_file(const std::filesystem::path& path,
+        certificate_limits limits = {});
+    [[nodiscard]] static result<certificate> load_file(const provider_context& ctx,
+        const std::filesystem::path& path, certificate_limits limits = {});
+    [[nodiscard]] static result<certificate> load_pem_file(const std::filesystem::path& cert_path,
+        const std::optional<std::filesystem::path>& key_path = std::nullopt, certificate_limits limits = {});
+    [[nodiscard]] static result<certificate> load_pem_file(const provider_context& ctx,
+        const std::filesystem::path& cert_path, const std::optional<std::filesystem::path>& key_path = std::nullopt,
+        certificate_limits limits = {});
+    [[nodiscard]] static result<certificate> load_encrypted_pem_file(const std::filesystem::path& cert_path,
+        byte_view password, const std::optional<std::filesystem::path>& key_path = std::nullopt,
+        certificate_limits limits = {});
+    [[nodiscard]] static result<certificate> load_encrypted_pem_file(const provider_context& ctx,
+        const std::filesystem::path& cert_path, byte_view password,
+        const std::optional<std::filesystem::path>& key_path = std::nullopt, certificate_limits limits = {});
+    [[nodiscard]] static result<certificate> load_pem(std::string_view cert_pem, std::string_view key_pem,
+        certificate_limits limits = {});
+    [[nodiscard]] static result<certificate> load_pem(const provider_context& ctx, std::string_view cert_pem,
+        std::string_view key_pem, certificate_limits limits = {});
+    [[nodiscard]] static result<certificate> load_combined_pem(std::string_view pem, certificate_limits limits = {});
+    [[nodiscard]] static result<certificate> load_combined_pem(const provider_context& ctx, std::string_view pem,
+        certificate_limits limits = {});
+    [[nodiscard]] static result<certificate> load_encrypted_pem(std::string_view cert_pem, std::string_view key_pem,
+        byte_view password, certificate_limits limits = {});
+    [[nodiscard]] static result<certificate> load_encrypted_pem(const provider_context& ctx, std::string_view cert_pem,
+        std::string_view key_pem, byte_view password, certificate_limits limits = {});
+    [[nodiscard]] static result<certificate> load_combined_encrypted_pem(std::string_view pem, byte_view password,
+        certificate_limits limits = {});
+    [[nodiscard]] static result<certificate> load_combined_encrypted_pem(const provider_context& ctx,
+        std::string_view pem, byte_view password, certificate_limits limits = {});
+    [[nodiscard]] static result<certificate_collection> load_pem_bundle(byte_view input,
+        certificate_collection_limits limits = {});
+    [[nodiscard]] static result<certificate_collection> load_pem_bundle(const provider_context& ctx,
+        byte_view input, certificate_collection_limits limits = {});
+    [[nodiscard]] static result<certificate_collection> load_pkcs7(byte_view input,
+        certificate_collection_limits limits = {});
+    [[nodiscard]] static result<certificate_collection> load_pkcs7(const provider_context& ctx,
+        byte_view input, certificate_collection_limits limits = {});
+
+private:
+    friend struct detail::directory_store;
+    static result<certificate> load_identity_file(const provider_context& ctx, const std::filesystem::path& cert_path,
+        const std::optional<std::filesystem::path>& key_path, std::optional<byte_view> password, certificate_limits limits);
+    static result<certificate_collection> load_pem_bundle(const provider_context& ctx,
+        byte_view input, certificate_collection_limits limits, std::size_t remaining_der);
+    static result<certificate> load_der(const provider_context& ctx, byte_view input,
+        certificate_limits limits, bytes* storage = nullptr);
+};
+
+struct by_fingerprint { crypto::digest id; };
+struct by_subject { distinguished_name name; };
+struct by_issuer { distinguished_name name; };
+struct by_common_name { std::string name; };
+struct by_dns_san { std::string name; };
+struct by_serial_number { bytes number; };
+struct valid_at { std::chrono::sys_seconds time; };
+
+class certificate_collection {
+public:
+    certificate_collection();
+    explicit certificate_collection(const provider_context& ctx) : context_(ctx) {}
+
+    [[nodiscard]] provider selected_provider() const noexcept { return context_.selected_provider(); }
+    [[nodiscard]] auto begin() const noexcept { return entries_.begin(); }
+    [[nodiscard]] auto end() const noexcept { return entries_.end(); }
+    [[nodiscard]] std::size_t size() const noexcept { return entries_.size(); }
+    [[nodiscard]] bool empty() const noexcept { return entries_.empty(); }
+    [[nodiscard]] const certificate& at(std::size_t index) const & { return entries_.at(index); }
+    const certificate& at(std::size_t) const && = delete;
+
+    [[nodiscard]] result<std::size_t> add(const certificate& cert);
+    [[nodiscard]] result<void> add_range(std::span<const certificate> certs);
+    [[nodiscard]] result<bool> contains(const certificate& cert) const;
+    [[nodiscard]] result<void> remove(const certificate& cert);
+    [[nodiscard]] result<void> remove_range(std::span<const certificate> certs);
+    void clear() noexcept { entries_.clear(); }
+
+    [[nodiscard]] result<void> import_from_pem(std::string_view text, certificate_collection_limits limits = {});
+    [[nodiscard]] result<std::string> export_certificate_pems() const;
+    [[nodiscard]] result<bytes> export_pkcs7() const;
+    [[nodiscard]] result<std::string> export_pkcs7_pem() const;
+
+    [[nodiscard]] result<certificate_collection> find(const by_fingerprint& filter) const;
+    [[nodiscard]] result<certificate_collection> find(const by_subject& filter) const;
+    [[nodiscard]] result<certificate_collection> find(const by_issuer& filter) const;
+    [[nodiscard]] result<certificate_collection> find(const by_common_name& filter) const;
+    [[nodiscard]] result<certificate_collection> find(const by_dns_san& filter) const;
+    [[nodiscard]] result<certificate_collection> find(const by_serial_number& filter) const;
+    [[nodiscard]] result<certificate_collection> find(valid_at filter) const;
+    [[nodiscard]] result<certificate_collection> find_by_thumbprint(
+        crypto::hash_algorithm algorithm, byte_view thumbprint) const;
+    [[nodiscard]] result<certificate_collection> find_by_thumbprint(
+        crypto::hash_algorithm algorithm, std::string_view hex) const;
+    [[nodiscard]] result<certificate_collection> find_by_legacy_sha1_thumbprint(byte_view thumbprint) const;
+    [[nodiscard]] result<certificate_collection> find_by_legacy_sha1_thumbprint(std::string_view hex) const;
+
+private:
+    friend class certificate_store;
+    result<std::vector<certificate>::const_iterator> locate(const certificate& cert) const;
+    template<class Predicate>
+    result<certificate_collection> select(Predicate matches) const;
+    result<certificate_collection> find_name(byte_view encoded, bool for_issuer) const;
+
+    provider_context context_;
+    std::vector<certificate> entries_;
+};
+
+enum class store_name { my, root, certificate_authority };
+enum class store_location { current_user, local_machine };
+enum class open_mode { read_only, read_write };
+
+struct directory_store_limits {
+    std::size_t max_files = 4096;
+    std::size_t max_der_bytes = 64 * 1024 * 1024;
+    std::size_t max_certificates = 4096;
+    std::size_t max_input_bytes = 128 * 1024 * 1024;
+};
+
+class certificate_store {
+public:
+    [[nodiscard]] static result<certificate_store> open_memory();
+    [[nodiscard]] static result<certificate_store> open_memory(const provider_context& ctx);
+    [[nodiscard]] static result<certificate_store> open(store_name name, store_location location,
+        open_mode mode = open_mode::read_only);
+    [[nodiscard]] static result<certificate_store> open(const provider_context& ctx, store_name name,
+        store_location location, open_mode mode = open_mode::read_only);
+    [[nodiscard]] static result<certificate_store> open_directory(const std::filesystem::path& path,
+        open_mode mode = open_mode::read_only, directory_store_limits limits = {});
+    [[nodiscard]] static result<certificate_store> open_directory(const provider_context& ctx,
+        const std::filesystem::path& path, open_mode mode = open_mode::read_only, directory_store_limits limits = {});
+    certificate_store(certificate_store&&) noexcept;
+    certificate_store& operator=(certificate_store&&) noexcept;
+    ~certificate_store();
+
+    [[nodiscard]] result<certificate_collection> certificates() const;
+    [[nodiscard]] result<void> add(const certificate& cert);
+    [[nodiscard]] result<void> remove(const certificate& cert);
+
+private:
+    explicit certificate_store(std::unique_ptr<detail::store_impl> impl);
+    std::unique_ptr<detail::store_impl> impl_;
+};
+
+}

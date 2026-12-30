@@ -1,0 +1,449 @@
+# SSC
+
+A standalone C++23 library with matching named modules and traditional
+headers. Available components:
+
+| Module | Header | Functionality |
+| --- | --- | --- |
+| `ssc.core` | `<ssc/core.hpp>` | Results and errors, move-only secret storage, erasure, fixed-time comparison and OS random bytes |
+| `ssc.crypto` | `<ssc/crypto.hpp>` | Provider selection, one-shot and incremental SHA-256/384/512, HMAC-SHA256/512, ephemeral RSA and EC keys, encrypted and plain PKCS#8, signatures, public key inspection, SPKI export and fingerprints |
+| `ssc.x509` | `<ssc/x509.hpp>` | Self-signed certificates, public DER/PEM certificates, private key association, names, validity, serials, version, signature OID, SHA-2 fingerprints, legacy SHA-1 lookup, raw and typed extensions, PEM and PKCS#7 collections, memory, directory and Windows system stores, typed searches |
+
+Key persistence, PFX, chain validation, CMS and TLS are
+[planned](docs/design/README.md), not implemented yet.
+See [intentional differences from .NET and OpenSF](docs/design/api-parity.md#intentional-differences)
+for certificate identity, lookup, store mutation and signing semantics.
+
+## Handle errors
+
+All components return `ssc::result<T>` (`std::expected<T, ssc::error>`).
+Compare `error.code` directly with a domain enum, not just its integer value:
+
+```cpp
+#include <system_error>
+import ssc.x509;
+
+bool is_duplicate(const ssc::error& failure)
+{
+    return failure.code == ssc::x509::store_errc::already_exists;
+}
+```
+
+`code.message()` describes the failure. `operation`, `source` and `native_code`
+retain the operation and provider diagnostics. See [error domains](docs/design/core.md#results-and-types)
+for the enum names and migration from the original single `ssc::errc`.
+
+## Inspect a certificate
+
+Link `ssc::x509_modules` for the module or `ssc::x509` for the header.
+
+```cpp
+#include <filesystem>
+import ssc.x509;
+
+int main()
+{
+    auto cert = ssc::x509::certificate_loader::load_file("server.pem");
+    if (!cert) return 1;
+    auto fingerprint = cert->fingerprint(ssc::crypto::hash_algorithm::sha256);
+    if (!fingerprint) return 2;
+    auto san = cert->get_extension<ssc::x509::subject_alternative_name>();
+    if (!san) return 3;  // Malformed or duplicate extension.
+    if (!*san) return 4; // Absent extension.
+    return (*san)->value.dns_names.empty() ? 5 : 0;
+}
+```
+
+Copies share an immutable native certificate. Metadata, extensions and PEM
+export return owning `ssc::result<T>` values on demand. Use `find_extension(oid)`
+or `get_extension<T>()` for one extension and `extensions()` for a snapshot
+of all entries. Loading does not
+check trust, verify signatures, install a certificate or import a key.
+See [certificate limits and ownership](docs/design/x509.md).
+
+`subject()` and `issuer()` return display strings; use `subject_name()` and
+`issuer_name()` for structured X.500 names. `serial_number()` returns
+uppercase hex, `serial_number_bytes()` includes the ASN.1 sign byte, and
+`normalized_serial_number()` returns the unsigned magnitude. `raw_data()`
+borrows DER from the certificate; `export_der()` makes an owning copy.
+
+## Inspect a certificate's public key
+
+```cpp
+import std;
+import ssc.x509;
+
+ssc::result<ssc::crypto::digest> public_key_pin(const ssc::x509::certificate& cert)
+{
+    auto key = cert.public_key();
+    if (!key) return std::unexpected(key.error());
+    return key->spki_fingerprint(ssc::crypto::hash_algorithm::sha256);
+}
+```
+
+The key outlives the certificate wrapper. `algorithm()` returns the subject
+key's dotted OID, not the issuer's signature algorithm. `key_size()` reports
+RSA or EC bits. `export_subject_public_key_info()` returns owning DER bytes;
+`export_subject_public_key_info_pem()` returns a `PUBLIC KEY` PEM result.
+The pin covers the full SubjectPublicKeyInfo (SPKI), including parameters.
+It stays the same across renewals that reuse the same SPKI. It does not
+establish trust.
+
+## Sign and verify a message
+
+```cpp
+import std;
+import ssc.crypto;
+
+ssc::result<bool> sign_and_verify(ssc::byte_view message)
+{
+    using namespace ssc::crypto;
+    constexpr auto scheme = signature_scheme::ecdsa_p256_sha256;
+    auto signer = private_key::generate_ec(ec_curve::nist_p256);
+    if (!signer) return std::unexpected(signer.error());
+    auto key = signer->public_key();
+    if (!key) return std::unexpected(key.error());
+    auto signature = signer->sign(scheme, message);
+    if (!signature) return std::unexpected(signature.error());
+    return key->verify(scheme, message, *signature);
+}
+```
+
+For RSA, use `private_key::generate_rsa(3072)` and
+`signature_scheme::rsa_pss_sha256` or `signature_scheme::rsa_pkcs1_sha256`.
+Both factories accept a provider context
+as the first argument. Private keys are move-only and ephemeral. Their public
+keys do not retain the private handle. Supply the original message, not a
+digest. Check the **contained boolean** after checking `result`: `false`
+means the signature did not verify. See [signature profiles](docs/design/crypto.md#signature-profiles).
+
+## Create a self-signed certificate
+
+```cpp
+import std;
+import ssc.x509;
+
+ssc::result<ssc::x509::certificate> make_server_identity()
+{
+    using namespace std::chrono;
+    using namespace ssc::x509;
+    auto key = ssc::crypto::private_key::generate_rsa(2048);
+    if (!key) return std::unexpected(key.error());
+    auto request = certificate_request::create("CN=service.example, O=SSC", *key,
+        ssc::crypto::signature_scheme::rsa_pkcs1_sha256);
+    if (!request) return std::unexpected(request.error());
+    subject_alternative_name names;
+    names.dns_names = {"service.example"};
+    if (auto result = request->add_extension(names, false); !result)
+        return std::unexpected(result.error());
+    if (auto result = request->add_extension(enhanced_key_usage{{"1.3.6.1.5.5.7.3.1"}}, false); !result)
+        return std::unexpected(result.error());
+    auto now = floor<seconds>(system_clock::now());
+    return request->create_self_signed(now - minutes{5}, now + days{30});
+}
+```
+
+The request retains the signer. Each call returns a new v3 certificate with
+a fresh serial and the matching key, without installing or trusting it.
+See [self-signing](docs/design/issuance.md) for EC, extensions and CA roots.
+
+## Load an existing PEM identity
+
+Use `certificate_loader::load_pem` for separate blocks or
+`certificate_loader::load_combined_pem` for one certificate and one
+unencrypted key in either order. SSC verifies that the key matches,
+keeps it ephemeral and disables private export by default.
+
+For files, `certificate_loader::load_pem_file("identity.pem")` reads a
+combined identity. `load_pem_file("server.crt", "server.prv")` reads two
+explicit PEM paths. SSC never guesses a companion filename. Use
+`load_encrypted_pem_file(cert_path, password, key_path)` for an encrypted
+key. Omit `key_path` or pass the same file twice for a combined identity.
+`source_path()` identifies
+the certificate file, not the private key. [File limits and discovery](docs/design/stores.md#directory-stores)
+also distinguish public directory snapshots from identity loads.
+
+```cpp
+import std;
+import ssc.x509;
+
+ssc::result<ssc::x509::certificate> load_identity(
+    std::string_view cert_pem, const ssc::secure_string& key_pem)
+{
+    return ssc::x509::certificate_loader::load_pem(cert_pem, key_pem.view());
+}
+
+ssc::result<ssc::x509::certificate> load_identity(const ssc::secure_string& combined)
+{
+    return ssc::x509::certificate_loader::load_combined_pem(combined.view());
+}
+```
+
+For a key alone use `private_key::import_from_pem(text)` or
+`private_key::import_unencrypted_der(format, bytes)` in `ssc::crypto`.
+Both accept PKCS#8, RSA PKCS#1 and EC SEC1. The caller owns the input and
+must protect it. SSC never prompts for a password or tries another format.
+For legacy writers, `export_unencrypted_pkcs8()` returns DER and
+`export_unencrypted_pkcs8_pem()` returns `PRIVATE KEY` PEM. Both return a
+wipe-on-destruction `secure_buffer` and require `key_export_policy::exportable`
+at generation or import. Do not log the output or copy it to ordinary strings.
+See [key formats and limits](docs/design/encoding.md#unencrypted-private-keys).
+
+## Exchange encrypted PKCS#8
+
+Use `certificate_loader::load_encrypted_pem(cert_pem, key_pem, password)`
+or `load_combined_encrypted_pem(text, password)` for a matching identity.
+For a key alone, pass the exact password bytes and choose the iteration
+count explicitly on export:
+
+```cpp
+import std;
+import ssc.crypto;
+
+ssc::result<ssc::secure_buffer> protect_key(
+    const ssc::crypto::private_key& exportable_key, const ssc::secure_string& password)
+{
+    auto bytes = std::as_bytes(std::span(password.view()));
+    return exportable_key.export_encrypted_pkcs8_pem(bytes, 600'000);
+}
+```
+
+`private_key::import_from_encrypted_pem(text, password)` defaults to a
+non-exportable key. The [encrypted PKCS#8 profile](docs/design/encoding.md#encrypted-pkcs8)
+uses PBKDF2-HMAC-SHA256 and AES-256-CBC. Protect the file's integrity separately:
+CBC encryption does not authenticate it.
+
+## Attach a matching private key
+
+After an issuer returns a certificate for an SSC-generated public key, attach
+the original private key on the same provider:
+
+```cpp
+import std;
+import ssc.x509;
+
+ssc::result<ssc::x509::certificate> bind_identity(
+    ssc::byte_view issued_der, const ssc::crypto::private_key& signer,
+    const ssc::provider_context& ctx)
+{
+    auto cert = ssc::x509::certificate_loader::load(ctx, issued_der);
+    if (!cert) return std::unexpected(cert.error());
+    return cert->copy_with_private_key(signer);
+}
+```
+
+The source certificate is unchanged. The returned certificate and its
+`get_private_key()` result each retain the signer independently. Memory stores
+preserve the association; DER, PEM and PKCS#7 exports contain public data only.
+On Windows, `has_private_key()` detects a native association without opening
+the key. `get_private_key()` can acquire an existing NCrypt signer silently,
+without private export. A property alone does not guarantee access. Legacy
+CryptoAPI keys are not supported. See [key ownership](docs/design/keys.md#windows-store-signers).
+
+## Collections and memory stores
+
+Use `certificate_collection` directly for an ordered list of certificates.
+Construct it with the default provider or pass a `provider_context`. `add`
+returns the insertion index and allows duplicates. `remove` removes the first
+exact DER match. `add_range`, `remove_range`, `contains`, `clear` and the
+typed searches work on standalone collections and store snapshots alike.
+
+A memory store rejects duplicates. Editing a collection returned by
+`certificates()` does not change the store.
+
+```cpp
+import std;
+import ssc.x509;
+
+namespace x509 = ssc::x509;
+
+ssc::result<x509::certificate_collection> find_server(const x509::certificate& cert)
+{
+    auto ctx = ssc::provider_context::create(cert.selected_provider());
+    if (!ctx) return std::unexpected(ctx.error());
+    auto store = x509::certificate_store::open_memory(*ctx);
+    if (!store) return std::unexpected(store.error());
+    if (auto added = store->add(cert); !added) return std::unexpected(added.error());
+    auto snapshot = store->certificates();
+    if (!snapshot) return std::unexpected(snapshot.error());
+    return snapshot->find(x509::by_dns_san{"server.example.org"});
+}
+```
+
+Matches outlive the store. Search returns all matches in insertion order,
+including an empty collection for no matches. DNS search compares literal
+SAN entries; it does not validate a hostname or establish trust. See
+[stores and search](docs/design/stores.md) for other filters and `find_by_thumbprint`.
+
+## Exchange public certificate collections
+
+```cpp
+import std;
+import ssc.x509;
+
+ssc::result<ssc::bytes> pem_to_pkcs7(std::string_view pem)
+{
+    ssc::x509::certificate_collection certs;
+    if (auto status = certs.import_from_pem(pem); !status)
+        return std::unexpected(status.error());
+    return certs.export_pkcs7();
+}
+```
+
+Like .NET, `import_from_pem` appends recognized `CERTIFICATE` blocks in
+order, ignores unrelated text and labels, and leaves the collection unchanged
+on error. No recognized blocks means no additions. Use `certificate_loader::load`
+when you need exactly one certificate instead.
+
+`load_pem_bundle` and `load_pkcs7` return new collections from bytes.
+`export_certificate_pems` writes an ordered PEM bundle; `export_pkcs7` and
+`export_pkcs7_pem` write a certificates-only collection with the certificate
+set in canonical DER order, not a signed message.
+See [collection formats and limits](docs/design/encoding.md#public-collections).
+
+## Read a certificate directory
+
+```cpp
+import std;
+import ssc.x509;
+
+namespace x509 = ssc::x509;
+
+ssc::result<x509::certificate_collection> read_directory(const std::filesystem::path& path)
+{
+    auto store = x509::certificate_store::open_directory(path);
+    if (!store) return std::unexpected(store.error());
+    return store->certificates();
+}
+```
+
+Both providers rescan the directory on each `certificates()` call. Each
+`.pem`, `.crt`, `.cer` or `.der` file can contain a single DER certificate
+or a PEM bundle. SSC reads the public certificates in a combined PEM file
+without importing its key. File aliases are processed once per snapshot.
+The scan is read-only and nonrecursive. **File symlinks can point outside
+the directory**, so use a directory whose contents you control. See
+[directory stores](docs/design/stores.md#directory-stores) for limits and error handling.
+
+## Open a Windows certificate store
+
+```cpp
+import std;
+import ssc.x509;
+
+namespace x509 = ssc::x509;
+
+ssc::result<x509::certificate_collection> personal_certificates()
+{
+    auto store = x509::certificate_store::open(
+        x509::store_name::my, x509::store_location::current_user);
+    if (!store) return std::unexpected(store.error());
+    return store->certificates();
+}
+```
+
+The Windows-native provider opens existing `My`, `Root` and `CA` stores at
+`current_user` or `local_machine`. Access is read-only unless you explicitly
+request `open_mode::read_write` for `My`. Snapshots follow Windows enumeration
+order and outlive the store. OpenSSL returns `ssc::errc::not_supported` rather
+than switching providers. See the [optional .NET store comparison](docs/design/interop.md#windows-system-stores).
+
+## Windows development
+
+The Windows-native backend requires Windows 10 or Windows Server 2016 or
+newer. Use an x64 Visual Studio developer shell with MSVC, CMake 3.30+ and Ninja
+1.11+. `windows-dev` enables CNG and system OpenSSL (3 or newer). Use
+`windows-cng` for a build without OpenSSL or `windows-openssl` for OpenSSL
+only. Ensure the OpenSSL runtime DLL is visible to the loader.
+
+```powershell
+cmake --preset windows-dev
+cmake --build build\windows-dev --parallel 2
+ctest --test-dir build\windows-dev --output-on-failure --no-tests=error
+cmake --install build\windows-dev --prefix "$PWD\build\install"
+```
+
+On Linux use the `linux-dev` preset with Clang, matching `clang-scan-deps`,
+libc++ and the system OpenSSL development package. The test configuration
+uses Clang/libc++ 20 with CMake 3.31 or newer. Replace the build directory
+above with `build/linux-dev`.
+
+Presets enable the bext-ut tests. All unit tests use `import boost.ut;`.
+Only test builds fetch the pinned
+dependency when neither `Boost::ut_module` nor `Boost::ut` is supplied.
+For offline builds point `FETCHCONTENT_SOURCE_DIR_UT` at a local checkout.
+Without a preset, tests are off by default.
+
+## Check against .NET
+
+With tests enabled and the .NET 11 SDK installed, run the optional
+[comparison target](docs/design/interop.md) from an x64 developer shell:
+
+```powershell
+cmake --build build\windows-dev --target ssc_dotnet_check --parallel 2
+```
+
+It compares the public fixtures with each enabled provider. Neither .NET
+nor the checker is needed to build, install or consume SSC.
+
+## Building the implementation
+
+SSC always builds with C++23 modules. Core, crypto and X.509 import `std`
+and their public APIs internally. [Internal modules](docs/design/modules.md#private-implementation-units)
+own the shared key types, PEM and DER codecs, file access and provider
+contracts. Only public SSC headers are installed. Building SSC requires
+CMake 3.30+, Ninja and a C++23 toolchain with `import std;` support.
+Configuration fails if that support is missing. When using `add_subdirectory`,
+enable [standard module discovery](cmake/ImportStd.cmake) before the parent's
+first C++ `project()` call, even if the parent uses SSC through headers.
+
+The public interfaces wrap the same headers used by non-module consumers.
+Neither installed consumption path below requires `import std;` or private
+modules.
+
+## Consume the installed package
+
+Pass `-DCMAKE_PREFIX_PATH=<install-prefix>` to CMake. For an application
+using `#include <ssc/crypto.hpp>`, link the ordinary compiled target.
+No module scanner or `import std;` support is required in the application:
+
+```cmake
+find_package(ssc CONFIG REQUIRED)
+target_link_libraries(app PRIVATE ssc::crypto)
+set_property(TARGET app PROPERTY CXX_SCAN_FOR_MODULES OFF)
+```
+
+For a module consumer:
+
+```cmake
+find_package(ssc CONFIG REQUIRED COMPONENTS modules)
+target_link_libraries(app PRIVATE ssc::crypto_modules)
+set_property(TARGET app PROPERTY CXX_SCAN_FOR_MODULES ON)
+```
+
+```cpp
+#include <span>
+#include <string_view>
+import ssc.crypto;
+
+int main()
+{
+    auto ctx = ssc::provider_context::create();
+    if (!ctx) return 1;
+    auto data = std::as_bytes(std::span(std::string_view{"abc"}));
+    auto digest = ssc::crypto::hash(*ctx, ssc::crypto::hash_algorithm::sha256, data);
+    return digest ? 0 : 2;
+}
+```
+
+For headers, replace the import with `#include <ssc/crypto.hpp>`. Both
+styles use the same compiled library and require a compatible compiler ABI,
+standard library and runtime. The same targets are available through
+`add_subdirectory`. See [consumer tests](tests/consumer).
+
+`provider_context::create()` prefers CNG when built, otherwise OpenSSL.
+Pass `ssc::provider::openssl` or `ssc::provider::cng` to request a specific
+backend. Unsupported selections return `ssc::errc::not_supported`; native
+algorithm resources are acquired when starting an operation. No fallback
+occurs. `hasher::finish()` consumes the stream. `finish_and_reset()` returns
+the digest and starts a new message with the same provider and algorithm.

@@ -1,0 +1,200 @@
+# Interoperability test plan
+
+[Design index](README.md) | [API parity](api-parity.md) | [OpenSF migration](opensf.md)
+
+Compatibility means agreeing on encoded data and explicit policy outcomes.
+It does not require identical display strings, provider errors, store layouts
+or chain choices when multiple paths are valid.
+See [intentional differences](api-parity.md#intentional-differences) before
+treating a different result as a regression.
+
+Run the [provider parity cases](provider-parity.md) on each applicable
+configuration. Keep the [module profile](modules.md) checks separate from
+cryptographic conformance: a header consumer does not validate BMI compatibility.
+
+## .NET 11 certificate checker
+
+Configure SSC with `SSC_BUILD_TESTS=ON`. The optional target runs
+[Check.cs](../../tests/dotnet/Check.cs) with the .NET 11 SDK and builds a
+[native probe](../../tests/dotnet/Inspect.cpp) linked only to SSC. From
+the SSC root in a Visual Studio developer shell:
+
+```powershell
+cmake --build build\windows-dev --target ssc_dotnet_check --parallel 2
+```
+
+The checker first generates disposable RSA-2048 and P-256 keys in .NET and
+each enabled SSC provider. .NET uses `CopyWithPrivateKey` and signs through
+the recovered key. SSC verifies that signature using the public certificate.
+.NET then issues a new certificate for SSC's SPKI and checks its round trip.
+SSC attaches the matching subject key, drops the original key wrapper and
+signs through `get_private_key()`. .NET verifies with the issued certificate.
+Both directions sign a binary message with an embedded
+NUL and reject a different message. For the key interchange check, .NET
+sends only its disposable test keys over the local child's redirected stdin
+as PKCS#8 with embedded whitespace, RSA PKCS#1 or EC SEC1 PEM, and combined
+certificate/key PEM. .NET `CreateFromPem` and SSC `load_combined_pem` read the
+same combined input, certificate first for RSA and key first for EC. SSC checks
+association, signing and denial of private re-export. The same exchange
+uses .NET encrypted PKCS#8 PEM and SSC encrypted DER, matching the restored
+SPKI in .NET. RSA exercises embedded NUL password bytes; P-256 uses an
+explicit empty password and covers Windows CNG's signing KeyUsage attribute.
+Do not use production
+keys or log the pipe contents. The [signature profiles](crypto.md#signature-profiles) explicitly
+select RSA-PSS, RSA PKCS#1 and DER ECDSA rather than platform defaults.
+
+For each profile the checker also loads an SSC self-signed certificate and
+compares it with .NET `CertificateRequest.CreateSelfSigned` using the same
+key, subject, validity and extensions. It checks the subject, issuer, SPKI,
+extension OIDs, criticality and raw values, positive serial, inner and outer
+signature algorithms, and verifies the signature over the original signed
+bytes. This is not a chain trust decision.
+
+The checker then reads the public fixtures and compares every enabled provider
+with `X509CertificateLoader`. [Empty subject](../../tests/empty-subject.pem)
+and [personal name](../../tests/personal-name.pem) exercise subject and issuer
+`SimpleName` fallbacks, repeated domain components, and `SN`/`G` labels.
+The checker also compares
+DER and PEM, SHA-256, padded serials, versions, signature OIDs, display
+names, UTC instants, raw extensions, criticality and typed extension
+fields. It compares the public key OID, RSA or EC bit length, SPKI DER from
+`PublicKey.ExportSubjectPublicKeyInfo()`, the corresponding `PUBLIC KEY` PEM
+and SHA-256 SPKI pin. For each certificate it also searches the set of distinct inputs by
+SHA-256 and legacy SHA-1 thumbprints, serial number and validity at both endpoints.
+The legacy identifier is also compared directly with `.Thumbprint`. It compares
+sorted SHA-256 IDs, not just match counts. A separate collection check compares
+the index of an appended duplicate, the ordered IDs after removing its first
+occurrence and the remaining count after range removal.
+The checker sends .NET-generated PEM and PKCS#7 collections to SSC over
+standard input, including unrelated text, invalid Base64, Unicode boundary
+cases and a duplicate in the PEM case. It compares ordered PEM output
+byte-for-byte and verifies rollback after a valid block followed by invalid
+certificate DER. Before importing SSC's PKCS#7 DER and PEM back into .NET
+and comparing sorted SHA-256 IDs, `AsnReader` checks DER `SET OF` ordering.
+Ordinary .NET collection import alone would not detect an unsorted set.
+Any missing, unexpected or differing field fails the command.
+Text fields are compared as UTF-8 hex so separators and line endings survive
+the line-oriented probe protocol. Display names can vary by OS and locale;
+the reference CI job runs on Windows with both providers.
+
+To compare another public certificate after building the probe:
+
+```powershell
+dotnet run --file tests\dotnet\Check.cs -- build\windows-dev\tests\ssc_dotnet_probe.exe server.pem
+```
+
+Use single public certificates only. No caller-supplied private keys,
+system stores or trust decisions are involved. The checker normalizes .NET local validity dates
+to UTC and requests SHA-256 explicitly. The native [strict framing tests](../../tests/X509.Test.cpp)
+intentionally reject trailing data and multiple objects even where the
+platform .NET loader accepts them.
+
+## Windows system stores
+
+Run this separate, opt-in comparison with the Windows-native provider
+enabled, after building the probe:
+
+```powershell
+dotnet run --file tests\dotnet\Check.cs -- build\windows-dev\tests\ssc_dotnet_probe.exe --windows-stores
+```
+
+SSC and .NET open existing `Root` and `CA` stores read-only for CurrentUser
+and LocalMachine. The check compares counts, a digest of the sorted SHA-256
+thumbprints (including duplicates) and the number of matches for the first
+sorted thumbprint in each nonempty store. No individual certificates or
+thumbprints are printed. The stores can change between reads, so this is
+not part of the deterministic fixture suite. The [mutation tests](../../tests/WindowsStore.Test.cpp)
+use a private Crypt32 collection backed by memory, never a real personal
+or trust store.
+
+## Implementation references
+
+Compared against `dotnet/runtime` v11.0.1:
+
+- [PEM block selection](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/PemEncoding.cs)
+  is separate from certificate decoding. SSC follows the collection behavior
+  without relaxing its single-certificate loader. PKCS#7 export uses
+  [OpenSSL partial SignedData](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/native/libs/System.Security.Cryptography.Native/pal_pkcs7.c)
+  or [Crypt32 CertSaveStore](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/StorePal.Windows.Export.cs).
+  Native bulk decoders `d2i_PKCS7` and `CryptQueryObject` also accept
+  SignedData with a payload. SSC checks the certificates-only envelope and
+  applies each member's limits before calling its native X.509 decoder.
+- [OpenSslCachedSystemStoreProvider](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslCachedSystemStoreProvider.cs)
+  uses `stat` to follow links to regular files and deduplicates certificates.
+  SSC also follows file links and loads multiple public certificates from
+  PEM bundles. Its [directory stores](stores.md#directory-stores) select
+  specific suffixes, do not assign trust or load user-store PFX files, and
+  report candidate failures rather than silently returning an incomplete set.
+- [X509Store](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/X509Store.cs)
+  returns a fresh certificate collection. Unlike the [.NET Windows store](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/StorePal.Windows.cs),
+  SSC's memory store rejects duplicate DER rather than replacing an entry,
+  and reports absent removals.
+- Like [.NET's Windows store opener](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/StorePal.Windows.Import.cs),
+  SSC uses `CERT_STORE_PROV_SYSTEM_W` and `CERT_STORE_CTRL_AUTO_RESYNC`.
+  SSC always requests existing stores and reports refresh setup failures.
+- [FindByThumbprint](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/X509Certificate2Collection.cs)
+  hashes each certificate's DER with the requested algorithm. Like the
+  [managed finder](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/ManagedCertificateFinder.cs),
+  SSC compares unsigned serials and includes both validity endpoints.
+  SSC uses serial bytes instead of interpreting text as both hex and decimal,
+  and compares encoded distinguished names instead of display strings.
+- [Windows one-shot hashing](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/HashProviderDispenser.Windows.cs#L120)
+  uses pseudo-handles when available. [Incremental CNG](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/HashProviderCng.cs#L38)
+  uses cached algorithm handles and reusable hash objects. SSC can use
+  pseudo-handles for both because it requires modern Windows.
+- [Unix hashing](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/native/libs/System.Security.Cryptography.Native/pal_evp.c#L85)
+  reinitializes the digest context. Its one-shot helper creates a temporary
+  context; SSC uses OpenSSL 3's `EVP_Q_digest` directly.
+- [Windows certificate loading](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/X509CertificateLoader.Windows.cs#L13)
+  pins a span for `CryptQueryObject`. SSC instead checks single-object framing
+  and passes the DER span to `CertCreateCertificateContext`, which owns its
+  copy. Like the [.NET OpenSSL reader](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslX509CertificateReader.cs#L530),
+  SSC can retrieve an individual extension without materializing the collection.
+- [Windows names](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/CertificatePal.Windows.cs#L399)
+  use `CertGetNameString`. [Unix names](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/native/libs/System.Security.Cryptography.Native/openssl.c#L449)
+  use OpenSSL name entries, native UTF-8 conversion and alternative names.
+  SSC checks for duplicate or malformed alternative names before querying
+  individual DN attributes. Shared display formatting preserves multi-valued
+  RDN order across providers.
+
+## Test configurations
+
+| Job | Configuration | Required evidence |
+| --- | --- | --- |
+| Native SSC | OpenSSL on Linux and Windows, Windows-native CNG, Windows dual-provider | Run the same [bext-ut cases through CTest](cmake.md); unsupported capabilities fail explicitly. No .NET or OpenSF checkout required. |
+| Installed consumer | Clean prefix, headers, named modules and mixed translation units | Same objects can cross translation units. Also test headers with scanning off and no `modules` component requested. |
+| .NET exchange | SSC writes, .NET reads; .NET writes, SSC reads | Record runtime, OS, provider, profile and fixture ID for each direction. |
+| OpenSF adapter | Existing and adapted implementations with equivalent isolated inputs | Compare observable behavior, including errors, selection and ordering. |
+
+Generate disposable test keys and an isolated root, intermediate, two leaf
+renewals and an unrelated issuer. Use a fixed verification time, explicit
+trust anchors, pinned algorithms and offline evidence. Keep private material
+out of source control and logs. Never install test roots into system trust.
+
+## Shared cases
+
+| Area | Compare or assert |
+| --- | --- |
+| DER, PEM and SPKI | Original certificate DER, SHA-256 fingerprint, SPKI, serial and typed extensions. Include non-ASCII names, IPv6 and long serials. |
+| Collection and PFX | Compare certificate sets for PKCS#7, order for PEM, and matching public keys for PFX. Exercise multiple identities, wrong passwords and import limits. |
+| Key interchange | Read a legacy `.prv` and combined PEM. Test all [plain key formats](encoding.md), encrypted imports, no prompts and policy-gated export. |
+| Signing and issuance | Cross-verify CSR and certificate signatures, SANs, EKU and constraints. Reject altered bytes and an unapproved CA request. |
+| Chains and identities | Compare trust, failure categories and depth with the same roots and purpose. Exercise hostname mismatch, overlapping issuer pins and an expired intermediate. |
+| CRLs and OCSP | Exchange signed CRLs with .NET's builder. Use an isolated responder for online cases. Test SSC's supplied-only mode separately; .NET exposes no equivalent CRL collection on `X509ChainPolicy`. |
+| Native TLS | Exercise [client and server bindings](native-interop.md), lifetime across rotation, wrong-provider rejection and explicit Schannel key persistence requirements. |
+| CMS | Decrypt in both directions, verify attached and detached signatures, and compare recovered binary content including nulls and line endings. |
+| OpenSF | Compare `My` resolution, primary/secondary ordering, key access, expiry warnings and legacy UTF-16/Base64 values. Verify failed refresh retains the previous usable identity. |
+
+Do not compare randomized ciphertext, PFX bytes or signature bytes for
+equality. For byte-dependent legacy consumers, compare the actual downstream
+result before switching paths. Run mismatched-provider and unavailable-backend
+cases without falling back. Keep system-trust smoke tests separate from the
+deterministic fixture suite.
+
+## Recording support
+
+For each [parity entry](api-parity.md), record the passing test and provider
+matrix before marking it supported. An intentional difference needs an
+explicit expected result, not a skipped assertion. For example, use .NET's
+`allowCommonName: false` for portable hostname comparisons, then separately
+test the legacy opt-in.

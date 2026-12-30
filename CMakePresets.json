@@ -1,0 +1,37 @@
+{
+  "version": 8,
+  "configurePresets": [
+    {
+      "name": "dev",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "SSC_BUILD_TESTS": "ON"
+      }
+    },
+    {
+      "name": "windows-dev",
+      "inherits": "dev",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" },
+      "cacheVariables": { "SSC_ENABLE_OPENSSL": "ON", "SSC_ENABLE_CNG": "ON" }
+    },
+    {
+      "name": "windows-cng",
+      "inherits": "windows-dev",
+      "cacheVariables": { "SSC_ENABLE_OPENSSL": "OFF" }
+    },
+    {
+      "name": "windows-openssl",
+      "inherits": "windows-dev",
+      "cacheVariables": { "SSC_ENABLE_CNG": "OFF" }
+    },
+    {
+      "name": "linux-dev",
+      "inherits": "dev",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" },
+      "cacheVariables": { "CMAKE_CXX_COMPILER": "clang++", "CMAKE_CXX_FLAGS": "-stdlib=libc++" }
+    }
+  ]
+}
