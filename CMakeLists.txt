@@ -48,14 +48,35 @@ foreach(component IN ITEMS core crypto x509)
         BASE_DIRS include FILES include/ssc/${component}.hpp)
 endforeach()
 
-target_sources(ssc_core PRIVATE src/core.cpp)
+target_sources(ssc_core PRIVATE src/core/core.cpp)
 if(WIN32)
     target_link_libraries(ssc_core PRIVATE bcrypt)
 endif()
 
-target_sources(ssc_crypto PRIVATE src/crypto.cpp src/keys.cpp src/key_encoding.cpp)
+target_sources(ssc_crypto PRIVATE
+    src/encoding/base64.cpp
+    src/crypto/provider.cpp
+    src/crypto/hash.cpp
+    src/crypto/public_key.cpp
+    src/crypto/private_key.cpp
+    src/crypto/key_encoding.cpp
+    src/crypto/encrypted_pkcs8.cpp)
 target_link_libraries(ssc_crypto PUBLIC ssc::core)
-target_sources(ssc_x509 PRIVATE src/x509.cpp src/der.cpp src/extensions.cpp src/issuance.cpp src/stores.cpp)
+target_sources(ssc_x509 PRIVATE
+    src/x509/certificate.cpp
+    src/x509/certificate_keys.cpp
+    src/x509/certificate_loader.cpp
+    src/x509/identity_loader.cpp
+    src/x509/certificate_request.cpp
+    src/x509/der.cpp
+    src/x509/distinguished_name.cpp
+    src/x509/extensions.cpp
+    src/x509/pem_bundle.cpp
+    src/x509/pkcs7.cpp
+    src/x509/collection.cpp
+    src/x509/search.cpp
+    src/x509/store.cpp
+    src/x509/directory_store.cpp)
 target_link_libraries(ssc_x509 PUBLIC ssc::crypto)
 
 include(cmake/sscModules.cmake)
@@ -69,28 +90,53 @@ foreach(component IN ITEMS core crypto x509)
     target_link_libraries(ssc_${component} PRIVATE "$<BUILD_LOCAL_INTERFACE:ssc_${component}_internal>")
 endforeach()
 target_sources(ssc_core_internal PUBLIC FILE_SET CXX_MODULES
-    BASE_DIRS src FILES src/random.cppm)
+    BASE_DIRS src FILES src/core/random.cppm)
 target_sources(ssc_crypto_internal PUBLIC FILE_SET CXX_MODULES
-    BASE_DIRS src FILES src/backend.cppm src/key_types.cppm src/pem.cppm src/der_reader.cppm)
+    BASE_DIRS src FILES
+    src/encoding/der.cppm
+    src/encoding/base64.cppm
+    src/encoding/pem.cppm
+    src/crypto/key_types.cppm
+    src/crypto/key_formats.cppm)
+target_sources(ssc_crypto PRIVATE FILE_SET CXX_MODULES
+    BASE_DIRS src FILES src/crypto/hash.cppm)
 target_sources(ssc_x509_internal PUBLIC FILE_SET CXX_MODULES
-    BASE_DIRS src FILES src/x509_backend.cppm)
+    BASE_DIRS src FILES src/x509/types.cppm src/x509/backend.cppm)
 target_link_libraries(ssc_x509_internal PUBLIC ssc_crypto_internal)
 target_sources(ssc_x509 PRIVATE FILE_SET CXX_MODULES
-    BASE_DIRS src FILES src/der.cppm src/certificate_file.cppm)
+    BASE_DIRS src FILES
+    src/x509/der.cppm
+    src/x509/file.cppm
+    src/x509/input.cppm
+    src/x509/name_match.cppm)
 
 if(SSC_ENABLE_CNG)
-    target_sources(ssc_crypto PRIVATE src/windows/cng.cpp src/windows/keys.cpp)
-    target_sources(ssc_x509 PRIVATE src/windows/crypt32.cpp src/windows/issuance.cpp)
-    set_property(TARGET ssc_crypto ssc_crypto_internal ssc_x509_internal APPEND PROPERTY COMPILE_DEFINITIONS SSC_ENABLE_CNG)
+    target_sources(ssc_crypto_internal PUBLIC FILE_SET CXX_MODULES FILES src/windows/cng_keys.cppm)
+    target_sources(ssc_crypto PRIVATE FILE_SET CXX_MODULES FILES src/windows/crypt32_base64.cppm)
+    target_sources(ssc_crypto PRIVATE
+        src/windows/cng_hash.cpp
+        src/windows/bcrypt_keys.cpp
+        src/windows/ncrypt_keys.cpp
+        src/windows/cng_key_encoding.cpp)
+    target_sources(ssc_x509 PRIVATE
+        src/windows/crypt32_certificate.cpp src/windows/crypt32_issuance.cpp src/windows/crypt32_store.cpp
+        PRIVATE FILE_SET CXX_MODULES FILES
+        src/windows/crypt32_names.cppm src/windows/crypt32_certificate.cppm src/windows/crypt32_extensions.cppm)
+    set_property(TARGET ssc_crypto ssc_x509_internal APPEND PROPERTY COMPILE_DEFINITIONS SSC_ENABLE_CNG)
     target_link_libraries(ssc_crypto PRIVATE bcrypt crypt32 ncrypt)
     target_link_libraries(ssc_x509 PRIVATE crypt32)
 endif()
 if(SSC_ENABLE_OPENSSL)
     find_package(OpenSSL 3 MODULE REQUIRED COMPONENTS Crypto)
     include(cmake/CheckOpenSSL.cmake)
-    target_sources(ssc_crypto PRIVATE src/openssl/evp.cpp src/openssl/keys.cpp)
-    target_sources(ssc_x509 PRIVATE src/openssl/x509.cpp src/openssl/issuance.cpp)
-    set_property(TARGET ssc_crypto ssc_crypto_internal ssc_x509_internal APPEND PROPERTY COMPILE_DEFINITIONS SSC_ENABLE_OPENSSL)
+    target_sources(ssc_crypto_internal PUBLIC FILE_SET CXX_MODULES FILES src/openssl/openssl_keys.cppm)
+    target_sources(ssc_crypto PRIVATE FILE_SET CXX_MODULES FILES src/openssl/openssl_base64.cppm)
+    target_sources(ssc_crypto PRIVATE
+        src/openssl/openssl_hash.cpp src/openssl/openssl_keys.cpp src/openssl/openssl_key_encoding.cpp)
+    target_sources(ssc_x509 PRIVATE
+        src/openssl/openssl_certificate.cpp src/openssl/openssl_issuance.cpp src/openssl/openssl_store.cpp
+        PRIVATE FILE_SET CXX_MODULES FILES src/openssl/openssl_names.cppm src/openssl/openssl_extensions.cppm)
+    set_property(TARGET ssc_crypto ssc_x509_internal APPEND PROPERTY COMPILE_DEFINITIONS SSC_ENABLE_OPENSSL)
     target_link_libraries(ssc_crypto_internal PRIVATE OpenSSL::Crypto)
     target_link_libraries(ssc_crypto PRIVATE OpenSSL::Crypto)
     target_link_libraries(ssc_x509 PRIVATE OpenSSL::Crypto)

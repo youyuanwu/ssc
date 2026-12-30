@@ -73,8 +73,10 @@ Header consumers link `ssc::x509` directly without the `modules` package
 component. See [CMake consumption](cmake.md) for complete examples, including
 the Git submodule path.
 
-Keep interfaces in `modules/`, headers in `include/ssc/`, shared logic in
-`src/` and native resources private in `src/openssl/` and `src/windows/`.
+Keep public interfaces in `modules/` and headers in `include/ssc/`.
+[Internal modules](modules.md#private-implementation-units) separate `src/core/`,
+`src/encoding/`, `src/crypto/` and `src/x509/` from the native providers in
+`src/openssl/` and `src/windows/`.
 Use system OpenSSL 3 on Linux and Windows. Windows also supports a native backend
 using CNG and Windows certificate APIs. [Provider contexts](providers.md)
 let a Windows process use both backends without changing global state.

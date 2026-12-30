@@ -9,7 +9,7 @@ OpenSSL so a Windows-native build does not acquire an OpenSSL dependency.
 
 ## Single public certificate
 
-Single-certificate and directory loads share a [bounded binary stream reader](../../src/certificate_file.cppm).
+Single-certificate and directory loads share a [bounded binary stream reader](../../src/x509/file.cppm).
 It measures the opened `std::ifstream` before allocation and rejects short
 reads or extra bytes. Directory files use `secure_buffer` because a bundle
 may also contain private material. The single-certificate loader checks for
@@ -18,9 +18,9 @@ element limits before native X.509 decoding.
 The selected backend decodes Base64 separately so the same checks apply to
 PEM input and fingerprints always cover the exact input DER.
 
-- [OpenSSL](../../src/openssl/x509.cpp) uses [EVP_DecodeUpdate and EVP_DecodeFinal](../../src/openssl/keys.cpp), `d2i_X509`,
+- [OpenSSL](../../src/openssl/openssl_certificate.cpp) uses [EVP_DecodeUpdate and EVP_DecodeFinal](../../src/openssl/openssl_base64.cppm), `d2i_X509`,
   native name and time accessors, and typed extension decoders.
-- [Windows](../../src/windows/crypt32.cpp) uses [CryptStringToBinaryA](../../src/windows/keys.cpp),
+- [Windows](../../src/windows/crypt32_certificate.cpp) uses [CryptStringToBinaryA](../../src/windows/crypt32_base64.cppm),
   `CertCreateCertificateContext`, `CERT_INFO` and `CryptDecodeObjectEx`.
 
 SSC checks the Base64 alphabet, padding placement and unused bits without
