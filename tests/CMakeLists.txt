@@ -61,7 +61,7 @@ add_test(NAME ssc.cms COMMAND ssc_cms_test WORKING_DIRECTORY "${CMAKE_CURRENT_SO
 
 if(SSC_ENABLE_CNG)
     add_executable(ssc_windows_store_test WindowsStore.Test.cpp)
-    target_link_libraries(ssc_windows_store_test PRIVATE ssc_test_identity ssc_cms_internal ssc::cms_modules ${ssc_ut} crypt32)
+    target_link_libraries(ssc_windows_store_test PRIVATE ssc_test_identity ssc_x509_internal ssc::cms_modules ${ssc_ut} crypt32)
     add_test(NAME ssc.windows_store COMMAND ssc_windows_store_test WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 endif()
 

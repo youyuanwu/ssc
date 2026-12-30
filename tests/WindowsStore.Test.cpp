@@ -8,7 +8,6 @@
 
 import std;
 import ssc.cms;
-import ssc.cms.backend;
 import ssc.x509.backend;
 import ssc.tests.identity;
 import boost.ut;
@@ -157,10 +156,11 @@ int main()
     "cms_windows_writer_preserves_pss_parameters_in_signer_info"_test = [] {
         auto ctx = provider_context::create(provider::cng).value();
         auto signer = native_identity(ctx, native_algorithm::rsa, false, NCRYPT_ALLOW_SIGNING_FLAG);
-        auto key = signer.get_private_key().value();
         auto data = std::as_bytes(std::span("SSC test"));
-        auto message = cms::detail::windows_sign(data, signer, key, cms::signature_mode::attached,
-            crypto::signature_scheme::rsa_pss_sha256).value();
+        auto message = cms::sign(data, signer, cms::signature_mode::attached, crypto::signature_scheme::rsa_pss_sha256).value();
+        auto checked = cms::check_signature(ctx, message).value();
+        expect(checked.signature_valid && checked.scheme == crypto::signature_scheme::rsa_pss_sha256);
+        expect(std::ranges::equal(checked.content, data));
         std::unique_ptr<void, decltype(&CryptMsgClose)> decoded(CryptMsgOpenToDecode(
             X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, 0, 0, 0, nullptr, nullptr), CryptMsgClose);
         expect(decoded && CryptMsgUpdate(decoded.get(), reinterpret_cast<const BYTE*>(message.data()),
@@ -173,12 +173,8 @@ int main()
         expect(algorithm.pszObjId != nullptr) << fatal;
         auto params = std::as_bytes(std::span(algorithm.Parameters.pbData, algorithm.Parameters.cbData));
         auto expected = x509_detail::windows_pss_parameters().value();
-        auto checked = cms::check_signature(ctx, message);
-        if (std::string_view(algorithm.pszObjId) != szOID_RSA_SSA_PSS || !std::ranges::equal(params, expected) ||
-            !checked || !checked->signature_valid) {
-            throw std::runtime_error(std::format("SignerInfo {} parameters {}, expected {}", algorithm.pszObjId,
-                crypto::to_hex(params), crypto::to_hex(expected)));
-        }
+        expect(std::string_view(algorithm.pszObjId) == szOID_RSA_SSA_PSS);
+        expect(std::ranges::equal(params, expected));
     };
 
     "cms_signs_with_nonexportable_ncrypt_and_compares_crypt32_signatures"_test = [] {
@@ -190,15 +186,18 @@ int main()
         auto request = certificate_request::create("CN=SSC native signer", key, crypto::signature_scheme::rsa_pss_sha256).value();
         using namespace std::chrono;
         auto signer = request.create_self_signed(sys_days{year{2025}/January/1}, sys_days{year{2030}/January/1}).value();
-        auto message = cms::sign(data, signer, cms::signature_mode::attached, crypto::signature_scheme::rsa_pss_sha256).value();
+        // Compare both directions using the RSA padding CryptSignMessage emits for SHA-256.
+        auto message = cms::sign(data, signer, cms::signature_mode::attached, crypto::signature_scheme::rsa_pkcs1_sha256).value();
         expect(cms::check_signature(ctx, message).value().signature_valid);
         CRYPT_VERIFY_MESSAGE_PARA reader{};
         reader.cbSize = sizeof(reader);
         reader.dwMsgAndCertEncodingType = X509_ASN_ENCODING | PKCS_7_ASN_ENCODING;
         bytes recovered(data.size());
         DWORD size = static_cast<DWORD>(recovered.size());
-        expect(CryptVerifyMessageSignature(&reader, 0, reinterpret_cast<const BYTE*>(message.data()),
-            static_cast<DWORD>(message.size()), reinterpret_cast<BYTE*>(recovered.data()), &size, nullptr) != 0) << fatal;
+        if (!CryptVerifyMessageSignature(&reader, 0, reinterpret_cast<const BYTE*>(message.data()),
+            static_cast<DWORD>(message.size()), reinterpret_cast<BYTE*>(recovered.data()), &size, nullptr)) {
+            throw std::system_error(GetLastError(), std::system_category(), "CryptVerifyMessageSignature");
+        }
         expect(std::ranges::equal(recovered, data));
 
         auto target = x509_detail::windows_handle(cert);
@@ -223,7 +222,8 @@ int main()
             if (algorithm == sha1) {
                 expect(!result && result.error().code == errc::not_supported);
             } else {
-                expect(result && result->signature_valid && std::ranges::equal(result->content, data));
+                expect(result && result->signature_valid && result->scheme == crypto::signature_scheme::rsa_pkcs1_sha256 &&
+                    std::ranges::equal(result->content, data));
             }
         }
     };

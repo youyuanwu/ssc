@@ -164,8 +164,11 @@ at the adapter boundary. Do not reinterpret SSC input as a native Linux
 
 The Windows `SignMessage` text overload passes `szOID_RSA_SHA1RSA` to
 `CryptSignMessage`. SSC rejects that digest, but verifies attached output
-when the native caller requests SHA-256 with an ordinary RSA key. Conversely,
-`CryptVerifyMessageSignature` verified SSC's attached RSA-PSS output. Linux
+when the native caller requests SHA-256 with an ordinary RSA key. The native
+round trip uses PKCS#1 signatures in both directions. Do not assume
+`CryptVerifyMessageSignature` supports RSA-PSS on every Windows version:
+it verified SSC output locally but not on the Windows Server 2025 runner.
+SSC uses CNG for signature verification, not that message API. Linux
 `Pkcs7Sign` calls `PKCS7_sign` with flags zero, including signed attributes
 and permitting text canonicalization. SSC rejects that profile and signs
 exact binary bytes without attributes. `AccountHelper` consumes the complete
