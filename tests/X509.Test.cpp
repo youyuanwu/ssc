@@ -7,6 +7,8 @@ import ssc.x509;
 import std;
 import boost.ut;
 
+#include "CertificateWithKey.hpp"
+
 using namespace ssc;
 using namespace ssc::x509;
 using namespace std::string_view_literals;
@@ -153,6 +155,80 @@ int main()
             auto pin = key.spki_fingerprint(sha384).value();
             expect(renamed.spki_fingerprint(sha384).value() == pin);
             expect(unknown.spki_fingerprint(sha384).value() != pin);
+        }
+    };
+
+    "private_key_associations_survive_snapshots_but_not_public_export"_test = [] {
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = provider_context::create(choice).value();
+            for (bool rsa : {false, true}) {
+                auto fixture = certificate_loader::load_file(ctx, rsa ? "rsa.pem" : "certificate.pem").value();
+                auto identity = [&] {
+                    auto signer = rsa ? crypto::private_key::generate_rsa(ctx, 2048).value()
+                                      : crypto::private_key::generate_ec(ctx, crypto::ec_curve::nist_p256).value();
+                    auto mismatch = fixture.copy_with_private_key(signer);
+                    expect(!mismatch && mismatch.error().code == crypto::key_errc::key_mismatch);
+                    auto plain = with_subject_key(ctx, fixture, signer);
+                    auto attached = plain.copy_with_private_key(signer).value();
+                    expect(!plain.has_private_key() && attached.has_private_key());
+                    auto missing = plain.get_private_key();
+                    expect(!missing && missing.error().code == crypto::key_errc::key_not_found);
+                    expect(std::ranges::equal(plain.raw_data(), attached.raw_data()));
+                    auto again = attached.copy_with_private_key(signer);
+                    expect(!again && again.error().code == crypto::key_errc::key_already_present);
+
+                    auto store = certificate_store::open_memory(ctx).value();
+                    store.add(fixture).value();
+                    store.add(attached).value();
+                    auto duplicate = store.add(plain);
+                    expect(!duplicate && duplicate.error().code == store_errc::already_exists);
+                    store.remove(fixture).value();
+                    auto snapshot = store.certificates().value();
+                    store.remove(plain).value();
+                    store.add(plain).value();
+                    auto refreshed = store.certificates().value();
+                    expect(!refreshed.at(0).has_private_key());
+                    return snapshot.at(0);
+                }();
+                expect(identity.has_private_key());
+                auto plain = certificate_loader::load(ctx, identity.raw_data()).value();
+                expect(!plain.has_private_key());
+                auto signer = identity.get_private_key().value();
+                identity = plain;
+                auto scheme = rsa ? crypto::signature_scheme::rsa_pss_sha256 : crypto::signature_scheme::ecdsa_p256_sha256;
+                auto signature = signer.sign(scheme, as_bytes("after release")).value();
+                expect(plain.public_key().value().verify(scheme, as_bytes("after release"), signature).value());
+            }
+        }
+    };
+
+    "association_checks_algorithm_ec_usage_and_provider"_test = [] {
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = provider_context::create(choice).value();
+            auto key = crypto::private_key::generate_ec(ctx, crypto::ec_curve::nist_p256).value();
+            auto rsa = certificate_loader::load_file(ctx, "rsa.pem").value();
+            auto wrong = rsa.copy_with_private_key(key);
+            expect(!wrong && wrong.error().code == crypto::key_errc::incompatible_key);
+            auto cert = with_subject_key(ctx, certificate_loader::load_file(ctx, "certificate.pem").value(), key);
+            auto usage = [&](unsigned flags) {
+                auto der = changed(cert.export_der(), "\x03\x02\x01\x86"sv, 2, 3);
+                der = changed(std::move(der), "\x03\x02\x03\x86"sv, 3, flags);
+                return certificate_loader::load(ctx, der).value().copy_with_private_key(key);
+            };
+            auto agreement = usage(0x08);
+            expect(!agreement && agreement.error().code == crypto::key_errc::incompatible_key);
+            expect(usage(0x88).has_value());
+            auto other = choice == provider::cng ? provider::openssl : provider::cng;
+            if (provider_context::available(other)) {
+                auto different = certificate_loader::load(provider_context::create(other).value(), cert.raw_data()).value();
+                auto mismatch = different.copy_with_private_key(key);
+                expect(!mismatch && mismatch.error().code == errc::provider_mismatch);
+            }
+            auto moved = std::move(key);
+            auto invalid = cert.copy_with_private_key(key);
+            expect(!invalid && invalid.error().code == errc::invalid_state);
         }
     };
 

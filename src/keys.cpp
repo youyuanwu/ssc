@@ -23,7 +23,10 @@ std::error_code make_error_code(key_errc code) noexcept
             case key_errc::invalid_key_size: return "Unsupported key size";
             case key_errc::unsupported_curve: return "Unsupported elliptic curve";
             case key_errc::invalid_signature_scheme: return "Invalid signature scheme";
-            case key_errc::incompatible_key: return "Key is incompatible with the signature scheme";
+            case key_errc::incompatible_key: return "Incompatible key algorithm or usage";
+            case key_errc::key_not_found: return "Certificate has no private key";
+            case key_errc::key_already_present: return "Certificate already has a private key";
+            case key_errc::key_mismatch: return "Private key does not match the certificate";
             }
             return "Unknown SSC key error";
         }

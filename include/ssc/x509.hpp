@@ -206,6 +206,9 @@ public:
     [[nodiscard]] unsigned version() const noexcept;
     [[nodiscard]] result<std::string> signature_algorithm() const;
     [[nodiscard]] result<crypto::public_key> public_key() const;
+    [[nodiscard]] bool has_private_key() const noexcept;
+    [[nodiscard]] result<crypto::private_key> get_private_key() const;
+    [[nodiscard]] result<certificate> copy_with_private_key(const crypto::private_key& key) const;
     [[nodiscard]] result<std::string> subject() const;
     [[nodiscard]] result<std::string> issuer() const;
     [[nodiscard]] result<distinguished_name> subject_name() const;
@@ -240,6 +243,7 @@ private:
     extension_collection::decoder decoder() const noexcept;
     explicit certificate(std::shared_ptr<const detail::certificate_impl> impl) : impl_(std::move(impl)) {}
     std::shared_ptr<const detail::certificate_impl> impl_;
+    std::shared_ptr<const crypto::detail::private_key_impl> key_;
 };
 
 class certificate_collection;

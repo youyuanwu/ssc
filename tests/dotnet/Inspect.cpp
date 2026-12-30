@@ -149,13 +149,24 @@ static void check_signature(const provider_context& ctx, crypto::signature_schem
     if (!key.verify(scheme, message, signature).value() || key.verify(scheme, {}, signature).value()) {
         throw std::runtime_error("Unexpected verification result for .NET signature");
     }
-    auto signer = scheme == crypto::signature_scheme::rsa_pss_sha256
-        ? crypto::private_key::generate_rsa(ctx, 2048).value()
-        : crypto::private_key::generate_ec(ctx, crypto::ec_curve::nist_p256).value();
-    auto spki = signer.public_key().value().export_subject_public_key_info();
-    auto signed_data = signer.sign(scheme, message).value();
-    std::cout << (ctx.selected_provider() == provider::cng ? "cng" : "openssl") << ':'
-        << crypto::to_hex(spki) << ':' << crypto::to_hex(signed_data) << '\n';
+    auto identity = [&] {
+        auto signer = scheme == crypto::signature_scheme::rsa_pss_sha256
+            ? crypto::private_key::generate_rsa(ctx, 2048).value()
+            : crypto::private_key::generate_ec(ctx, crypto::ec_curve::nist_p256).value();
+        auto spki = signer.public_key().value().export_subject_public_key_info();
+        std::cout << (ctx.selected_provider() == provider::cng ? "cng" : "openssl") << ':'
+            << crypto::to_hex(spki) << std::endl;
+        std::string issued;
+        if (!std::getline(std::cin, issued, '\0')) throw std::runtime_error("Expected a .NET-issued certificate");
+        auto leaf = certificate_loader::load(ctx, std::as_bytes(std::span(issued))).value();
+        auto attached = leaf.copy_with_private_key(signer).value();
+        if (leaf.has_private_key() || !attached.has_private_key() || !std::ranges::equal(leaf.raw_data(), attached.raw_data())) {
+            throw std::runtime_error("Incorrect key association");
+        }
+        return attached;
+    }();
+    auto signed_data = identity.get_private_key().value().sign(scheme, message).value();
+    std::cout << crypto::to_hex(signed_data) << std::endl;
 }
 
 int main(int argc, char** argv)

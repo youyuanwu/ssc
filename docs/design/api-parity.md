@@ -18,7 +18,7 @@ passing tests and the tested providers. Split a row if provider support differs.
 | --- | --- | --- | --- |
 | `X509Certificate2`, `X509CertificateLoader` | `CryptoUtility::GetCertificate`, `LinuxCryptUtil::LoadCertificate` | [Single DER/PEM certificate, metadata, public export and SHA-2 fingerprints](x509.md) | Supported: [OpenSSL and Windows Crypt32](../../tests/X509.Test.cpp) |
 | `X509Certificate2.PublicKey`, `ExportSubjectPublicKeyInfo` | `X509PubKey` | [Algorithm OID, RSA/EC size, SPKI DER, PEM and SHA-2 pins](crypto.md#certificate-public-keys) | Supported: [OpenSSL and Windows Crypt32](../../tests/X509.Test.cpp), [.NET comparison](interop.md) |
-| `CopyWithPrivateKey`, key accessors | `CryptoUtility::CreateCertFromKey`, `ReadPrivateKey` | [Attach a matching opaque key](keys.md) without replacing the source | Planned |
+| `CopyWithPrivateKey`, key accessors | `CryptoUtility::CreateCertFromKey`, `ReadPrivateKey` | [Attach a matching ephemeral SSC key](keys.md) without replacing the source | Supported subset: [OpenSSL and Windows CNG](../../tests/X509.Test.cpp), [.NET exchange](interop.md); native key container acquisition planned |
 | `X509KeyStorageFlags` | Key container and machine/user selection | [Separate persistence, location and export options](keys.md) | Planned |
 | `Pkcs12LoaderLimits`, PFX export | `CertStore::PFXExport`, `CertificateManager::SaveAsPFX` | [Bounded import and explicit encrypted export](encoding.md) | Planned |
 | `ImportFromPem`, `ExportPkcs8PrivateKey` | `LinuxCryptUtil::ReadPrivateKey`, `WritePrivateKey` | [Explicit plain PEM import and compatibility export](keys.md) | Planned |

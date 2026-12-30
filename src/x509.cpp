@@ -11,6 +11,7 @@ import ssc.x509.backend;
 #endif
 
 #include "certificate_file.hpp"
+#include "private_key.hpp"
 #include "public_key.hpp"
 
 namespace ssc::x509 {
@@ -386,19 +387,11 @@ provider certificate::selected_provider() const noexcept { return impl_->context
 unsigned certificate::version() const noexcept { return impl_->version(); }
 result<std::string> certificate::signature_algorithm() const { return impl_->signature_algorithm(); }
 
-result<crypto::public_key> certificate::public_key() const
+static result<byte_view> subject_public_key_info(byte_view der_bytes)
 {
-    struct certificate_key final : crypto::detail::public_key_impl {
-        certificate_key(detail::certificate_ptr cert, std::string oid, byte_view spki)
-            : public_key_impl(cert->context, std::move(oid), spki), cert(std::move(cert)) {}
-
-        result<unsigned> key_size() const override { return cert->key_size(); }
-        detail::certificate_ptr cert;
-    };
-
     // Preserve the exact AlgorithmIdentifier (including absent vs NULL parameters)
     // instead of re-encoding it from a provider's decoded key.
-    auto outer = der::reader(raw_data()).take();
+    auto outer = der::reader(der_bytes).take();
     if (!outer || outer->tag != 0x30) return invalid("certificate");
     auto tbs = der::reader(outer->value).take();
     if (!tbs || tbs->tag != 0x30) return invalid("TBSCertificate");
@@ -413,9 +406,74 @@ result<crypto::public_key> certificate::public_key() const
     }
     auto spki = fields.take();
     if (!spki || spki->tag != 0x30) return invalid("SubjectPublicKeyInfo");
+    return spki->encoded;
+}
+
+result<crypto::public_key> certificate::public_key() const
+{
+    struct certificate_key final : crypto::detail::public_key_impl {
+        certificate_key(detail::certificate_ptr cert, std::string oid, byte_view spki)
+            : public_key_impl(cert->context, std::move(oid), spki), cert(std::move(cert)) {}
+
+        result<unsigned> key_size() const override { return cert->key_size(); }
+        detail::certificate_ptr cert;
+    };
+
+    auto spki = subject_public_key_info(raw_data());
+    if (!spki) return std::unexpected(spki.error());
     auto algorithm = impl_->key_algorithm();
     if (!algorithm) return std::unexpected(algorithm.error());
-    return certificate_key::wrap(std::make_shared<certificate_key>(impl_, std::move(*algorithm), spki->encoded));
+    return certificate_key::wrap(std::make_shared<certificate_key>(impl_, std::move(*algorithm), *spki));
+}
+
+bool certificate::has_private_key() const noexcept
+{
+    return key_ || (impl_ && impl_->has_native_key());
+}
+
+result<crypto::private_key> certificate::get_private_key() const
+{
+    constexpr auto operation = "certificate::get_private_key";
+    if (!impl_) return std::unexpected(error{errc::invalid_state, operation});
+    if (key_) return crypto::detail::private_key_impl::wrap(key_);
+    if (impl_->has_native_key()) return std::unexpected(error{errc::not_supported, operation});
+    return std::unexpected(error{crypto::key_errc::key_not_found, operation});
+}
+
+result<certificate> certificate::copy_with_private_key(const crypto::private_key& key) const
+{
+    constexpr auto operation = "certificate::copy_with_private_key";
+    if (!impl_) return std::unexpected(error{errc::invalid_state, operation});
+    if (has_private_key()) return std::unexpected(error{crypto::key_errc::key_already_present, operation});
+    auto retained = crypto::detail::private_key_impl::retain(key);
+    if (!retained) return std::unexpected(error{errc::invalid_state, operation});
+    if (auto status = check_provider(retained->context.selected_provider()); !status) {
+        return std::unexpected(status.error());
+    }
+    auto oid = impl_->key_algorithm();
+    if (!oid) return std::unexpected(oid.error());
+    const bool ec = retained->scheme == crypto::signature_scheme::ecdsa_p256_sha256;
+    if (*oid != (ec ? crypto::detail::ec_oid : crypto::detail::rsa_oid)) {
+        return std::unexpected(error{crypto::key_errc::incompatible_key, operation});
+    }
+    if (ec) {
+        auto usage = get_extension<key_usage>();
+        if (!usage) return std::unexpected(usage.error());
+        constexpr auto signing = key_usage_flags::digital_signature | key_usage_flags::non_repudiation |
+            key_usage_flags::key_cert_sign | key_usage_flags::crl_sign;
+        if (*usage && (*usage)->value.has(key_usage_flags::key_agreement) &&
+            ((*usage)->value.flags & signing) == key_usage_flags::none) {
+            return std::unexpected(error{crypto::key_errc::incompatible_key, operation});
+        }
+    }
+    auto spki = subject_public_key_info(raw_data());
+    if (!spki) return std::unexpected(spki.error());
+    auto match = retained->matches(*spki);
+    if (!match) return std::unexpected(match.error());
+    if (!*match) return std::unexpected(error{crypto::key_errc::key_mismatch, operation});
+    certificate copy(impl_);
+    copy.key_ = std::move(retained);
+    return copy;
 }
 
 result<distinguished_name> certificate::subject_name() const { return impl_->subject(); }

@@ -22,9 +22,12 @@ cmake --build build\windows-dev --target ssc_dotnet_check --parallel 2
 ```
 
 The checker first generates disposable RSA-2048 and P-256 keys in .NET and
-each enabled SSC provider. SSC verifies .NET signatures using the public
-certificate, and .NET imports SSC's SPKI, checks its round trip and verifies
-the SSC signature. Both directions sign a binary message with an embedded
+each enabled SSC provider. .NET uses `CopyWithPrivateKey` and signs through
+the recovered key. SSC verifies that signature using the public certificate.
+.NET then issues a new certificate for SSC's SPKI and checks its round trip.
+SSC attaches the matching subject key, drops the original key wrapper and
+signs through `get_private_key()`. .NET verifies with the issued certificate.
+Both directions sign a binary message with an embedded
 NUL and reject a different message. Only public data crosses the process
 boundary. The [signature profiles](crypto.md#signature-profiles) explicitly
 select RSA-PSS and DER ECDSA rather than platform defaults.

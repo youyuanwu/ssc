@@ -4,6 +4,7 @@ module;
 #include "../x509_backend.hpp"
 #include "../der.hpp"
 #include <algorithm>
+#include <map>
 #endif
 
 #define WIN32_LEAN_AND_MEAN
@@ -94,12 +95,15 @@ static std::chrono::sys_seconds from_file_time(FILETIME time)
     return sys_days(year{1601}/January/1) + seconds(ticks / 10'000'000);
 }
 
+static bool has_key_property(PCCERT_CONTEXT cert) noexcept;
+
 struct windows_certificate final : certificate_impl {
     using owner = std::unique_ptr<const CERT_CONTEXT, decltype(&CertFreeCertificateContext)>;
     windows_certificate(provider_context ctx, certificate_limits limits, owner cert)
         : certificate_impl(ctx, limits, crypt32_backend), cert_(std::move(cert)) {}
 
     PCCERT_CONTEXT get() const noexcept { return cert_.get(); }
+    bool has_native_key() const noexcept override { return has_key_property(get()); }
 
     byte_view encoded() const noexcept override
     {
@@ -336,7 +340,7 @@ static std::unexpected<error> store_error(std::string_view operation, DWORD nati
     return std::unexpected(error{code, operation, error_source::crypt32, native});
 }
 
-static bool has_key_property(PCCERT_CONTEXT cert)
+static bool has_key_property(PCCERT_CONTEXT cert) noexcept
 {
     for (DWORD id = CertEnumCertificateContextProperties(cert, 0); id;
          id = CertEnumCertificateContextProperties(cert, id)) {
@@ -358,7 +362,7 @@ struct windows_store final : store_impl {
         }
         const auto& source = static_cast<const windows_certificate&>(backend::native(cert));
         if (system_mode_) {
-            if (has_key_property(source.get())) {
+            if (cert.has_private_key()) {
                 return std::unexpected(error{errc::not_supported, "add certificate with private key"});
             }
             // Do not persist context properties (including SSC's private memory-store metadata).
@@ -372,9 +376,13 @@ struct windows_store final : store_impl {
         if (!found) return std::unexpected(found.error());
         if (*found) return std::unexpected(error{store_errc::already_exists, "certificate_store::add"});
 
+        // Allocate before modifying the native store. Never put a key pointer in a context property.
+        if (cert.has_private_key()) identities_.emplace(next_order_, cert);
         PCCERT_CONTEXT added = nullptr;
         if (!CertAddCertificateContextToStore(store_.get(), source.get(), CERT_STORE_ADD_ALWAYS, &added)) {
-            return win_error("CertAddCertificateContextToStore", errc::provider_failure);
+            auto failure = win_error("CertAddCertificateContextToStore", errc::provider_failure);
+            identities_.erase(next_order_);
+            return failure;
         }
         windows_certificate::owner entry(added, CertFreeCertificateContext);
         // Crypt32 does not guarantee enumeration order. Only annotate the private store's copy.
@@ -382,6 +390,7 @@ struct windows_store final : store_impl {
         CRYPT_DATA_BLOB blob{sizeof(info), reinterpret_cast<BYTE*>(&info)};
         if (!CertSetCertificateContextProperty(entry.get(), metadata_id, 0, &blob)) {
             auto failure = win_error("CertSetCertificateContextProperty", errc::provider_failure);
+            identities_.erase(next_order_);
             if (!CertDeleteCertificateFromStore(entry.release())) {
                 return win_error("CertDeleteCertificateFromStore", errc::provider_failure);
             }
@@ -399,10 +408,15 @@ struct windows_store final : store_impl {
         auto found = find_exact(static_cast<const windows_certificate&>(backend::native(cert)));
         if (!found) return std::unexpected(found.error());
         if (!*found) return std::unexpected(error{store_errc::not_found, "certificate_store::remove"});
+        metadata info{};
+        if (!identities_.empty()) {
+            if (auto status = read_metadata(found->get(), info); !status) return status;
+        }
         // CertDeleteCertificateFromStore consumes the context even on failure.
         if (!CertDeleteCertificateFromStore(found->release())) {
             return store_error("CertDeleteCertificateFromStore");
         }
+        identities_.erase(info.order);
         return {};
     }
 
@@ -424,11 +438,11 @@ struct windows_store final : store_impl {
                 if (auto checked = der::check(encoded, info.limits); !checked) return checked;
                 if (auto checked = check_certificate(*cursor->pCertInfo); !checked) return checked;
             } else {
-                DWORD size = sizeof(info);
-                if (!CertGetCertificateContextProperty(cursor.get(), metadata_id, &info, &size)) {
-                    return win_error("CertGetCertificateContextProperty", errc::provider_failure);
+                if (auto status = read_metadata(cursor.get(), info); !status) return status;
+                if (auto it = identities_.find(info.order); it != identities_.end()) {
+                    ordered.emplace_back(info.order, it->second);
+                    continue;
                 }
-                if (size != sizeof(info)) return std::unexpected(error{errc::provider_failure, "memory store metadata"});
             }
             windows_certificate::owner copy(CertDuplicateCertificateContext(cursor.get()), CertFreeCertificateContext);
             if (!copy) return win_error("CertDuplicateCertificateContext", errc::provider_failure);
@@ -450,6 +464,16 @@ private:
     };
     static constexpr DWORD metadata_id = CERT_FIRST_USER_PROP_ID;
 
+    static result<void> read_metadata(PCCERT_CONTEXT entry, metadata& info)
+    {
+        DWORD size = sizeof(info);
+        if (!CertGetCertificateContextProperty(entry, metadata_id, &info, &size)) {
+            return win_error("CertGetCertificateContextProperty", errc::provider_failure);
+        }
+        if (size != sizeof(info)) return std::unexpected(error{errc::provider_failure, "memory store metadata"});
+        return {};
+    }
+
     result<windows_certificate::owner> find_exact(const windows_certificate& cert) const
     {
         windows_certificate::owner match(nullptr, CertFreeCertificateContext);
@@ -467,6 +491,7 @@ private:
 
     store_handle store_;
     std::optional<open_mode> system_mode_;
+    std::map<std::uint64_t, certificate> identities_;
     std::uint64_t next_order_ = 0;
 };
 

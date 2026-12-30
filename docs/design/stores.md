@@ -159,6 +159,10 @@ expose Windows stores, even on Windows.
 - `certificates()` reports candidate read or parsing failures. Do not present
   an inaccessible store as empty or an incomplete scan as complete.
 - `add(cert)` rejects identical DER. In memory retain the associated key.
+  The Crypt32 memory store keeps key-bearing certificates in a separate
+  in-process table indexed by insertion order, never as a pointer in a context
+  property. Removing an entry releases the store's reference; snapshots keep
+  their own references. Adding the public copy later does not restore the key.
   For persistent stores reject key-bearing adds; require `import_identity`
   for explicit key persistence. Never silently drop or copy a key.
 - `remove(cert)` matches exact DER, never a subject prefix. Report absence.

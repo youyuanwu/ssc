@@ -146,9 +146,17 @@ static void CheckSignatures(string executable, bool rsa)
         : new CertificateRequest("CN=SSC EC", (ECDsa)signer, hash);
     var start = DateTimeOffset.UnixEpoch.AddYears(55);
     using var cert = request.CreateSelfSigned(start, start.AddYears(1));
-    byte[] signature = signer is RSA rsaKey
+    using var publicOnly = X509CertificateLoader.LoadCertificate(cert.RawData);
+    using var associated = signer is RSA privateRsa
+        ? publicOnly.CopyWithPrivateKey(privateRsa)
+        : publicOnly.CopyWithPrivateKey((ECDsa)signer);
+    if (publicOnly.HasPrivateKey || !associated.HasPrivateKey ||
+        !associated.RawDataMemory.Span.SequenceEqual(publicOnly.RawDataMemory.Span))
+        throw new InvalidDataException("Unexpected .NET key association");
+    using AsymmetricAlgorithm recovered = rsa ? associated.GetRSAPrivateKey()! : associated.GetECDsaPrivateKey()!;
+    byte[] signature = recovered is RSA rsaKey
         ? rsaKey.SignData(data, hash, RSASignaturePadding.Pss)
-        : ((ECDsa)signer).SignData(data, hash, der);
+        : ((ECDsa)recovered).SignData(data, hash, der);
     string profile = rsa ? "rsa" : "ec";
     using var probe = Process.Start(new ProcessStartInfo(Path.GetFullPath(executable))
     {
@@ -156,27 +164,35 @@ static void CheckSignatures(string executable, bool rsa)
         StandardInputEncoding = new UTF8Encoding(false),
         ArgumentList = { "--signature", profile, Convert.ToHexString(signature) }
     }) ?? throw new InvalidOperationException("Cannot start SSC signature probe");
-    probe.StandardInput.Write(cert.ExportCertificatePem());
-    probe.StandardInput.Close();
+    var generator = signer is RSA issuer
+        ? X509SignatureGenerator.CreateForRSA(issuer, RSASignaturePadding.Pss)
+        : X509SignatureGenerator.CreateForECDsa((ECDsa)signer);
+    probe.StandardInput.Write(cert.ExportCertificatePem() + '\0');
+    probe.StandardInput.Flush();
     int count = 0;
     while (probe.StandardOutput.ReadLine() is string line)
     {
         var fields = line.Split(':');
-        if (fields.Length != 3) throw new InvalidDataException("Invalid SSC signature response");
+        if (fields.Length != 2) throw new InvalidDataException("Invalid SSC public key response");
         byte[] spki = Convert.FromHexString(fields[1]);
-        byte[] signed = Convert.FromHexString(fields[2]);
-        using AsymmetricAlgorithm verifier = rsa ? RSA.Create() : ECDsa.Create();
-        verifier.ImportSubjectPublicKeyInfo(spki, out int read);
-        if (read != spki.Length || !spki.AsSpan().SequenceEqual(verifier.ExportSubjectPublicKeyInfo()))
+        var subjectKey = PublicKey.CreateFromSubjectPublicKeyInfo(spki, out int read);
+        var leafRequest = new CertificateRequest(new X500DistinguishedName("CN=SSC subject"), subjectKey, hash);
+        using var leaf = leafRequest.Create(cert.SubjectName, generator, start, start.AddYears(1), new byte[] { (byte)(count + 1) });
+        using AsymmetricAlgorithm verifier = rsa ? leaf.GetRSAPublicKey()! : leaf.GetECDsaPublicKey()!;
+        if (leaf.HasPrivateKey || read != spki.Length || !spki.AsSpan().SequenceEqual(verifier.ExportSubjectPublicKeyInfo()))
             throw new InvalidDataException("SSC SPKI did not round-trip");
+        probe.StandardInput.Write(leaf.ExportCertificatePem() + '\0');
+        probe.StandardInput.Flush();
+        byte[] signed = Convert.FromHexString(probe.StandardOutput.ReadLine() ?? throw new InvalidDataException("Missing SSC signature"));
         bool Verify(byte[] message) => verifier is RSA key
             ? key.VerifyData(message, signed, hash, RSASignaturePadding.Pss)
             : ((ECDsa)verifier).VerifyData(message, signed, hash, der);
         if (!Verify(data) || Verify([])) throw new InvalidDataException("Invalid SSC signature result");
-        Console.WriteLine($"{profile} ({fields[0]}): signatures verified both ways");
+        Console.WriteLine($"{profile} ({fields[0]}): key associated, signatures verified both ways");
         count++;
     }
     probe.WaitForExit();
+    probe.StandardInput.Close();
     if (probe.ExitCode != 0 || count == 0) throw new InvalidDataException($"SSC {profile} signature probe failed");
 }
 

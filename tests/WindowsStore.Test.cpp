@@ -8,6 +8,8 @@
 import std;
 import boost.ut;
 
+#include "CertificateWithKey.hpp"
+
 using namespace ssc;
 using namespace ssc::x509;
 namespace native = ssc::x509::detail;
@@ -37,6 +39,10 @@ int main()
         expect(CertAddStoreToCollection(logical.get(), physical.get(),
             CERT_PHYSICAL_STORE_ADD_ENABLE_FLAG, 0) != 0) << fatal;
         auto writer = native::adopt_system_store(ctx, std::move(logical), open_mode::read_write);
+        auto key = crypto::private_key::generate_ec(ctx, crypto::ec_curve::nist_p256).value();
+        auto attached = with_subject_key(ctx, cert, key).copy_with_private_key(key).value();
+        auto persist = writer->add(attached);
+        expect(!persist && persist.error().code == errc::not_supported);
         writer->add(from_memory.at(0)).value();
         auto duplicate = writer->add(cert);
         expect(!duplicate && duplicate.error().code == store_errc::already_exists);
@@ -86,6 +92,9 @@ int main()
         auto reader = native::adopt_system_store(ctx, std::move(source), open_mode::read_only);
         std::vector<certificate> snapshot;
         reader->copy_to(snapshot).value();
+        expect(snapshot.at(0).has_private_key());
+        auto unavailable = snapshot.at(0).get_private_key();
+        expect(!unavailable && unavailable.error().code == errc::not_supported);
         auto writer = native::adopt_system_store(ctx, memory_store(), open_mode::read_write);
         auto added = writer->add(snapshot.at(0));
         expect(!added && added.error().code == errc::not_supported);

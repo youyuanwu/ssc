@@ -6,8 +6,9 @@ Use `ssc.crypto` for key operations and `ssc.x509` for certificate association.
 An opaque `private_key` is a move-only capability. It can retain a reference
 to a provider-owned object without ever exposing the private bytes.
 The implemented [signature profiles](crypto.md#signature-profiles) support
-ephemeral generation, public key derivation, signing and verification.
-Association, persistence, private export and external signing below are planned.
+ephemeral generation, public key derivation, signing, verification and
+certificate association. Persistence, private export and external signing
+below are planned.
 
 ## Attaching an existing key
 
@@ -17,6 +18,28 @@ The source certificate is unchanged. Verify the backend, key algorithm and
 public key correspondence. Reject a mismatched key or a certificate already
 holding a key. The new value retains an independent provider reference, not
 a borrowed pointer or a serialized copy. It has the same DER and fingerprint.
+
+`get_private_key()` returns a fresh move-only wrapper sharing the native
+signer. It remains usable after the original key, certificate and store are
+destroyed. Copying a certificate keeps its association; extracting the public
+key or reloading a public encoding does not. Matching compares public key
+parameters, not certificate thumbprints or display names. OpenSSL uses
+`EVP_PKEY_eq`; CNG imports the public SPKI and compares public-only key
+blobs. Neither backend exports private bytes or signs a test message.
+
+Like .NET's `ECDsaCertificateExtensions`, reject an EC key marked for key
+agreement without any of digital signature, non-repudiation, certificate
+signing or CRL signing. Absent key usage does not prevent association. This
+check neither verifies the certificate's signature nor establishes trust.
+
+| Condition | Error |
+| --- | --- |
+| No associated key on acquisition | `crypto::key_errc::key_not_found` |
+| Already associated on attachment | `crypto::key_errc::key_already_present` |
+| Different providers | `ssc::errc::provider_mismatch` |
+| Wrong algorithm or EC usage | `crypto::key_errc::incompatible_key` |
+| Different public key parameters | `crypto::key_errc::key_mismatch` |
+| Existing Crypt32 key property, not an SSC signer | `has_private_key()` is true; acquisition returns `ssc::errc::not_supported` without opening a container |
 
 This also covers OpenSF's `CryptoUtility::CreateCertFromKey` use case without
 requiring a Windows key container on Linux. For a renewed certificate,

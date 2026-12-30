@@ -87,6 +87,8 @@ struct cng_private_key final : private_key_impl {
         return encode_object(X509_PUBLIC_KEY_INFO, info);
     }
 
+    result<bool> matches(byte_view spki) const override;
+
     result<bytes> sign_hash(byte_view digest) const override
     {
         const bool rsa = scheme == signature_scheme::rsa_pss_sha256;
@@ -120,10 +122,10 @@ result<key_ptr> generate_cng_key(provider_context ctx, signature_scheme scheme, 
     bcrypt_key key(handle, BCryptDestroyKey);
     status = BCryptFinalizeKeyPair(key.get(), 0);
     if (!BCRYPT_SUCCESS(status)) return key_failure("BCryptFinalizeKeyPair", status);
-    return std::make_unique<cng_private_key>(ctx, scheme, bits, std::move(key));
+    return std::make_shared<cng_private_key>(ctx, scheme, bits, std::move(key));
 }
 
-result<bool> cng_verify(signature_scheme scheme, byte_view spki, byte_view digest, byte_view signature)
+static result<bcrypt_key> import_public_key(signature_scheme scheme, byte_view spki)
 {
     CERT_PUBLIC_KEY_INFO* info = nullptr;
     DWORD size = 0;
@@ -147,9 +149,42 @@ result<bool> cng_verify(signature_scheme scheme, byte_view spki, byte_view diges
     if (!CryptImportPublicKeyInfoEx2(X509_ASN_ENCODING, info, CRYPT_OID_INFO_PUBKEY_SIGN_KEY_FLAG, nullptr, &handle)) {
         return crypt_failure("CryptImportPublicKeyInfoEx2");
     }
-    bcrypt_key key(handle, BCryptDestroyKey);
+    return bcrypt_key(handle, BCryptDestroyKey);
+}
+
+static result<bytes> public_blob(BCRYPT_KEY_HANDLE key, LPCWSTR type)
+{
+    ULONG size = 0;
+    auto status = BCryptExportKey(key, nullptr, type, nullptr, 0, &size, 0);
+    if (!BCRYPT_SUCCESS(status)) return key_failure("BCryptExportKey", status);
+    bytes blob(size);
+    status = BCryptExportKey(key, nullptr, type, reinterpret_cast<PUCHAR>(blob.data()), size, &size, 0);
+    if (!BCRYPT_SUCCESS(status)) return key_failure("BCryptExportKey", status);
+    blob.resize(size);
+    return blob;
+}
+
+result<bool> cng_private_key::matches(byte_view spki) const
+{
+    auto other = import_public_key(scheme, spki);
+    // Another named EC curve is a parameter mismatch, not a provider failure.
+    if (!other && other.error().code == key_errc::incompatible_key) return false;
+    if (!other) return std::unexpected(other.error());
+    auto type = scheme == signature_scheme::rsa_pss_sha256 ? BCRYPT_RSAPUBLIC_BLOB : BCRYPT_ECCPUBLIC_BLOB;
+    auto expected = public_blob(key.get(), type);
+    if (!expected) return std::unexpected(expected.error());
+    auto actual = public_blob(other->get(), type);
+    if (!actual) return std::unexpected(actual.error());
+    return *actual == *expected;
+}
+
+result<bool> cng_verify(signature_scheme scheme, byte_view spki, byte_view digest, byte_view signature)
+{
+    auto key = import_public_key(scheme, spki);
+    if (!key) return std::unexpected(key.error());
+    const bool rsa = scheme == signature_scheme::rsa_pss_sha256;
     BCRYPT_PSS_PADDING_INFO pss{BCRYPT_SHA256_ALGORITHM, 32};
-    auto status = BCryptVerifySignature(key.get(), rsa ? &pss : nullptr,
+    auto status = BCryptVerifySignature(key->get(), rsa ? &pss : nullptr,
         reinterpret_cast<PUCHAR>(const_cast<std::byte*>(digest.data())), static_cast<ULONG>(digest.size()),
         reinterpret_cast<PUCHAR>(const_cast<std::byte*>(signature.data())), static_cast<ULONG>(signature.size()),
         rsa ? BCRYPT_PAD_PSS : 0);

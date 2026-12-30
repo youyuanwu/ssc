@@ -7,9 +7,9 @@ headers. Available components:
 | --- | --- | --- |
 | `ssc.core` | `<ssc/core.hpp>` | Results and errors, move-only secret storage, erasure, fixed-time comparison and OS random bytes |
 | `ssc.crypto` | `<ssc/crypto.hpp>` | Provider selection, one-shot and incremental SHA-256/384/512, HMAC-SHA-256, ephemeral RSA and EC keys, signatures, public key inspection, SPKI export and fingerprints |
-| `ssc.x509` | `<ssc/x509.hpp>` | Public DER/PEM certificates, names, validity, serials, version, signature OID, SHA-2 fingerprints, raw and typed extensions, PEM and PKCS#7 collections, memory, directory and Windows system stores, typed searches |
+| `ssc.x509` | `<ssc/x509.hpp>` | Public DER/PEM certificates, private key association, names, validity, serials, version, signature OID, SHA-2 fingerprints, raw and typed extensions, PEM and PKCS#7 collections, memory, directory and Windows system stores, typed searches |
 
-Private key import, persistence and certificate association, chain validation, CMS and TLS are
+Private key import and persistence, chain validation, CMS and TLS are
 [planned](docs/design/README.md), not implemented yet.
 
 ## Handle errors
@@ -113,6 +113,31 @@ as the first argument. Private keys are move-only and ephemeral. Their public
 keys do not retain the private handle. Supply the original message, not a
 digest. Check the **contained boolean** after checking `result`: `false`
 means the signature did not verify. See [signature profiles](docs/design/crypto.md#signature-profiles).
+
+## Attach a matching private key
+
+After an issuer returns a certificate for an SSC-generated public key, attach
+the original private key on the same provider:
+
+```cpp
+import std;
+import ssc.x509;
+
+ssc::result<ssc::x509::certificate> bind_identity(
+    ssc::byte_view issued_der, const ssc::crypto::private_key& signer,
+    const ssc::provider_context& ctx)
+{
+    auto cert = ssc::x509::certificate_loader::load(ctx, issued_der);
+    if (!cert) return std::unexpected(cert.error());
+    return cert->copy_with_private_key(signer);
+}
+```
+
+The source certificate is unchanged. The returned certificate and its
+`get_private_key()` result each retain the signer independently. Memory stores
+preserve the association; DER, PEM and PKCS#7 exports contain public data only.
+`has_private_key()` also detects Windows key properties, but acquiring existing
+Windows key containers is not yet supported. See [key ownership](docs/design/keys.md).
 
 ## Collections and memory stores
 

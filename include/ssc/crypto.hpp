@@ -23,7 +23,10 @@ private:
 namespace crypto {
 
 enum class errc { invalid_hash_algorithm = 1 };
-enum class key_errc { invalid_key_size = 1, unsupported_curve, invalid_signature_scheme, incompatible_key };
+enum class key_errc {
+    invalid_key_size = 1, unsupported_curve, invalid_signature_scheme, incompatible_key,
+    key_not_found, key_already_present, key_mismatch
+};
 
 [[nodiscard]] std::error_code make_error_code(errc code) noexcept;
 [[nodiscard]] std::error_code make_error_code(key_errc code) noexcept;
@@ -72,9 +75,10 @@ public:
     [[nodiscard]] result<bytes> sign(signature_scheme scheme, byte_view data) const;
 
 private:
-    explicit private_key(std::unique_ptr<detail::private_key_impl> impl);
+    friend struct detail::private_key_impl;
+    explicit private_key(std::shared_ptr<const detail::private_key_impl> impl);
     static result<private_key> generate(const provider_context& ctx, signature_scheme scheme, unsigned bits);
-    std::unique_ptr<detail::private_key_impl> impl_;
+    std::shared_ptr<const detail::private_key_impl> impl_;
 };
 
 class hasher {

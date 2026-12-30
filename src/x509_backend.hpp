@@ -21,6 +21,7 @@ struct certificate_impl {
     virtual result<std::string> signature_algorithm() const = 0;
     virtual result<std::string> key_algorithm() const = 0;
     virtual result<unsigned> key_size() const = 0;
+    virtual bool has_native_key() const noexcept { return false; }
     virtual result<byte_view> encoded_name(bool for_issuer) const = 0;
     virtual result<distinguished_name> subject() const = 0;
     virtual result<distinguished_name> issuer() const = 0;
