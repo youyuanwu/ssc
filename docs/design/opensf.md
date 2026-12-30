@@ -69,10 +69,13 @@ Never retry a failed chain or key operation with a different backend.
    loaders to search for keys. Retain the legacy writer until its explicit
    export policy and file permissions are verified. Keep CoreFX user-profile
    paths out of SSC defaults.
-2. Linux `GetCertificate` skips unreadable candidate files. Where compatibility
-   requires this behavior, enumerate in the adapter, load each separately and
-   report skipped files through SF diagnostics. Do not silently treat an
-   inaccessible directory as an empty store.
+2. Linux `GetCertificate` searches recursively, takes the first PEM
+   certificate per file and skips unreadable candidates. SSC's directory
+   store scans one level, reads every certificate in a bundle and reports
+   candidate failures. Where legacy behavior is required, enumerate in the
+   adapter, select the first certificate per file and report skipped files
+   through SF diagnostics. Do not silently treat an inaccessible directory
+   as an empty store.
 3. Translate legacy selectors, including SHA-1 thumbprints and Windows
    subject-to-CN fallback where used. Translate an empty collection to
    `CertificateNotFound`. Sort matches by descending expiry, retain equal

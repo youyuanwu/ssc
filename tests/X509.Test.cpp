@@ -10,6 +10,35 @@ import boost.ut;
 using namespace ssc;
 using namespace ssc::x509;
 using namespace std::string_view_literals;
+namespace fs = std::filesystem;
+
+struct temporary_directory {
+    fs::path path;
+
+    temporary_directory()
+    {
+        std::array<std::byte, 12> id;
+        ssc::random::fill(id).value();
+        path = fs::temp_directory_path() / ("ssc-store-" + crypto::to_hex(id));
+        if (!fs::create_directory(path)) throw std::runtime_error("Cannot create isolated directory store");
+    }
+
+    ~temporary_directory()
+    {
+        std::error_code ec;
+        fs::remove_all(path, ec);
+        boost::ut::expect(!ec);
+    }
+};
+
+static void write_der(const fs::path& path, const certificate& cert)
+{
+    std::ofstream output(path, std::ios::binary);
+    output.exceptions(std::ios::failbit | std::ios::badbit);
+    auto data = cert.raw_data();
+    output.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
+    output.close();
+}
 
 static byte_view as_bytes(std::string_view text)
 {
@@ -215,6 +244,139 @@ int main()
         }
     };
 
+    "pem_bundles_select_certificates_and_append_atomically"_test = [] {
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = provider_context::create(choice).value();
+            auto first = certificate_loader::load_file(ctx, "dotnet.pem").value().export_pem().value();
+            auto second = certificate_loader::load_file(ctx, "authority.pem").value().export_pem().value();
+            auto expected = first + "\n" + second + "\n" + first;
+            auto spaced = second;
+            spaced.insert(spaced.find('\n') + 5, " \t\r\n");
+            auto mixed = "comment\r\n" + first + "\r\n-----BEGIN OTHER-----\nAQID\n-----END OTHER-----\n"
+                "-----BEGIN CERTIFICATE-----\n%%%\n-----END CERTIFICATE-----\n" + spaced +
+                "\n-----BEGIN CERTIFICATE-----\n" + first + "\ntrailing text";
+            auto certs = certificate_loader::load_pem_bundle(ctx, as_bytes(mixed)).value();
+            expect(certs.selected_provider() == choice && certs.size() == 3);
+            expect(certs.export_certificate_pems().value() == expected);
+            expect(!certificate_loader::load(ctx, as_bytes(expected)));
+            auto bad = first + "\n-----BEGIN CERTIFICATE-----\nAQID\n-----END CERTIFICATE-----";
+            auto status = certs.import_from_pem(bad);
+            expect(!status && status.error().code == certificate_errc::invalid_encoding);
+            expect(certs.export_certificate_pems().value() == expected);
+            certs.import_from_pem("no certificate here").value();
+            certs.import_from_pem(second + "!!").value();
+            certs.import_from_pem(second + "!").value();
+            expect(certs.export_certificate_pems().value() == expected + "\n" + second);
+            auto unicode = certificate_loader::load_pem_bundle(ctx, as_bytes(first + "\xc3\xa9")).value();
+            expect(unicode.size() == 1);
+            expect(certificate_loader::load_pem_bundle(ctx, as_bytes(first + "\xf0\x9f\x98\x81")).value().empty());
+            certificate_collection_limits limits;
+            limits.per_certificate.max_input_bytes = first.size();
+            auto oversized = "-----BEGIN CERTIFICATE-----\n" + std::string(first.size(), '!') +
+                "\n-----END CERTIFICATE-----\n" + first;
+            expect(certificate_loader::load_pem_bundle(ctx, as_bytes(oversized), limits).value().size() == 1);
+            --limits.per_certificate.max_input_bytes;
+            auto limited = certificate_loader::load_pem_bundle(ctx, as_bytes(oversized), limits);
+            expect(!limited && limited.error().code == errc::limit_exceeded);
+        }
+        expect(certificate_loader::load_pem_bundle({}).value().export_certificate_pems().value().empty());
+    };
+
+    "certificates_only_pkcs7_round_trips_across_providers"_test = [] {
+        for (auto writer : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(writer)) continue;
+            auto ctx = provider_context::create(writer).value();
+            certificate_collection certs(ctx);
+            auto empty = certs.export_pkcs7().value();
+            auto first = certificate_loader::load_file(ctx, "certificate.pem").value();
+            auto second = certificate_loader::load_file(ctx, "dotnet.pem").value();
+            certs.add_range(std::array{first, second, first}).value();
+            auto encoded = certs.export_pkcs7().value();
+            auto pem = certs.export_pkcs7_pem().value();
+            certificate_collection reordered(ctx);
+            reordered.add_range(std::array{first, first, second}).value();
+            expect(std::ranges::equal(reordered.export_pkcs7().value(), encoded));
+            expect(std::ranges::equal(certs.at(1).raw_data(), second.raw_data()));
+            expect(pem.starts_with("-----BEGIN PKCS7-----\n") && pem.ends_with("\n-----END PKCS7-----"));
+            expect(!certificate_loader::load(ctx, encoded));
+            for (auto reader : {provider::cng, provider::openssl}) {
+                if (!provider_context::available(reader)) continue;
+                auto target = provider_context::create(reader).value();
+                expect(certificate_loader::load_pkcs7(target, empty).value().empty());
+                for (byte_view input : {byte_view(encoded), as_bytes(pem)}) {
+                    auto loaded = certificate_loader::load_pkcs7(target, input).value();
+                    expect(loaded.selected_provider() == reader);
+                    expect(std::ranges::is_permutation(certs, loaded, [](const certificate& a, const certificate& b) {
+                        return std::ranges::equal(a.raw_data(), b.raw_data());
+                    }));
+                }
+            }
+            auto trailing = encoded;
+            trailing.push_back(std::byte{});
+            expect(!certificate_loader::load_pkcs7(ctx, trailing));
+            expect(!certificate_loader::load_pkcs7(ctx, as_bytes(pem + "\n" + pem)));
+            expect(!certificate_loader::load_pkcs7(ctx, first.raw_data()));
+            expect(!certificate_loader::load_pkcs7(ctx, as_bytes(first.export_pem().value())));
+        }
+    };
+
+    "pkcs7_rejects_content_crls_and_signers"_test = [] {
+        const auto envelope = "\x30\x23\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x07\x02\xa0\x16\x30\x14"
+            "\x02\x01\x01\x31\x00\x30\x0b\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x07\x01\x31\x00"sv;
+        expect(certificate_loader::load_pkcs7(as_bytes(envelope)).value().empty());
+        for (auto extra : {"\xa0\x03\x04\x01x"sv, "\xa1\x00"sv, "\x30\x00"sv}) {
+            std::string message(envelope);
+            for (auto offset : {1, 14, 16}) message[offset] += static_cast<char>(extra.size());
+            if (extra.front() == '\x30') {
+                message.back() = 2;
+                message.append(extra);
+            } else {
+                if (extra.front() == '\xa0') message[23] += static_cast<char>(extra.size());
+                message.insert(message.size() - 2, extra);
+            }
+            auto loaded = certificate_loader::load_pkcs7(as_bytes(message));
+            expect(!loaded && loaded.error().code == certificate_errc::invalid_encoding);
+        }
+    };
+
+    "collection_limits_apply_before_publishing_results"_test = [] {
+        auto cert = certificate_loader::load_file("dotnet.pem").value();
+        certificate_collection certs;
+        certs.add_range(std::array{cert, cert}).value();
+        auto pem = certs.export_certificate_pems().value();
+        auto der = certs.export_pkcs7().value();
+        for (bool bundle : {true, false}) {
+            auto input = bundle ? as_bytes(pem) : byte_view(der);
+            auto load = [&](certificate_collection_limits limits) {
+                return bundle ? certificate_loader::load_pem_bundle(input, limits)
+                              : certificate_loader::load_pkcs7(input, limits);
+            };
+            certificate_collection_limits exact{input.size(), 2};
+            exact.per_certificate.max_der_bytes = cert.raw_data().size();
+            expect(load(exact).value().size() == 2);
+            for (auto member : {&certificate_collection_limits::max_input_bytes, &certificate_collection_limits::max_certificates}) {
+                auto lower = exact;
+                --(lower.*member);
+                auto limited = load(lower);
+                expect(!limited && limited.error().code == errc::limit_exceeded);
+            }
+            --exact.per_certificate.max_der_bytes;
+            auto oversized = load(exact);
+            expect(!oversized && oversized.error().code == errc::limit_exceeded);
+            certificate_collection_limits raised;
+            ++raised.max_certificates;
+            auto invalid = load(raised);
+            expect(!invalid && invalid.error().code == errc::invalid_argument);
+        }
+        certificate_collection large;
+        large.add_range(std::vector<certificate>(certificate_collection_limits{}.max_certificates + 1, cert)).value();
+        auto too_many_pem = large.export_certificate_pems();
+        auto too_many_der = large.export_pkcs7();
+        expect(!too_many_pem && too_many_pem.error().code == errc::limit_exceeded);
+        expect(!too_many_der && too_many_der.error().code == errc::limit_exceeded);
+    };
+
     "standalone_collections_allow_duplicates_and_remove_the_first_match"_test = [] {
         certificate_collection defaults;
         expect(defaults.add(certificate_loader::load_file("dotnet.pem").value()).value() == 0);
@@ -291,6 +453,136 @@ int main()
                     ? make_error_code(store_errc::read_only) : make_error_code(errc::not_supported)));
             }
         }
+    };
+
+    "directory_stores_refresh_without_mutating_earlier_snapshots"_test = [] {
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = provider_context::create(choice).value();
+            temporary_directory dir;
+            auto store = certificate_store::open_directory(ctx, dir.path).value();
+            expect(store.certificates().value().empty());
+            auto leaf = certificate_loader::load_file(ctx, "dotnet.pem").value();
+            auto ca = certificate_loader::load_file(ctx, "authority.pem").value();
+            fs::copy_file("authority.pem", dir.path / "b.CrT");
+            write_der(dir.path / "a.der", leaf);
+            fs::copy_file("dotnet.pem", dir.path / "c.PEM");
+            fs::copy_file("certificate.pem", dir.path / "ignored.prv");
+            fs::create_directory(dir.path / "nested");
+            fs::copy_file("certificate.pem", dir.path / "nested" / "ignored.crt");
+            auto snapshot = store.certificates().value();
+            expect(snapshot.selected_provider() == choice && snapshot.size() == 2) << fatal;
+            expect(std::ranges::equal(snapshot.at(0).raw_data(), leaf.raw_data()));
+            expect(std::ranges::equal(snapshot.at(1).raw_data(), ca.raw_data()));
+            auto add = store.add(leaf);
+            auto remove = store.remove(ca);
+            expect(!add && add.error().code == store_errc::read_only);
+            expect(!remove && remove.error().code == store_errc::read_only);
+            fs::remove(dir.path / "b.CrT");
+            write_der(dir.path / "d.cer", certificate_loader::load_file(ctx, "certificate.pem").value());
+            auto refreshed = store.certificates().value();
+            expect(refreshed.size() == 2 && refreshed.find(by_dns_san{"example.test"}).value().size() == 1);
+            expect(!refreshed.contains(ca).value() && snapshot.contains(ca).value());
+            fs::copy_file("dotnet.pem", dir.path / "e.pem");
+            std::ofstream(dir.path / "e.pem", std::ios::app)
+                << "\n-----BEGIN CERTIFICATE-----\nAQID\n-----END CERTIFICATE-----\n";
+            auto incomplete = store.certificates();
+            expect(!incomplete && incomplete.error().code == certificate_errc::invalid_encoding);
+        }
+    };
+
+    "directory_stores_read_public_bundles_once_per_physical_file"_test = [] {
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = provider_context::create(choice).value();
+            auto leaf = certificate_loader::load_file(ctx, "dotnet.pem").value();
+            auto ca = certificate_loader::load_file(ctx, "authority.pem").value();
+            temporary_directory dir;
+            auto path = dir.path / "bundle.crt";
+            auto text = "-----BEGIN PRIVATE KEY-----\nAQID\n-----END PRIVATE KEY-----\n" +
+                leaf.export_pem().value() + "\n" + ca.export_pem().value() + "\n" + leaf.export_pem().value();
+            std::ofstream(path, std::ios::binary) << text;
+            fs::create_hard_link(path, dir.path / "alias.pem");
+            auto scan = [&](directory_store_limits limits) {
+                return certificate_store::open_directory(ctx, dir.path, open_mode::read_only, limits).value().certificates();
+            };
+            directory_store_limits exact{2, 2 * leaf.raw_data().size() + ca.raw_data().size(), 3, text.size()};
+            auto snapshot = scan(exact).value();
+            expect(snapshot.selected_provider() == choice && snapshot.size() == 2) << fatal;
+            expect(std::ranges::equal(snapshot.at(0).raw_data(), leaf.raw_data()));
+            expect(std::ranges::equal(snapshot.at(1).raw_data(), ca.raw_data()));
+            for (auto member : {&directory_store_limits::max_files, &directory_store_limits::max_input_bytes,
+                     &directory_store_limits::max_der_bytes, &directory_store_limits::max_certificates}) {
+                auto lower = exact;
+                --(lower.*member);
+                auto limited = scan(lower);
+                expect(!limited && limited.error().code == errc::limit_exceeded);
+            }
+            fs::remove(dir.path / "alias.pem");
+            fs::copy_file(path, dir.path / "alias.pem");
+            auto distinct_copy = scan(exact);
+            expect(!distinct_copy && distinct_copy.error().code == errc::limit_exceeded);
+            fs::remove(dir.path / "alias.pem");
+            std::ofstream(path) << "no certificates";
+            auto invalid = scan(exact);
+            expect(!invalid && invalid.error().code == certificate_errc::invalid_encoding);
+        }
+    };
+
+    "directory_store_requires_an_existing_readable_directory_and_bounds_each_scan"_test = [] {
+        temporary_directory dir;
+        auto path = dir.path / "store";
+        auto missing = certificate_store::open_directory(path);
+        expect(!missing && missing.error().code == store_errc::store_not_found && !fs::exists(path));
+        expect(!certificate_store::open_directory("certificate.pem"));
+        expect(!certificate_store::open_directory(fs::path{}));
+        fs::create_directory(path);
+        auto writable = certificate_store::open_directory(path, open_mode::read_write);
+        expect(!writable && writable.error().code == store_errc::read_only);
+        auto cert = certificate_loader::load_file("certificate.pem").value();
+        auto size = cert.raw_data().size();
+        fs::copy_file("certificate.pem", path / "one.pem");
+        write_der(path / "two.der", cert);
+        auto scan = [&](directory_store_limits limits) {
+            return certificate_store::open_directory(path, open_mode::read_only, limits).value().certificates();
+        };
+        expect(scan({2, 2 * size}).value().size() == 1);
+        auto files = scan({1, 2 * size});
+        auto bytes = scan({2, 2 * size - 1});
+        expect(!files && files.error().code == errc::limit_exceeded);
+        expect(!bytes && bytes.error().code == errc::limit_exceeded);
+        directory_store_limits raised;
+        ++raised.max_files;
+        auto invalid = certificate_store::open_directory(path, open_mode::read_only, raised);
+        expect(!invalid && invalid.error().code == errc::invalid_argument);
+        auto store = certificate_store::open_directory(path).value();
+        fs::rename(path, dir.path / "old");
+        auto gone = store.certificates();
+        expect(!gone && gone.error().code == store_errc::store_not_found);
+    };
+
+    "directory_store_follows_file_links_and_ignores_dangling_links"_test = [] {
+        temporary_directory dir;
+        auto path = dir.path / "store";
+        fs::create_directory(path);
+        auto cert = certificate_loader::load_file("certificate.pem").value();
+        fs::copy_file("certificate.pem", dir.path / "external");
+        std::error_code ec;
+        fs::create_symlink(fs::path("..") / "external", path / "link.pem", ec);
+#ifdef _WIN32
+        if (ec.value() == 1314) { // ERROR_PRIVILEGE_NOT_HELD without Developer Mode
+            std::cout << "Windows file symlinks unavailable: " << ec.message() << '\n';
+            return;
+        }
+#endif
+        expect(!ec) << fatal;
+        fs::create_symlink("link.pem", path / "alias.crt");
+        fs::create_symlink("missing", path / "dangling.cer");
+        auto store = certificate_store::open_directory(path, open_mode::read_only, {2, cert.raw_data().size(), 1}).value();
+        auto snapshot = store.certificates().value();
+        expect(snapshot.size() == 1 && snapshot.find(by_dns_san{"example.test"}).value().size() == 1);
+        fs::remove(dir.path / "external");
+        expect(store.certificates().value().empty());
     };
 
     "memory_store_uses_exact_der_and_owning_snapshots"_test = [] {

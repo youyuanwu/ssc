@@ -7,9 +7,9 @@ headers. Available components:
 | --- | --- | --- |
 | `ssc.core` | `<ssc/core.hpp>` | Results and errors, move-only secret storage, erasure, fixed-time comparison and OS random bytes |
 | `ssc.crypto` | `<ssc/crypto.hpp>` | Provider selection, one-shot and incremental SHA-256/384/512, HMAC-SHA-256 |
-| `ssc.x509` | `<ssc/x509.hpp>` | Public DER/PEM certificates, display and structured names, validity, serials, version, signature OID, SHA-2 fingerprints, raw and typed extensions, memory and Windows system stores, typed searches |
+| `ssc.x509` | `<ssc/x509.hpp>` | Public DER/PEM certificates, names, validity, serials, version, signature OID, SHA-2 fingerprints, raw and typed extensions, PEM and PKCS#7 collections, memory, directory and Windows system stores, typed searches |
 
-Directory stores, private keys, chain validation, CMS and TLS are
+Private keys, chain validation, CMS and TLS are
 [planned](docs/design/README.md), not implemented yet.
 
 ## Handle errors
@@ -99,6 +99,56 @@ Matches outlive the store. Search returns all matches in insertion order,
 including an empty collection for no matches. DNS search compares literal
 SAN entries; it does not validate a hostname or establish trust. See
 [stores and search](docs/design/stores.md) for other filters and `find_by_thumbprint`.
+
+## Exchange public certificate collections
+
+```cpp
+import std;
+import ssc.x509;
+
+ssc::result<ssc::bytes> pem_to_pkcs7(std::string_view pem)
+{
+    ssc::x509::certificate_collection certs;
+    if (auto status = certs.import_from_pem(pem); !status)
+        return std::unexpected(status.error());
+    return certs.export_pkcs7();
+}
+```
+
+Like .NET, `import_from_pem` appends recognized `CERTIFICATE` blocks in
+order, ignores unrelated text and labels, and leaves the collection unchanged
+on error. No recognized blocks means no additions. Use `certificate_loader::load`
+when you need exactly one certificate instead.
+
+`load_pem_bundle` and `load_pkcs7` return new collections from bytes.
+`export_certificate_pems` writes an ordered PEM bundle; `export_pkcs7` and
+`export_pkcs7_pem` write a certificates-only collection with the certificate
+set in canonical DER order, not a signed message.
+See [collection formats and limits](docs/design/encoding.md#public-collections).
+
+## Read a certificate directory
+
+```cpp
+import std;
+import ssc.x509;
+
+namespace x509 = ssc::x509;
+
+ssc::result<x509::certificate_collection> read_directory(const std::filesystem::path& path)
+{
+    auto store = x509::certificate_store::open_directory(path);
+    if (!store) return std::unexpected(store.error());
+    return store->certificates();
+}
+```
+
+Both providers rescan the directory on each `certificates()` call. Each
+`.pem`, `.crt`, `.cer` or `.der` file can contain a single DER certificate
+or a PEM bundle. SSC reads the public certificates in a combined PEM file
+without importing its key. File aliases are processed once per snapshot.
+The scan is read-only and nonrecursive. **File symlinks can point outside
+the directory**, so use a directory whose contents you control. See
+[directory stores](docs/design/stores.md#directory-stores) for limits and error handling.
 
 ## Open a Windows certificate store
 

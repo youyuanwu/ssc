@@ -7,7 +7,7 @@ This matrix tracks the certificate-centric subset of
 and related OpenSF operations. It maps behavior, not binary compatibility or
 one-to-one class names. Source names refer to the [OpenSF baseline](opensf.md).
 
-**Current state: core, digest, public certificates, memory and Windows stores implemented.** `Planned`
+**Current state: core, digest, public certificates, memory, directory and Windows stores implemented.** `Planned`
 means specified, `Deferred` means a later extension, and `Excluded` means
 intentionally outside SSC. Change a row to `Supported` only with links to
 passing tests and the tested providers. Split a row if provider support differs.
@@ -21,11 +21,11 @@ passing tests and the tested providers. Split a row if provider support differs.
 | `X509KeyStorageFlags` | Key container and machine/user selection | [Separate persistence, location and export options](keys.md) | Planned |
 | `Pkcs12LoaderLimits`, PFX export | `CertStore::PFXExport`, `CertificateManager::SaveAsPFX` | [Bounded import and explicit encrypted export](encoding.md) | Planned |
 | `ImportFromPem`, `ExportPkcs8PrivateKey` | `LinuxCryptUtil::ReadPrivateKey`, `WritePrivateKey` | [Explicit plain PEM import and compatibility export](keys.md) | Planned |
-| `ExportCertificatePems`, `ExportPkcs7Pem` | Bundle exchange | [Public collection codecs](encoding.md) | Planned |
+| `ImportFromPem`, `ExportCertificatePems`, `ExportPkcs7Pem` | Bundle exchange | [Public collection codecs](encoding.md#public-collections) | Supported: [OpenSSL and Windows Crypt32](../../tests/X509.Test.cpp), [.NET exchange](interop.md) |
 | `X509Store.Certificates`, `Add`, `Remove` | `CertStore::OpenMemoryStore` | [Memory store and snapshots](stores.md) | Supported: [OpenSSL and Windows Crypt32](../../tests/X509.Test.cpp) |
 | `X509Certificate2Collection.Add`, `AddRange`, `Contains`, `Remove`, `RemoveRange`, `Clear` | In-memory candidate lists | [Mutable standalone collections](stores.md#standalone-collections) | Supported: [OpenSSL and Windows Crypt32](../../tests/X509.Test.cpp), [.NET comparison](interop.md) |
 | `X509Store`, `StoreName`, `StoreLocation`, `OpenFlags` | `CertStore`, `InstallCertificate`, `UninstallCertificate` | [Windows My, Root and CA](stores.md#windows-system-stores) | Supported subset: [Crypt32](../../tests/WindowsStore.Test.cpp), [provider checks](../../tests/X509.Test.cpp), [.NET comparison](interop.md#windows-system-stores) |
-| Directory-backed stores | `LinuxCryptUtil::GetCertFiles` | [Portable directory stores](stores.md) | Planned |
+| Directory-backed stores | `LinuxCryptUtil::GetCertFiles` | [Read-only public certificate directories](stores.md#directory-stores) | Supported: [OpenSSL and Windows Crypt32](../../tests/X509.Test.cpp) |
 | `X509Certificate2Collection.Find`, `FindByThumbprint` | `X509FindValue`, `Thumbprint`, `X509FindSubjectAltName` | [Typed filters and algorithm-aware fingerprints](stores.md) | Supported subset: [OpenSSL and Windows Crypt32](../../tests/X509.Test.cpp), [.NET comparison](interop.md) |
 | `X500DistinguishedName`, `X509Extension` | Subject and SAN handling | [Structured names, raw OID lookup, SAN, KU, EKU, SKI, AKI, basic constraints](extensions.md) | Supported: [OpenSSL and Windows Crypt32](../../tests/X509.Test.cpp) |
 | `GetNameInfo`, `SerialNumberBytes`, `GetCertHashString` | Display and certificate identifiers | [Simple, DNS, email and URL names, padded serials, explicit SHA-2 hex](x509.md) | Supported: [Windows .NET comparison](interop.md) |

@@ -5,8 +5,8 @@
 `certificate_store` owns a move-only store handle. `certificates()` returns
 an owning `certificate_collection` snapshot, not a live view. Store mutations
 only affect subsequent snapshots. Editing a snapshot never changes the store.
-Collections, memory stores, Windows system stores and search are implemented.
-Portable directory stores are planned.
+Collections, memory stores, Windows system stores, read-only directory stores
+and search are implemented.
 
 ## Standalone collections
 
@@ -26,6 +26,9 @@ iterators and references. Copy a certificate to retain it across edits.
 - `clear()` removes every entry without changing `selected_provider()`.
 
 Mixing providers returns `provider_mismatch` even for identical DER.
+Unlike .NET's `X509Certificate.Equals` (issuer and serial), SSC uses exact
+DER identity for membership, deduplication and removal. Two distinct
+encodings with the same issuer and serial are not interchangeable.
 
 ## Example: index a public certificate
 
@@ -81,7 +84,45 @@ Operations on a moved-from store return `invalid_state`.
 | --- | --- | --- |
 | `open_memory()` | Empty process-local store on either platform | Writable |
 | `open(name, location, mode)` | Windows native backend only: existing `my`, `root` or `certificate_authority` at `current_user` or `local_machine` | Read-only by default; allow explicit writes to `my` only |
-| `open_directory(path, mode)` (planned) | Existing directory of public PEM/DER certificates on Linux or Windows | Initially read-only; later writes limited to SSC-managed entries |
+| `open_directory(path, mode, limits)` | Existing directory of public PEM/DER certificates on Linux or Windows | Read-only |
+
+## Directory stores
+
+`certificate_store::open_directory(path)` uses the default provider.
+`certificate_store::open_directory(ctx, path)` selects a provider explicitly.
+The path must be a readable directory. SSC records its absolute path at open,
+does not create it and rescans it for every snapshot. `read_write`, `add`
+and `remove` return `store_errc::read_only`.
+
+- Scan direct children in lexical filename order. Match `.crt`, `.pem`,
+  `.cer` and `.der` without regard to ASCII case. Contents, not the suffix,
+  determine PEM versus DER. Load one DER certificate or all recognized
+  `CERTIFICATE` blocks in [PEM bundle](encoding.md#public-collections) order.
+  Keep the first occurrence of identical DER across all files.
+- Like [.NET's OpenSSL system store](interop.md#implementation-references),
+  follow file symlinks, including targets outside the directory. The link's
+  name determines eligibility. Skip dangling links and non-regular targets;
+  never descend into subdirectories. The directory is **not** a containment
+  boundary. Only use directories and links controlled by trusted writers.
+- Resolve symlinks with `std::filesystem::canonical`. Only paths with
+  multiple hard links need `std::filesystem::equivalent` comparisons.
+  Each scan reads aliases once and charges separate copies independently.
+  These checks are path-based, not atomic with opening the file; a scan is
+  not a point-in-time snapshot of concurrent filesystem changes.
+- Fail the snapshot on enumeration, permission, read or certificate decoding
+  errors, including a candidate with no recognized certificates. Unrelated
+  text and key blocks in a bundle are ignored. Missing directories return
+  `store_errc::store_not_found`, unlike a successful empty scan.
+- `directory_store_limits` defaults to 4,096 candidate paths (including
+  aliases), 128 MiB of input, 4,096 certificates and 64 MiB of decoded DER.
+  The last three budgets apply after file alias detection but before DER
+  deduplication. The per-file [collection and certificate limits](encoding.md#public-collections)
+  also apply. Limits may be lowered only; excess returns `ssc::errc::limit_exceeded`.
+
+Explicit directories do not resolve OpenSF's `My` alias, open `.prv` files,
+or import private keys. SSC wipes the file buffer after extracting public
+certificates. Recursive discovery, key association, skip-and-report behavior
+and expiration sorting belong to the [OpenSF adapter](opensf.md#store-discovery-and-selection).
 
 ## Windows system stores
 
@@ -122,7 +163,7 @@ expose Windows stores, even on Windows.
   for explicit key persistence. Never silently drop or copy a key.
 - `remove(cert)` matches exact DER, never a subject prefix. Report absence.
   Do not delete separate key containers or externally managed directory files.
-- Directory writes require restricted permissions and atomic publication.
+- Future directory writes require restricted permissions and atomic publication.
   Constrain file resolution to the store, including symlink targets. A failed
   import must not expose an incomplete identity.
 

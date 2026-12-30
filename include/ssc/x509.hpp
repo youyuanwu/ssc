@@ -37,6 +37,7 @@ namespace detail {
     struct backend;
     struct certificate_impl;
     struct store_impl;
+    struct directory_store;
 }
 
 struct certificate_limits {
@@ -44,6 +45,12 @@ struct certificate_limits {
     std::size_t max_der_bytes = 1024 * 1024;
     std::size_t max_depth = 32;
     std::size_t max_elements = 16384;
+};
+
+struct certificate_collection_limits {
+    std::size_t max_input_bytes = 64 * 1024 * 1024;
+    std::size_t max_certificates = 4096;
+    certificate_limits per_certificate;
 };
 
 struct name_attribute {
@@ -226,12 +233,15 @@ private:
     friend class certificate_loader;
     friend class certificate_collection;
     friend class certificate_store;
+    friend struct detail::backend;
     friend struct detail::store_impl;
     result<void> check_provider(provider choice) const;
     extension_collection::decoder decoder() const noexcept;
     explicit certificate(std::shared_ptr<const detail::certificate_impl> impl) : impl_(std::move(impl)) {}
     std::shared_ptr<const detail::certificate_impl> impl_;
 };
+
+class certificate_collection;
 
 class certificate_loader {
 public:
@@ -242,8 +252,19 @@ public:
         certificate_limits limits = {});
     [[nodiscard]] static result<certificate> load_file(const provider_context& ctx,
         const std::filesystem::path& path, certificate_limits limits = {});
+    [[nodiscard]] static result<certificate_collection> load_pem_bundle(byte_view input,
+        certificate_collection_limits limits = {});
+    [[nodiscard]] static result<certificate_collection> load_pem_bundle(const provider_context& ctx,
+        byte_view input, certificate_collection_limits limits = {});
+    [[nodiscard]] static result<certificate_collection> load_pkcs7(byte_view input,
+        certificate_collection_limits limits = {});
+    [[nodiscard]] static result<certificate_collection> load_pkcs7(const provider_context& ctx,
+        byte_view input, certificate_collection_limits limits = {});
 
 private:
+    friend struct detail::directory_store;
+    static result<certificate_collection> load_pem_bundle(const provider_context& ctx,
+        byte_view input, certificate_collection_limits limits, std::size_t remaining_der);
     static result<certificate> load_der(const provider_context& ctx, byte_view input,
         certificate_limits limits, bytes* storage = nullptr);
 };
@@ -276,6 +297,11 @@ public:
     [[nodiscard]] result<void> remove_range(std::span<const certificate> certs);
     void clear() noexcept { entries_.clear(); }
 
+    [[nodiscard]] result<void> import_from_pem(std::string_view text, certificate_collection_limits limits = {});
+    [[nodiscard]] result<std::string> export_certificate_pems() const;
+    [[nodiscard]] result<bytes> export_pkcs7() const;
+    [[nodiscard]] result<std::string> export_pkcs7_pem() const;
+
     [[nodiscard]] result<certificate_collection> find(const by_fingerprint& filter) const;
     [[nodiscard]] result<certificate_collection> find(const by_subject& filter) const;
     [[nodiscard]] result<certificate_collection> find(const by_issuer& filter) const;
@@ -303,6 +329,13 @@ enum class store_name { my, root, certificate_authority };
 enum class store_location { current_user, local_machine };
 enum class open_mode { read_only, read_write };
 
+struct directory_store_limits {
+    std::size_t max_files = 4096;
+    std::size_t max_der_bytes = 64 * 1024 * 1024;
+    std::size_t max_certificates = 4096;
+    std::size_t max_input_bytes = 128 * 1024 * 1024;
+};
+
 class certificate_store {
 public:
     [[nodiscard]] static result<certificate_store> open_memory();
@@ -311,6 +344,10 @@ public:
         open_mode mode = open_mode::read_only);
     [[nodiscard]] static result<certificate_store> open(const provider_context& ctx, store_name name,
         store_location location, open_mode mode = open_mode::read_only);
+    [[nodiscard]] static result<certificate_store> open_directory(const std::filesystem::path& path,
+        open_mode mode = open_mode::read_only, directory_store_limits limits = {});
+    [[nodiscard]] static result<certificate_store> open_directory(const provider_context& ctx,
+        const std::filesystem::path& path, open_mode mode = open_mode::read_only, directory_store_limits limits = {});
     certificate_store(certificate_store&&) noexcept;
     certificate_store& operator=(certificate_store&&) noexcept;
     ~certificate_store();

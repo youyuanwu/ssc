@@ -49,15 +49,17 @@ struct store_impl {
     provider_context context;
 
 protected:
-    static const certificate_impl& native(const certificate& cert) { return *cert.impl_; }
     static certificate wrap(certificate_ptr impl) { return certificate(std::move(impl)); }
 };
 
 using store_ptr = std::unique_ptr<store_impl>;
 
 struct backend {
+    static const certificate_impl& native(const certificate& cert) { return *cert.impl_; }
+
     result<bytes> (*decode_base64)(std::string_view, std::size_t);
-    result<std::string> (*encode_pem)(byte_view);
+    result<std::string> (*encode_pem)(byte_view, const char* label);
+    result<bytes> (*encode_pkcs7)(std::span<const certificate>);
     result<certificate_ptr> (*load)(provider_context, certificate_limits, byte_view, bytes*);
     result<distinguished_name> (*name)(byte_view);
     result<void> (*constraints)(byte_view, basic_constraints&);

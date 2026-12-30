@@ -1,5 +1,6 @@
 #:property TargetFramework=net11.0
 using System.Diagnostics;
+using System.Formats.Asn1;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -21,9 +22,11 @@ foreach (string path in args.Skip(1))
     var expected = Describe(cert);
     var start = new ProcessStartInfo(Path.GetFullPath(args[0]))
     {
-        UseShellExecute = false, RedirectStandardOutput = true, ArgumentList = { path }
+        UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardInput = true,
+        StandardInputEncoding = new UTF8Encoding(false), ArgumentList = { "--exchange", path }
     };
     var collection = new X509Certificate2Collection(cert);
+    string bundle, pkcs7;
     try
     {
         foreach (string other in args.Skip(1))
@@ -49,12 +52,46 @@ foreach (string path in args.Skip(1))
         expected.Add("Collection.AfterRemove", string.Join(",", edited.Select(c => c.GetCertHashString(HashAlgorithmName.SHA256))));
         edited.RemoveRange(collection);
         expected.Add("Collection.Remaining", edited.Count.ToString());
+        var exported = collection.ExportCertificatePems();
+        expected.Add("Bundle.Export", Text(exported));
+        bundle = "notes\n-----BEGIN OTHER-----\nAQID\n-----END OTHER-----\n" + exported +
+            "\n-----BEGIN CERTIFICATE-----\n%%%\n-----END CERTIFICATE-----\n" +
+            cert.ExportCertificatePem() + "!!\n" + cert.ExportCertificatePem() + "\u00e9";
+        var imported = new X509Certificate2Collection();
+        try
+        {
+            imported.ImportFromPem(bundle);
+            expected.Add("Bundle.Import", string.Join(",", imported.Select(c => c.GetCertHashString(HashAlgorithmName.SHA256))));
+            int before = imported.Count;
+            try
+            {
+                imported.ImportFromPem(exported + "\n-----BEGIN CERTIFICATE-----\nAQID\n-----END CERTIFICATE-----");
+                throw new InvalidDataException(".NET accepted a non-certificate DER block");
+            }
+            catch (CryptographicException) when (imported.Count == before)
+            {
+                expected.Add("Bundle.Rollback", expected["Bundle.Import"]);
+            }
+        }
+        finally
+        {
+            foreach (var item in imported) item.Dispose();
+        }
+        pkcs7 = collection.ExportPkcs7Pem();
+        var ids = Ids(collection);
+        expected.Add("Pkcs7.Import", ids);
+        expected.Add("Pkcs7.Export", ids);
+        expected.Add("Pkcs7.ExportPem", ids);
     }
     finally
     {
         for (int i = 1; i < collection.Count; ++i) collection[i].Dispose();
     }
     using var probe = Process.Start(start) ?? throw new InvalidOperationException("Cannot start SSC probe");
+    probe.StandardInput.Write(bundle);
+    probe.StandardInput.Write('\0');
+    probe.StandardInput.Write(pkcs7);
+    probe.StandardInput.Close();
     var providers = new Dictionary<string, Dictionary<string, string>>();
     Dictionary<string, string>? actual = null;
     while (probe.StandardOutput.ReadLine() is string line)
@@ -66,7 +103,12 @@ foreach (string path in args.Skip(1))
             actual = new();
             providers.Add(parts[1], actual);
         }
-        else if (actual != null) actual.Add(parts[0], parts[1]);
+        else if (actual != null) actual.Add(parts[0], parts[0] switch
+        {
+            "Pkcs7.Export" => ReadPkcs7(Convert.FromHexString(parts[1])),
+            "Pkcs7.ExportPem" => ReadPkcs7Pem(Encoding.ASCII.GetString(Convert.FromHexString(parts[1]))),
+            _ => parts[1]
+        });
         else throw new InvalidDataException("Missing provider label");
     }
     probe.WaitForExit();
@@ -95,6 +137,50 @@ static string Preview(string? s) => s == null ? "<missing>" : s.Length > 100 ? s
 static string Text(string s) => Convert.ToHexString(Encoding.UTF8.GetBytes(s));
 static string Ids(X509Certificate2Collection matches) =>
     string.Join(",", matches.Select(c => c.GetCertHashString(HashAlgorithmName.SHA256)).Order(StringComparer.Ordinal));
+
+static string ReadPkcs7Pem(string pem)
+{
+    var fields = PemEncoding.Find(pem);
+    var der = Convert.FromBase64String(pem[fields.Base64Data]);
+    if (pem != PemEncoding.WriteString("PKCS7", der)) throw new InvalidDataException("Noncanonical PKCS7 PEM");
+    return ReadPkcs7(der);
+}
+
+static string ReadPkcs7(byte[] der)
+{
+    if (X509Certificate2.GetCertContentType(der) != X509ContentType.Pkcs7)
+        throw new InvalidDataException("Expected a PKCS7 collection");
+    // Import accepts unsorted certificate sets. Check the actual DER before comparing IDs.
+    var reader = new AsnReader(der, AsnEncodingRules.DER);
+    var info = reader.ReadSequence();
+    reader.ThrowIfNotEmpty();
+    var explicitTag = new Asn1Tag(TagClass.ContextSpecific, 0, true);
+    if (info.ReadObjectIdentifier() != "1.2.840.113549.1.7.2") throw new InvalidDataException("Expected SignedData");
+    var wrapper = info.ReadSequence(explicitTag);
+    info.ThrowIfNotEmpty();
+    var signed = wrapper.ReadSequence();
+    wrapper.ThrowIfNotEmpty();
+    if (signed.ReadInteger() != 1) throw new InvalidDataException("Unexpected SignedData version");
+    signed.ReadSetOf().ThrowIfNotEmpty();
+    var content = signed.ReadSequence();
+    if (content.ReadObjectIdentifier() != "1.2.840.113549.1.7.1") throw new InvalidDataException("Expected data");
+    content.ThrowIfNotEmpty();
+    if (signed.PeekTag().HasSameClassAndValue(explicitTag)) signed.ReadSetOf(explicitTag);
+    signed.ReadSetOf().ThrowIfNotEmpty();
+    signed.ThrowIfNotEmpty();
+    var imported = new X509Certificate2Collection();
+    try
+    {
+#pragma warning disable SYSLIB0057 // X509CertificateLoader has no PKCS7 collection loader.
+        imported.Import(der);
+#pragma warning restore SYSLIB0057
+        return Ids(imported);
+    }
+    finally
+    {
+        foreach (var item in imported) item.Dispose();
+    }
+}
 
 static int CheckStores(string executable)
 {

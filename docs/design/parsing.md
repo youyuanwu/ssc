@@ -9,8 +9,12 @@ OpenSSL so a Windows-native build does not acquire an OpenSSL dependency.
 
 ## Single public certificate
 
-SSC bounds file reads, checks for exactly one PEM block or DER object, and
-enforces DER length, nesting and element limits before native X.509 decoding.
+Single-certificate and directory loads share a [bounded binary stream reader](../../src/certificate_file.hpp).
+It measures the opened `std::ifstream` before allocation and rejects short
+reads or extra bytes. Directory files use `secure_buffer` because a bundle
+may also contain private material. The single-certificate loader checks for
+exactly one PEM block or DER object and enforces DER length, nesting and
+element limits before native X.509 decoding.
 The selected backend decodes Base64 separately so the same checks apply to
 PEM input and fingerprints always cover the exact input DER.
 

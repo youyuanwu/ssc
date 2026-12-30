@@ -10,6 +10,7 @@ module;
 
 #include <openssl/err.h>
 #include <openssl/pem.h>
+#include <openssl/pkcs7.h>
 #include <openssl/x509v3.h>
 
 #ifdef SSC_BUILD_MODULES
@@ -35,16 +36,17 @@ static result<bytes> decode_base64(std::string_view text, std::size_t size)
     return output;
 }
 
-static result<std::string> encode_pem(byte_view der)
+static result<std::string> encode_pem(byte_view der, const char* label)
 {
     std::unique_ptr<BIO, decltype(&BIO_free)> bio(BIO_new(BIO_s_mem()), BIO_free);
-    if (!bio || PEM_write_bio(bio.get(), PEM_STRING_X509, "",
+    if (!bio || PEM_write_bio(bio.get(), label, "",
         reinterpret_cast<const unsigned char*>(der.data()), static_cast<long>(der.size())) <= 0) {
         return failure("PEM_write_bio", errc::provider_failure);
     }
     char* text = nullptr;
     auto length = BIO_get_mem_data(bio.get(), &text);
     if (length <= 0) return failure("BIO_get_mem_data", errc::provider_failure);
+    if (text[length - 1] == '\n') --length;
     return std::string(text, length);
 }
 
@@ -150,6 +152,7 @@ struct openssl_certificate final : certificate_impl {
         : certificate_impl(ctx, limits, openssl_backend), cert_(std::move(cert)), der_(std::move(der)) {}
 
     byte_view encoded() const noexcept override { return der_; }
+    X509* get() const noexcept { return cert_.get(); }
     unsigned version() const noexcept override { return static_cast<unsigned>(X509_get_version(cert_.get()) + 1); }
     result<std::string> signature_algorithm() const override
     {
@@ -215,6 +218,25 @@ private:
     owner cert_;
     bytes der_;
 };
+
+static result<bytes> encode_pkcs7(std::span<const certificate> certificates)
+{
+    std::unique_ptr<PKCS7, decltype(&PKCS7_free)> message(
+        PKCS7_sign(nullptr, nullptr, nullptr, nullptr, PKCS7_PARTIAL | PKCS7_DETACHED), PKCS7_free);
+    if (!message) return failure("PKCS7_sign", errc::provider_failure);
+    for (const auto& cert : certificates) {
+        auto native = static_cast<const openssl_certificate&>(backend::native(cert)).get();
+        if (PKCS7_add_certificate(message.get(), native) != 1) {
+            return failure("PKCS7_add_certificate", errc::provider_failure);
+        }
+    }
+    int length = i2d_PKCS7(message.get(), nullptr);
+    if (length <= 0) return failure("i2d_PKCS7", errc::provider_failure);
+    bytes output(length);
+    auto cursor = reinterpret_cast<unsigned char*>(output.data());
+    if (i2d_PKCS7(message.get(), &cursor) != length) return failure("i2d_PKCS7", errc::provider_failure);
+    return output;
+}
 
 static result<certificate_ptr> load_openssl(provider_context ctx, certificate_limits limits,
     byte_view der, bytes* storage)
@@ -373,7 +395,7 @@ static result<store_ptr> open_memory(provider_context ctx)
     return std::make_unique<openssl_memory_store>(ctx);
 }
 
-const backend openssl_backend{decode_base64, encode_pem, load_openssl, decode_name,
+const backend openssl_backend{decode_base64, encode_pem, encode_pkcs7, load_openssl, decode_name,
     constraints, usage, purposes, alt_names, subject_id, authority_id, open_memory};
 
 }

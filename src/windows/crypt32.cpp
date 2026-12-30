@@ -39,20 +39,25 @@ static result<bytes> decode_base64(std::string_view text, std::size_t size)
     return output;
 }
 
-static result<std::string> encode_pem(byte_view input)
+static result<std::string> encode_pem(byte_view input, const char* label)
 {
     auto data = reinterpret_cast<const BYTE*>(input.data());
     auto size = static_cast<DWORD>(input.size());
-    constexpr DWORD flags = CRYPT_STRING_BASE64HEADER | CRYPT_STRING_NOCR;
+    constexpr DWORD flags = CRYPT_STRING_BASE64 | CRYPT_STRING_NOCR;
     DWORD length = 0;
     if (!CryptBinaryToStringA(data, size, flags, nullptr, &length)) {
         return win_error("CryptBinaryToStringA", errc::provider_failure);
     }
-    std::string pem(length, '\0');
-    if (!CryptBinaryToStringA(data, size, flags, pem.data(), &length)) {
+    std::string pem = std::string("-----BEGIN ") + label + "-----\n";
+    auto offset = pem.size();
+    pem.resize(offset + length);
+    if (!CryptBinaryToStringA(data, size, flags, pem.data() + offset, &length)) {
         return win_error("CryptBinaryToStringA", errc::provider_failure);
     }
-    pem.resize(length);
+    pem.resize(offset + length);
+    pem += "-----END ";
+    pem += label;
+    pem += "-----";
     return pem;
 }
 
@@ -192,6 +197,29 @@ struct windows_certificate final : certificate_impl {
 private:
     owner cert_;
 };
+
+static result<bytes> encode_pkcs7(std::span<const certificate> certificates)
+{
+    store_handle store(CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0, CERT_STORE_ENUM_ARCHIVED_FLAG, nullptr));
+    if (!store) return win_error("CertOpenStore", errc::provider_failure);
+    for (const auto& cert : certificates) {
+        auto native = static_cast<const windows_certificate&>(backend::native(cert)).get();
+        if (!CertAddCertificateLinkToStore(store.get(), native, CERT_STORE_ADD_ALWAYS, nullptr)) {
+            return win_error("CertAddCertificateLinkToStore", errc::provider_failure);
+        }
+    }
+    CRYPT_DATA_BLOB blob{};
+    auto save = [&] {
+        return CertSaveStore(store.get(), X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
+            CERT_STORE_SAVE_AS_PKCS7, CERT_STORE_SAVE_TO_MEMORY, &blob, 0);
+    };
+    if (!save()) return win_error("CertSaveStore", errc::provider_failure);
+    bytes output(blob.cbData);
+    blob.pbData = reinterpret_cast<BYTE*>(output.data());
+    if (!save()) return win_error("CertSaveStore", errc::provider_failure);
+    output.resize(blob.cbData);
+    return output;
+}
 
 static result<void> check_certificate(const CERT_INFO& info)
 {
@@ -338,7 +366,7 @@ struct windows_store final : store_impl {
         if (system_mode_ == open_mode::read_only) {
             return std::unexpected(error{store_errc::read_only, "certificate_store::add"});
         }
-        const auto& source = static_cast<const windows_certificate&>(native(cert));
+        const auto& source = static_cast<const windows_certificate&>(backend::native(cert));
         if (system_mode_) {
             if (has_key_property(source.get())) {
                 return std::unexpected(error{errc::not_supported, "add certificate with private key"});
@@ -378,7 +406,7 @@ struct windows_store final : store_impl {
         if (system_mode_ == open_mode::read_only) {
             return std::unexpected(error{store_errc::read_only, "certificate_store::remove"});
         }
-        auto found = find_exact(static_cast<const windows_certificate&>(native(cert)));
+        auto found = find_exact(static_cast<const windows_certificate&>(backend::native(cert)));
         if (!found) return std::unexpected(found.error());
         if (!*found) return std::unexpected(error{store_errc::not_found, "certificate_store::remove"});
         // CertDeleteCertificateFromStore consumes the context even on failure.
@@ -485,7 +513,7 @@ static result<store_ptr> open_system(provider_context ctx, store_name name, stor
     return adopt_system_store(ctx, std::move(store), mode);
 }
 
-const backend crypt32_backend{decode_base64, encode_pem, load_crypt32, decode_name,
+const backend crypt32_backend{decode_base64, encode_pem, encode_pkcs7, load_crypt32, decode_name,
     constraints, usage, purposes, alt_names, subject_id, authority_id, open_memory, open_system};
 
 }

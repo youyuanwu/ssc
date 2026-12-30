@@ -48,6 +48,23 @@ static void inspect_stores(const provider_context& ctx)
     }
 }
 
+static void exchange(const provider_context& ctx, const certificate_collection& collection,
+    std::string_view pem, std::string_view pkcs7)
+{
+    certificate_collection imported(ctx);
+    imported.import_from_pem(pem).value();
+    ids("Bundle.Import", imported, false);
+    auto exported = collection.export_certificate_pems().value();
+    text("Bundle.Export", exported);
+    auto malformed = imported.import_from_pem(exported + "\n-----BEGIN CERTIFICATE-----\nAQID\n-----END CERTIFICATE-----");
+    if (!malformed && malformed.error().code == certificate_errc::invalid_encoding) {
+        ids("Bundle.Rollback", imported, false);
+    }
+    ids("Pkcs7.Import", certificate_loader::load_pkcs7(ctx, std::as_bytes(std::span(pkcs7))).value());
+    std::cout << "Pkcs7.Export=" << crypto::to_hex(collection.export_pkcs7().value()) << '\n';
+    text("Pkcs7.ExportPem", collection.export_pkcs7_pem().value());
+}
+
 static void inspect(const certificate_collection& collection)
 {
     const auto& cert = collection.at(0);
@@ -120,6 +137,12 @@ int main(int argc, char** argv)
         return 2;
     }
     bool stores = argc == 2 && std::string_view(argv[1]) == "--windows-stores";
+    bool exchanging = std::string_view(argv[1]) == "--exchange";
+    std::string pem, pkcs7;
+    if (exchanging && (argc < 3 || !std::getline(std::cin, pem, '\0') || !std::getline(std::cin, pkcs7, '\0'))) {
+        std::cerr << "Expected PEM bundle and PKCS7 PEM on standard input\n";
+        return 2;
+    }
     for (auto choice : {provider::cng, provider::openssl}) {
         if (!stores && !provider_context::available(choice)) continue;
         try {
@@ -129,8 +152,10 @@ int main(int argc, char** argv)
                 return 0;
             }
             auto store = certificate_store::open_memory(ctx).value();
-            for (int i = 1; i < argc; ++i) store.add(certificate_loader::load_file(ctx, argv[i]).value()).value();
-            inspect(store.certificates().value());
+            for (int i = exchanging ? 2 : 1; i < argc; ++i) store.add(certificate_loader::load_file(ctx, argv[i]).value()).value();
+            auto snapshot = store.certificates().value();
+            inspect(snapshot);
+            if (exchanging) exchange(ctx, snapshot, pem, pkcs7);
         } catch (const std::bad_expected_access<error>& failure) {
             const auto& e = failure.error();
             std::cerr << argv[1] << ": " << e.operation << " failed: " << e.code.message()

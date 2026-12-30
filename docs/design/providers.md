@@ -107,7 +107,7 @@ the backend, not a named OpenSSL 3 algorithm provider.
 | Keys and cryptographic operations | OpenSSL EVP | BCrypt / NCrypt |
 | Certificate primitives, path building and CMS | OpenSSL `libcrypto` | Windows certificate, chain and message APIs |
 | Memory stores | Supported | Supported |
-| Directory stores | Planned | Planned |
+| Public PEM/DER directory stores | Read-only | Read-only |
 | Windows named stores and native key associations | Not exposed by this backend | Windows certificate store APIs |
 | Default trust source | OpenSSL default trust paths | Windows system trust |
 | [Optional TLS bindings](native-interop.md) | OpenSSL `libssl` | Schannel |

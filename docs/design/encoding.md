@@ -9,7 +9,7 @@ decode says nothing about trust.
 | Format | Proposed operation | Behavior |
 | --- | --- | --- |
 | DER / PEM certificate | `load`, `export_der`, `export_pem` | One public certificate. Preserve original DER for fingerprinting. |
-| PEM certificate bundle | `load_pem_bundle`, `export_certificate_pems` | Preserve input order, export public certificates only. |
+| PEM certificate bundle | `load_pem_bundle`, `import_from_pem`, `export_certificate_pems` | Preserve input order and duplicates, export public certificates only. |
 | PKCS#7 certificate collection | `load_pkcs7`, `export_pkcs7`, `export_pkcs7_pem` | Certificates-only SignedData; no assertion of signature or chain order. |
 | SPKI | `public_key` import/export | Public algorithm parameters and key material. |
 | Encrypted PKCS#8 | `private_key` import/export | Require an explicit password and [export permission](keys.md). |
@@ -23,6 +23,42 @@ provider directly, not the higher-level `ssc.cms` target. Match .NET's
 [ExportCertificatePems](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.x509certificates.x509certificate2collection.exportcertificatepems?view=net-11.0)
 and [ExportPkcs7Pem](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.x509certificates.x509certificate2collection.exportpkcs7pem?view=net-11.0)
 for public collection exchange.
+
+## Public collections
+
+`certificate_loader::load_pem_bundle(bytes)` returns a new collection.
+`certificate_collection::import_from_pem(text)` appends to an existing one
+using its bound provider. Both follow .NET's `ImportFromPem` selection rules:
+ignore surrounding text, unrelated labels (including key blocks) and invalid
+Base64 candidates. A recognized `CERTIFICATE` block must contain one valid
+DER certificate. A failure leaves the destination unchanged. No matching
+blocks is a successful empty import. `export_certificate_pems()` separates
+certificates with one LF and adds no final newline.
+
+For UTF-8 text, SSC applies .NET 11's final-character exception in UTF-16
+code units: a single trailing `!` or `é` is permitted, but two characters
+or one supplementary character are not. The overall input bound applies
+even to ignored text. Only valid Base64 candidates are charged against the
+per-certificate limits. SSC rejects negative serial numbers even where
+Windows .NET accepts them.
+
+`certificate_loader::load_pkcs7(bytes)` accepts a single DER object or
+`PKCS7` PEM block. SSC checks the certificates-only SignedData envelope
+before handing each original certificate slice to the selected native decoder.
+Only version 1, empty digest and signer sets, absent or empty data and
+ordinary X.509 certificates are supported. CRLs, signed messages, other
+certificate choices and trailing data are rejected. The empty collection
+is supported. `export_pkcs7()` returns DER and `export_pkcs7_pem()` returns
+PEM. Providers may emit an unsorted certificate set. SSC orders the original
+complete certificate encodings lexicographically inside the native envelope
+without changing the collection or dropping duplicates. Import accepts
+unsorted sets from .NET and other producers. Set order is not chain order.
+
+`certificate_collection_limits` allows callers to lower the default 64 MiB
+input and 4,096 certificate limits. `per_certificate` applies the usual
+[single-object limits](parsing.md) to each member. Exports enforce the
+default count and encoded size ceilings. Neither format imports keys or
+establishes trust.
 
 ## Parsing and output
 

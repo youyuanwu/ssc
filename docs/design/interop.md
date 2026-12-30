@@ -30,6 +30,13 @@ SHA-256 thumbprint, serial number and validity at both endpoints. It compares
 sorted SHA-256 IDs, not just match counts. A separate collection check compares
 the index of an appended duplicate, the ordered IDs after removing its first
 occurrence and the remaining count after range removal.
+The checker sends .NET-generated PEM and PKCS#7 collections to SSC over
+standard input, including unrelated text, invalid Base64, Unicode boundary
+cases and a duplicate in the PEM case. It compares ordered PEM output
+byte-for-byte and verifies rollback after a valid block followed by invalid
+certificate DER. Before importing SSC's PKCS#7 DER and PEM back into .NET
+and comparing sorted SHA-256 IDs, `AsnReader` checks DER `SET OF` ordering.
+Ordinary .NET collection import alone would not detect an unsorted set.
 Any missing, unexpected or differing field fails the command.
 Text fields are compared as UTF-8 hex so separators and line endings survive
 the line-oriented probe protocol. Display names can vary by OS and locale;
@@ -69,6 +76,20 @@ or trust store.
 
 Compared against `dotnet/runtime` v11.0.1:
 
+- [PEM block selection](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/PemEncoding.cs)
+  is separate from certificate decoding. SSC follows the collection behavior
+  without relaxing its single-certificate loader. PKCS#7 export uses
+  [OpenSSL partial SignedData](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/native/libs/System.Security.Cryptography.Native/pal_pkcs7.c)
+  or [Crypt32 CertSaveStore](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/StorePal.Windows.Export.cs).
+  Native bulk decoders `d2i_PKCS7` and `CryptQueryObject` also accept
+  SignedData with a payload. SSC checks the certificates-only envelope and
+  applies each member's limits before calling its native X.509 decoder.
+- [OpenSslCachedSystemStoreProvider](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslCachedSystemStoreProvider.cs)
+  uses `stat` to follow links to regular files and deduplicates certificates.
+  SSC also follows file links and loads multiple public certificates from
+  PEM bundles. Its [directory stores](stores.md#directory-stores) select
+  specific suffixes, do not assign trust or load user-store PFX files, and
+  report candidate failures rather than silently returning an incomplete set.
 - [X509Store](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/X509Store.cs)
   returns a fresh certificate collection. Unlike the [.NET Windows store](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/StorePal.Windows.cs),
   SSC's memory store rejects duplicate DER rather than replacing an entry,
