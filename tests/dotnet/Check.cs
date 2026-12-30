@@ -21,6 +21,30 @@ foreach (string path in args.Skip(1))
     {
         UseShellExecute = false, RedirectStandardOutput = true, ArgumentList = { path }
     };
+    var collection = new X509Certificate2Collection(cert);
+    try
+    {
+        foreach (string other in args.Skip(1))
+        {
+            if (other == path) continue;
+            var candidate = X509CertificateLoader.LoadCertificateFromFile(other);
+            if (collection.Any(c => c.RawDataMemory.Span.SequenceEqual(candidate.RawDataMemory.Span)))
+            {
+                candidate.Dispose();
+                continue;
+            }
+            collection.Add(candidate);
+            start.ArgumentList.Add(other);
+        }
+        expected.Add("Find.Thumbprint", Ids(collection.FindByThumbprint(HashAlgorithmName.SHA256, expected["SHA256"])));
+        expected.Add("Find.Serial", Ids(collection.Find(X509FindType.FindBySerialNumber, cert.SerialNumber, false)));
+        expected.Add("Find.NotBefore", Ids(collection.Find(X509FindType.FindByTimeValid, cert.NotBefore, false)));
+        expected.Add("Find.NotAfter", Ids(collection.Find(X509FindType.FindByTimeValid, cert.NotAfter, false)));
+    }
+    finally
+    {
+        for (int i = 1; i < collection.Count; ++i) collection[i].Dispose();
+    }
     using var probe = Process.Start(start) ?? throw new InvalidOperationException("Cannot start SSC probe");
     var providers = new Dictionary<string, Dictionary<string, string>>();
     Dictionary<string, string>? actual = null;
@@ -60,6 +84,8 @@ return failures == 0 ? 0 : 1;
 
 static string Preview(string? s) => s == null ? "<missing>" : s.Length > 100 ? s[..100] + "..." : s;
 static string Text(string s) => Convert.ToHexString(Encoding.UTF8.GetBytes(s));
+static string Ids(X509Certificate2Collection matches) =>
+    string.Join(",", matches.Select(c => c.GetCertHashString(HashAlgorithmName.SHA256)).Order(StringComparer.Ordinal));
 
 static Dictionary<string, string> Describe(X509Certificate2 c)
 {

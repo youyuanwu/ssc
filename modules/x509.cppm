@@ -24,4 +24,13 @@ export namespace ssc::x509 {
     using ::ssc::x509::extension_collection;
     using ::ssc::x509::certificate;
     using ::ssc::x509::certificate_loader;
+    using ::ssc::x509::by_fingerprint;
+    using ::ssc::x509::by_subject;
+    using ::ssc::x509::by_issuer;
+    using ::ssc::x509::by_common_name;
+    using ::ssc::x509::by_dns_san;
+    using ::ssc::x509::by_serial_number;
+    using ::ssc::x509::valid_at;
+    using ::ssc::x509::certificate_collection;
+    using ::ssc::x509::certificate_store;
 }

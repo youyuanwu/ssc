@@ -2,7 +2,7 @@
 #include <utility>
 
 ssc::result<ssc::crypto::digest> module_digest(ssc::crypto::hasher stream);
-ssc::result<ssc::x509::certificate> module_load();
+ssc::result<ssc::x509::certificate_collection> module_load();
 
 bool mixed_round_trip()
 {
@@ -10,9 +10,11 @@ bool mixed_round_trip()
     if (!stream) return false;
     auto result = module_digest(std::move(*stream));
     auto expected = ssc::crypto::hash(ssc::crypto::hash_algorithm::sha256, {});
-    auto cert = module_load();
-    if (!cert) return false;
-    auto extensions = cert->extensions();
+    auto collection = module_load();
+    if (!collection) return false;
+    auto matches = collection->find(ssc::x509::by_dns_san{"EXAMPLE.TEST"});
+    if (!matches || matches->size() != 1) return false;
+    auto extensions = matches->at(0).extensions();
     if (!extensions) return false;
     auto san = extensions->get<ssc::x509::subject_alternative_name>();
     return result && expected && *result == *expected && san && *san &&

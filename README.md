@@ -7,9 +7,9 @@ headers. Available components:
 | --- | --- | --- |
 | `ssc.core` | `<ssc/core.hpp>` | Results and errors, move-only secret storage, erasure, fixed-time comparison and OS random bytes |
 | `ssc.crypto` | `<ssc/crypto.hpp>` | Provider selection, one-shot and incremental SHA-256/384/512, HMAC-SHA-256 |
-| `ssc.x509` | `<ssc/x509.hpp>` | Public DER/PEM certificates, display and structured names, validity, serials, version, signature OID, SHA-2 fingerprints, raw and typed extensions |
+| `ssc.x509` | `<ssc/x509.hpp>` | Public DER/PEM certificates, display and structured names, validity, serials, version, signature OID, SHA-2 fingerprints, raw and typed extensions, memory stores and typed searches |
 
-Certificate stores, private keys, chain validation, CMS and TLS are
+Persistent stores, private keys, chain validation, CMS and TLS are
 [planned](docs/design/README.md), not implemented yet.
 
 ## Inspect a certificate
@@ -45,6 +45,32 @@ See [certificate limits and ownership](docs/design/x509.md).
 uppercase hex, `serial_number_bytes()` includes the ASN.1 sign byte, and
 `normalized_serial_number()` returns the unsigned magnitude. `raw_data()`
 borrows DER from the certificate; `export_der()` makes an owning copy.
+
+## Search a memory store
+
+```cpp
+import std;
+import ssc.x509;
+
+namespace x509 = ssc::x509;
+
+ssc::result<x509::certificate_collection> find_server(const x509::certificate& cert)
+{
+    auto ctx = ssc::provider_context::create(cert.selected_provider());
+    if (!ctx) return std::unexpected(ctx.error());
+    auto store = x509::certificate_store::open_memory(*ctx);
+    if (!store) return std::unexpected(store.error());
+    if (auto added = store->add(cert); !added) return std::unexpected(added.error());
+    auto snapshot = store->certificates();
+    if (!snapshot) return std::unexpected(snapshot.error());
+    return snapshot->find(x509::by_dns_san{"server.example.org"});
+}
+```
+
+Matches outlive the store. Search returns all matches in insertion order,
+including an empty collection for no matches. DNS search compares literal
+SAN entries; it does not validate a hostname or establish trust. See
+[stores and search](docs/design/stores.md) for other filters and `find_by_thumbprint`.
 
 ## Windows development
 

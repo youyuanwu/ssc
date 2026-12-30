@@ -4,7 +4,9 @@
 
 `certificate_store` owns a move-only store handle. `certificates()` returns
 an owning `certificate_collection` snapshot, not a live view. Store mutations
-only affect subsequent snapshots. A snapshot is iterable as a C++ range.
+only affect subsequent snapshots. A snapshot is a read-only C++ range with
+`size()`, `empty()`, `at(index)` and `selected_provider()`. Memory stores
+and search are implemented; persistent stores are planned.
 
 ## Example: index a public certificate
 
@@ -38,13 +40,21 @@ The returned matches outlive the temporary store. No system store changes.
 
 ## Opening and changing a store
 
+The memory store holds shared immutable native certificates in insertion
+order. A snapshot copies those references, not DER or decoded metadata.
+It does not open a Windows store or an OpenSSL trust store. This preserves
+distinct entries even when issuer, serial number and expiry coincide.
+`add` reports `already_exists` for identical DER; `remove` reports `not_found`
+for missing DER. Both reject a different provider with `provider_mismatch`.
+Operations on a moved-from store return `invalid_state`.
+
 | Factory | Backend | Access |
 | --- | --- | --- |
 | `open_memory()` | Empty process-local store on either platform | Writable |
 | `open(name, location, mode)` | Windows native backend only: existing `my`, `root` or `certificate_authority` at `current_user` or `local_machine` | Read-only by default; allow explicit writes to `my` only |
 | `open_directory(path, mode)` | Existing directory of public PEM/DER certificates on Linux or Windows | Initially read-only; later writes limited to SSC-managed entries |
 
-Persistent stores default to `open_mode::read_only`. An explicit `read_write`
+Planned persistent stores default to `open_mode::read_only`. An explicit `read_write`
 request must succeed as requested or fail. Never create missing directories,
 guess a profile, map an unsupported name to another backend or modify system
 trust roots. Each factory accepts a [provider context](providers.md) as a
@@ -73,17 +83,24 @@ auto directory = x509::certificate_store::open_directory(openssl_ctx, cert_dir);
 ## Search is not selection
 
 `find(filter)` returns all matches in snapshot order, possibly none. Filters
-own their values. Invalid inputs such as a malformed fingerprint fail during
-construction, not as empty results.
+own their values. Searches check arguments before scanning, even on an empty
+snapshot. An invalid filter returns `invalid_argument`; a failed metadata
+read fails the search rather than returning partial matches.
 
 | Filter | Comparison |
 | --- | --- |
 | `by_fingerprint` | Algorithm and digest of certificate DER |
 | `by_subject`, `by_issuer` | Encoded distinguished name, not display text |
-| `by_common_name` | Exact CN value |
-| `by_dns_san` | Case-insensitive literal DNS entry, not wildcard expansion |
-| `by_serial_number` | Serial bytes; combine with issuer for issuer-scoped lookup |
-| `valid_at` | Within the validity interval; no trust or revocation check |
+| `by_common_name` | Entire subject CN attribute, ignoring ASCII case; no display-name fallback |
+| `by_dns_san` | ASCII case-insensitive literal DNS entry, no wildcard expansion or CN fallback |
+| `by_serial_number` | Unsigned big-endian bytes, ignoring leading zero padding; filter by issuer first for issuer-scoped lookup |
+| `valid_at` | Inclusive UTC `not_before` through `not_after`; no trust or revocation check |
+
+`find_by_thumbprint(algorithm, bytes_or_hex)` is the .NET-style alternative
+to `find(by_fingerprint{digest})`. Supply an explicit SHA-2 algorithm and
+the exact digest length. Hex accepts either case, without separators.
+Unlike OpenSF credential selection, search never sorts by expiry or drops
+equal-expiry candidates.
 
 Search performs no network I/O. [Validation](validation.md) determines trust;
 [credential selection](tls.md) chooses among renewals. Neither is implicit.

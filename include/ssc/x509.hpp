@@ -196,6 +196,8 @@ public:
 
 private:
     friend class certificate_loader;
+    friend class certificate_collection;
+    friend class certificate_store;
     extension_collection::decoder decoder() const noexcept;
     explicit certificate(std::shared_ptr<const detail::certificate_impl> impl) : impl_(std::move(impl)) {}
     std::shared_ptr<const detail::certificate_impl> impl_;
@@ -214,6 +216,64 @@ public:
 private:
     static result<certificate> load_der(const provider_context& ctx, byte_view input,
         certificate_limits limits, bytes* storage = nullptr);
+};
+
+struct by_fingerprint { crypto::digest id; };
+struct by_subject { distinguished_name name; };
+struct by_issuer { distinguished_name name; };
+struct by_common_name { std::string name; };
+struct by_dns_san { std::string name; };
+struct by_serial_number { bytes number; };
+struct valid_at { std::chrono::sys_seconds time; };
+
+class certificate_collection {
+public:
+    [[nodiscard]] provider selected_provider() const noexcept { return provider_; }
+    [[nodiscard]] auto begin() const noexcept { return entries_.begin(); }
+    [[nodiscard]] auto end() const noexcept { return entries_.end(); }
+    [[nodiscard]] std::size_t size() const noexcept { return entries_.size(); }
+    [[nodiscard]] bool empty() const noexcept { return entries_.empty(); }
+    [[nodiscard]] const certificate& at(std::size_t index) const & { return entries_.at(index); }
+    const certificate& at(std::size_t) const && = delete;
+
+    [[nodiscard]] result<certificate_collection> find(const by_fingerprint& filter) const;
+    [[nodiscard]] result<certificate_collection> find(const by_subject& filter) const;
+    [[nodiscard]] result<certificate_collection> find(const by_issuer& filter) const;
+    [[nodiscard]] result<certificate_collection> find(const by_common_name& filter) const;
+    [[nodiscard]] result<certificate_collection> find(const by_dns_san& filter) const;
+    [[nodiscard]] result<certificate_collection> find(const by_serial_number& filter) const;
+    [[nodiscard]] result<certificate_collection> find(valid_at filter) const;
+    [[nodiscard]] result<certificate_collection> find_by_thumbprint(
+        crypto::hash_algorithm algorithm, byte_view thumbprint) const;
+    [[nodiscard]] result<certificate_collection> find_by_thumbprint(
+        crypto::hash_algorithm algorithm, std::string_view hex) const;
+
+private:
+    friend class certificate_store;
+    explicit certificate_collection(provider choice) : provider_(choice) {}
+    template<class Predicate>
+    result<certificate_collection> select(Predicate matches) const;
+    result<certificate_collection> find_name(byte_view encoded, bool for_issuer) const;
+
+    provider provider_;
+    std::vector<certificate> entries_;
+};
+
+class certificate_store {
+public:
+    [[nodiscard]] static result<certificate_store> open_memory();
+    [[nodiscard]] static result<certificate_store> open_memory(const provider_context& ctx);
+    certificate_store(certificate_store&&) noexcept = default;
+    certificate_store& operator=(certificate_store&&) noexcept = default;
+
+    [[nodiscard]] result<certificate_collection> certificates() const;
+    [[nodiscard]] result<void> add(const certificate& cert);
+    [[nodiscard]] result<void> remove(const certificate& cert);
+
+private:
+    explicit certificate_store(provider choice) : contents_(new certificate_collection(choice)) {}
+    result<std::vector<certificate>::iterator> locate(const certificate& cert);
+    std::unique_ptr<certificate_collection> contents_;
 };
 
 }

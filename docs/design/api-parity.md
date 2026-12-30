@@ -7,7 +7,7 @@ This matrix tracks the certificate-centric subset of
 and related OpenSF operations. It maps behavior, not binary compatibility or
 one-to-one class names. Source names refer to the [OpenSF baseline](opensf.md).
 
-**Current state: core, digest and public certificate operations implemented.** `Planned`
+**Current state: core, digest, public certificates and memory stores implemented.** `Planned`
 means specified, `Deferred` means a later extension, and `Excluded` means
 intentionally outside SSC. Change a row to `Supported` only with links to
 passing tests and the tested providers. Split a row if provider support differs.
@@ -22,8 +22,9 @@ passing tests and the tested providers. Split a row if provider support differs.
 | `Pkcs12LoaderLimits`, PFX export | `CertStore::PFXExport`, `CertificateManager::SaveAsPFX` | [Bounded import and explicit encrypted export](encoding.md) | Planned |
 | `ImportFromPem`, `ExportPkcs8PrivateKey` | `LinuxCryptUtil::ReadPrivateKey`, `WritePrivateKey` | [Explicit plain PEM import and compatibility export](keys.md) | Planned |
 | `ExportCertificatePems`, `ExportPkcs7Pem` | Bundle exchange | [Public collection codecs](encoding.md) | Planned |
-| `X509Store`, `StoreName`, `StoreLocation`, `OpenFlags` | `CertStore`, `InstallCertificate`, `UninstallCertificate` | [Memory, named Windows and directory stores](stores.md) | Planned |
-| `X509Certificate2Collection.Find`, `FindByThumbprint` | `X509FindValue`, `Thumbprint`, `X509FindSubjectAltName` | [Typed filters and algorithm-aware fingerprints](identity.md) | Planned |
+| `X509Store.Certificates`, `Add`, `Remove` | `CertStore::OpenMemoryStore` | [Memory store and snapshots](stores.md) | Supported: [OpenSSL and Windows Crypt32](../../tests/X509.Test.cpp) |
+| `X509Store`, `StoreName`, `StoreLocation`, `OpenFlags` | `CertStore`, `InstallCertificate`, `UninstallCertificate` | [Named Windows and directory stores](stores.md) | Planned |
+| `X509Certificate2Collection.Find`, `FindByThumbprint` | `X509FindValue`, `Thumbprint`, `X509FindSubjectAltName` | [Typed filters and algorithm-aware fingerprints](stores.md) | Supported subset: [OpenSSL and Windows Crypt32](../../tests/X509.Test.cpp), [.NET comparison](interop.md) |
 | `X500DistinguishedName`, `X509Extension` | Subject and SAN handling | [Structured names, raw OID lookup, SAN, KU, EKU, SKI, AKI, basic constraints](extensions.md) | Supported: [OpenSSL and Windows Crypt32](../../tests/X509.Test.cpp) |
 | `GetNameInfo`, `SerialNumberBytes`, `GetCertHashString` | Display and certificate identifiers | [Simple, DNS, email and URL names, padded serials, explicit SHA-2 hex](x509.md) | Supported: [Windows .NET comparison](interop.md) |
 | `X500DistinguishedNameBuilder`, `SubjectAlternativeNameBuilder` | Certificate issuance | [Name and extension construction](extensions.md) | Planned |

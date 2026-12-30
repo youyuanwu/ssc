@@ -83,11 +83,18 @@ static result<std::string> utf8(const ASN1_STRING* value)
     return std::string(reinterpret_cast<const char*>(text), size);
 }
 
-static result<distinguished_name> read_name(const X509_NAME* name)
+static result<byte_view> name_der(const X509_NAME* name)
 {
     const unsigned char* encoded = nullptr;
     std::size_t length = 0;
     if (X509_NAME_get0_der(name, &encoded, &length) != 1) return failure("X509_NAME_get0_der");
+    return std::as_bytes(std::span(encoded, length));
+}
+
+static result<distinguished_name> read_name(const X509_NAME* name)
+{
+    auto encoded = name_der(name);
+    if (!encoded) return std::unexpected(encoded.error());
     std::vector<relative_distinguished_name> rdns;
     for (int i = 0; i < X509_NAME_entry_count(name); ++i) {
         auto entry = X509_NAME_get_entry(name, i);
@@ -117,7 +124,7 @@ static result<distinguished_name> read_name(const X509_NAME* name)
         }
         }
     }
-    return certificate_impl::make_name(std::as_bytes(std::span(encoded, length)), std::move(rdns));
+    return certificate_impl::make_name(*encoded, std::move(rdns));
 }
 
 static result<distinguished_name> decode_name(byte_view input)
@@ -148,6 +155,10 @@ struct openssl_certificate final : certificate_impl {
         const ASN1_OBJECT* id = nullptr;
         X509_ALGOR_get0(&id, nullptr, nullptr, X509_get0_tbs_sigalg(cert_.get()));
         return oid(id);
+    }
+    result<byte_view> encoded_name(bool for_issuer) const override
+    {
+        return name_der(for_issuer ? X509_get_issuer_name(cert_.get()) : X509_get_subject_name(cert_.get()));
     }
     result<distinguished_name> subject() const override { return read_name(X509_get_subject_name(cert_.get())); }
     result<distinguished_name> issuer() const override { return read_name(X509_get_issuer_name(cert_.get())); }

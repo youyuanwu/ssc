@@ -16,8 +16,9 @@ match answers only the question asked. It never bypasses [chain validation](vali
 | Subject and authority key identifiers (SKI/AKI) | Hints for locating potential issuers | Not proof of issuance or trusted pins |
 
 Follow [.NET FindByThumbprint](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.x509certificates.x509certificate2collection.findbythumbprint?view=net-11.0):
-accept digest bytes or hex with an explicit algorithm. Validate hex and digest
-length before constructing `by_fingerprint`. Accept either hex case, emit
+`certificate_collection::find_by_thumbprint` accepts digest bytes or hex
+with an explicit algorithm. It and `find(by_fingerprint{digest})` validate
+digest length before scanning. Accept either hex case, emit
 uppercase hex without separators and never guess the algorithm by length.
 Keep legacy SF text normalization and SHA-1 lookup in the adapter. Use SHA-256
 for new pins.

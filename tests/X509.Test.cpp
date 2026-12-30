@@ -201,6 +201,116 @@ int main()
         }
     };
 
+    "memory_store_uses_exact_der_and_owning_snapshots"_test = [] {
+        static_assert(std::movable<certificate_store> && !std::copyable<certificate_store>);
+        static_assert(std::ranges::random_access_range<const certificate_collection>);
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = provider_context::create(choice).value();
+            auto cert = certificate_loader::load_file(ctx, "certificate.pem").value();
+            auto snapshot = [&] {
+                auto store = certificate_store::open_memory(ctx).value();
+                auto empty = store.certificates().value();
+                store.add(cert).value();
+                auto copy = certificate_loader::load(ctx, cert.raw_data()).value();
+                auto duplicate = store.add(copy);
+                expect(!duplicate && duplicate.error().code == errc::already_exists);
+                auto other = cert.export_der();
+                other.back() ^= std::byte{1}; // Same issuer, serial, subject and expiry, distinct DER.
+                store.add(certificate_loader::load(ctx, other).value()).value();
+                auto both = store.certificates().value();
+                auto moved = std::move(store);
+                auto closed = store.certificates();
+                expect(!closed && closed.error().code == errc::invalid_state);
+                expect(!store.add(cert) && !store.remove(cert));
+                moved.remove(copy).value();
+                auto missing = moved.remove(cert);
+                expect(!missing && missing.error().code == errc::not_found);
+                auto remaining = moved.certificates().value();
+                expect(empty.empty() && remaining.size() == 1);
+                expect(std::ranges::equal(remaining.at(0).raw_data(), other));
+                return both;
+            }();
+            auto matches = snapshot.find(by_common_name{"ssc, TEST"}).value();
+            expect(matches.selected_provider() == choice && matches.size() == 2);
+            expect(std::ranges::equal(matches.at(0).raw_data(), cert.raw_data()));
+            expect(!std::ranges::equal(matches.at(1).raw_data(), cert.raw_data()));
+            expect(matches.at(1).not_after().value() == cert.not_after().value());
+            auto other = choice == provider::cng ? provider::openssl : provider::cng;
+            if (provider_context::available(other)) {
+                auto store = certificate_store::open_memory(provider_context::create(other).value()).value();
+                auto add = store.add(cert);
+                auto remove = store.remove(cert);
+                expect(!add && add.error().code == errc::provider_mismatch);
+                expect(!remove && remove.error().code == errc::provider_mismatch);
+                expect(store.certificates().value().empty());
+            }
+        }
+    };
+
+    "collection_search_preserves_identity_and_inclusive_validity"_test = [] {
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = provider_context::create(choice).value();
+            auto store = certificate_store::open_memory(ctx).value();
+            auto leaf = certificate_loader::load_file(ctx, "dotnet.pem").value();
+            auto cert = certificate_loader::load_file(ctx, "certificate.pem").value();
+            store.add(leaf).value();
+            store.add(cert).value();
+            auto all = store.certificates().value();
+            auto subject = leaf.subject_name().value();
+            auto issuer = leaf.issuer_name().value();
+            expect(all.find(by_subject{subject}).value().size() == 1);
+            expect(all.find(by_issuer{subject}).value().empty());
+            auto issued = all.find(by_issuer{issuer}).value();
+            expect(issued.find(by_serial_number{leaf.serial_number_bytes().value()}).value().size() == 1);
+            expect(issued.find(by_serial_number{cert.serial_number_bytes().value()}).value().empty());
+            expect(all.find(by_serial_number{cert.serial_number_bytes().value()}).value().size() == 1);
+            expect(all.find(by_serial_number{cert.normalized_serial_number().value()}).value().size() == 1);
+            expect(all.find(by_common_name{"leaf.example"}).value().empty());
+            expect(all.find(by_dns_san{"leaf.example.test"}).value().empty());
+            expect(all.find(by_dns_san{"EXAMPLE.TEST"}).value().size() == 1);
+            expect(all.find(by_dns_san{"*.test"}).value().empty());
+            expect(all.find(valid_at{leaf.not_before().value() - seconds{1}}).value().empty());
+            expect(all.find(valid_at{leaf.not_after().value()}).value().size() == 2);
+            expect(all.find(valid_at{leaf.not_after().value() + seconds{1}}).value().size() == 1);
+            auto malformed = changed(cert.export_der(), "example.test"sv, 1, 0);
+            store.add(certificate_loader::load(ctx, malformed).value()).value();
+            auto incomplete = store.certificates().value().find(by_dns_san{"example.test"});
+            expect(!incomplete && incomplete.error().code == errc::invalid_data);
+        }
+    };
+
+    "algorithm_aware_thumbprints_and_invalid_filters"_test = [] {
+        using enum crypto::hash_algorithm;
+        auto empty = certificate_store::open_memory().value().certificates().value();
+        auto invalid = empty.find(by_fingerprint{{sha256, bytes(31)}});
+        expect(!invalid && invalid.error().code == errc::invalid_argument);
+        expect(!empty.find_by_thumbprint(sha256, std::string(64, 'z')));
+        expect(!empty.find_by_thumbprint(sha256, std::string(65, 'a')));
+        expect(!empty.find_by_thumbprint(sha384, bytes(32)));
+        expect(!empty.find(by_serial_number{}) && !empty.find(by_common_name{}));
+        expect(!empty.find(by_dns_san{"bad name"}) && !empty.find(by_subject{}));
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = provider_context::create(choice).value();
+            auto store = certificate_store::open_memory(ctx).value();
+            auto cert = certificate_loader::load_file(ctx, "certificate.pem").value();
+            store.add(cert).value();
+            auto all = store.certificates().value();
+            for (auto algorithm : {sha256, sha384, sha512}) {
+                auto id = cert.fingerprint(algorithm).value();
+                expect(all.find(by_fingerprint{id}).value().size() == 1);
+                auto hex = crypto::to_hex(id.value);
+                for (auto& c : hex) if (c >= 'A' && c <= 'F') c += 'a' - 'A';
+                expect(all.find_by_thumbprint(algorithm, hex).value().size() == 1);
+                id.value.back() ^= std::byte{1};
+                auto missing = all.find_by_thumbprint(algorithm, id.value).value();
+                expect(missing.empty() && missing.selected_provider() == choice);
+            }
+        }
+    };
+
     "provider_name_and_pem_normalization"_test = [] {
         auto cert = certificate_loader::load_file("certificate.pem").value();
         auto der = cert.export_der();

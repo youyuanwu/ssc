@@ -61,7 +61,7 @@ endif()
 
 target_sources(ssc_crypto PRIVATE src/crypto.cpp)
 target_link_libraries(ssc_crypto PUBLIC ssc::core)
-target_sources(ssc_x509 PRIVATE src/x509.cpp src/der.cpp src/extensions.cpp)
+target_sources(ssc_x509 PRIVATE src/x509.cpp src/der.cpp src/extensions.cpp src/stores.cpp)
 target_link_libraries(ssc_x509 PUBLIC ssc::crypto)
 if(SSC_BUILD_MODULES)
     include(cmake/sscModules.cmake)

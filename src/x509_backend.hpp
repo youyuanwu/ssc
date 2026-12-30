@@ -19,6 +19,7 @@ struct certificate_impl {
     virtual byte_view encoded() const noexcept = 0;
     virtual unsigned version() const noexcept = 0;
     virtual result<std::string> signature_algorithm() const = 0;
+    virtual result<byte_view> encoded_name(bool for_issuer) const = 0;
     virtual result<distinguished_name> subject() const = 0;
     virtual result<distinguished_name> issuer() const = 0;
     virtual result<std::string> attribute(const char* oid, bool for_issuer) const = 0;

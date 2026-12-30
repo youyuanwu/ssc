@@ -25,7 +25,10 @@ The checker reads the public OpenSSL, .NET, authority and BMPString fixtures and
 compares every enabled provider with `X509CertificateLoader`. It checks
 DER and PEM, SHA-256, padded serials, versions, signature OIDs, display
 names, UTC instants, raw extensions, criticality and typed extension
-fields. Any missing, unexpected or differing field fails the command.
+fields. For each certificate it also searches the set of distinct inputs by
+SHA-256 thumbprint, serial number and validity at both endpoints. It compares
+sorted SHA-256 IDs, not just match counts. Native tests check insertion order.
+Any missing, unexpected or differing field fails the command.
 Text fields are compared as UTF-8 hex so separators and line endings survive
 the line-oriented probe protocol. Display names can vary by OS and locale;
 the reference CI job runs on Windows with both providers.
@@ -46,6 +49,16 @@ platform .NET loader accepts them.
 
 Compared against `dotnet/runtime` v11.0.1:
 
+- [X509Store](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/X509Store.cs)
+  returns a fresh certificate collection. Unlike the [.NET Windows store](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/StorePal.Windows.cs),
+  SSC's memory store rejects duplicate DER rather than replacing an entry,
+  and reports absent removals.
+- [FindByThumbprint](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/X509Certificate2Collection.cs)
+  hashes each certificate's DER with the requested algorithm. Like the
+  [managed finder](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/ManagedCertificateFinder.cs),
+  SSC compares unsigned serials and includes both validity endpoints.
+  SSC uses serial bytes instead of interpreting text as both hex and decimal,
+  and compares encoded distinguished names instead of display strings.
 - [Windows one-shot hashing](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/HashProviderDispenser.Windows.cs#L120)
   uses pseudo-handles when available. [Incremental CNG](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/HashProviderCng.cs#L38)
   uses cached algorithm handles and reusable hash objects. SSC can use

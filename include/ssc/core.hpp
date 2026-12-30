@@ -17,7 +17,10 @@ enum class errc {
     provider_failure,
     random_failure,
     invalid_data,
-    io_error
+    io_error,
+    already_exists,
+    not_found,
+    provider_mismatch
 };
 
 enum class error_source { ssc, openssl, bcrypt, posix, crypt32 };

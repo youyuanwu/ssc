@@ -123,17 +123,14 @@ struct windows_certificate final : certificate_impl {
         return std::string(cert_->pCertInfo->SignatureAlgorithm.pszObjId);
     }
 
-    result<distinguished_name> subject() const override
+    result<byte_view> encoded_name(bool for_issuer) const override
     {
-        const auto& name = cert_->pCertInfo->Subject;
-        return decode_name(std::as_bytes(std::span(name.pbData, name.cbData)));
+        const auto& name = for_issuer ? cert_->pCertInfo->Issuer : cert_->pCertInfo->Subject;
+        return std::as_bytes(std::span(name.pbData, name.cbData));
     }
 
-    result<distinguished_name> issuer() const override
-    {
-        const auto& name = cert_->pCertInfo->Issuer;
-        return decode_name(std::as_bytes(std::span(name.pbData, name.cbData)));
-    }
+    result<distinguished_name> subject() const override { return encoded_name(false).and_then(decode_name); }
+    result<distinguished_name> issuer() const override { return encoded_name(true).and_then(decode_name); }
 
     result<std::string> attribute(const char* oid, bool for_issuer) const override
     {

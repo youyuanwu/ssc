@@ -14,8 +14,19 @@ static void text(std::string_view key, std::string_view value)
     std::cout << key << '=' << crypto::to_hex(std::as_bytes(std::span(value))) << '\n';
 }
 
-static void inspect(const certificate& cert)
+static void ids(std::string_view key, const certificate_collection& matches)
 {
+    std::vector<std::string> values;
+    for (const auto& cert : matches) values.push_back(cert.fingerprint_hex(crypto::hash_algorithm::sha256).value());
+    std::ranges::sort(values);
+    std::cout << "Find." << key << '=';
+    for (std::size_t i = 0; i < values.size(); ++i) std::cout << (i ? "," : "") << values[i];
+    std::cout << '\n';
+}
+
+static void inspect(const certificate_collection& collection)
+{
+    const auto& cert = collection.at(0);
     std::cout << "provider=" << (cert.selected_provider() == provider::cng ? "cng" : "openssl") << '\n';
     std::cout << "DER=" << crypto::to_hex(cert.raw_data()) << '\n';
     text("PEM", cert.export_pem().value());
@@ -23,7 +34,12 @@ static void inspect(const certificate& cert)
     std::cout << "SignatureAlgorithm=" << cert.signature_algorithm().value() << '\n';
     std::cout << "SerialNumber=" << cert.serial_number().value() << '\n';
     std::cout << "SerialNumberBytes=" << crypto::to_hex(cert.serial_number_bytes().value()) << '\n';
-    std::cout << "SHA256=" << cert.fingerprint_hex(crypto::hash_algorithm::sha256).value() << '\n';
+    auto sha256 = cert.fingerprint_hex(crypto::hash_algorithm::sha256).value();
+    std::cout << "SHA256=" << sha256 << '\n';
+    ids("Thumbprint", collection.find_by_thumbprint(crypto::hash_algorithm::sha256, sha256).value());
+    ids("Serial", collection.find(by_serial_number{cert.serial_number_bytes().value()}).value());
+    ids("NotBefore", collection.find(valid_at{cert.not_before().value()}).value());
+    ids("NotAfter", collection.find(valid_at{cert.not_after().value()}).value());
     std::cout << "NotBefore=" << cert.not_before().value().time_since_epoch().count() << '\n';
     std::cout << "NotAfter=" << cert.not_after().value().time_since_epoch().count() << '\n';
     text("Subject", cert.subject().value());
@@ -68,15 +84,17 @@ static void inspect(const certificate& cert)
 
 int main(int argc, char** argv)
 {
-    if (argc != 2) {
-        std::cerr << "Usage: ssc_dotnet_probe <public-certificate>\n";
+    if (argc < 2) {
+        std::cerr << "Usage: ssc_dotnet_probe <public-certificate> [other-certificates...]\n";
         return 2;
     }
     for (auto choice : {provider::cng, provider::openssl}) {
         if (!provider_context::available(choice)) continue;
         try {
             auto ctx = provider_context::create(choice).value();
-            inspect(certificate_loader::load_file(ctx, argv[1]).value());
+            auto store = certificate_store::open_memory(ctx).value();
+            for (int i = 1; i < argc; ++i) store.add(certificate_loader::load_file(ctx, argv[i]).value()).value();
+            inspect(store.certificates().value());
         } catch (const std::bad_expected_access<error>& failure) {
             const auto& e = failure.error();
             std::cerr << argv[1] << ": " << e.operation << " failed (SSC " << std::to_underlying(e.code)
