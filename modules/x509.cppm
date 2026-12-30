@@ -5,6 +5,9 @@ export module ssc.x509;
 export import ssc.crypto;
 
 export namespace ssc::x509 {
+    using ::ssc::x509::certificate_errc;
+    using ::ssc::x509::store_errc;
+    using ::ssc::x509::make_error_code;
     using ::ssc::x509::certificate_limits;
     using ::ssc::x509::name_attribute;
     using ::ssc::x509::relative_distinguished_name;

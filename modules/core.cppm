@@ -5,6 +5,7 @@ export module ssc.core;
 
 export namespace ssc {
     using ::ssc::errc;
+    using ::ssc::make_error_code;
     using ::ssc::error_source;
     using ::ssc::error;
     using ::ssc::result;

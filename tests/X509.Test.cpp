@@ -29,6 +29,20 @@ int main()
     using namespace boost::ut;
     using namespace std::chrono;
 
+    "error_domains_compose_without_numeric_collisions"_test = [] {
+        std::error_code invalid = errc::invalid_argument;
+        std::error_code algorithm = crypto::errc::invalid_hash_algorithm;
+        std::error_code encoding = certificate_errc::invalid_encoding;
+        std::error_code missing = store_errc::not_found;
+        expect(invalid && algorithm && encoding && missing);
+        expect(invalid != algorithm && algorithm != encoding && encoding != missing);
+        expect(encoding.message() != missing.message());
+        auto result = certificate_loader::load({}).and_then([](const certificate& cert) {
+            return cert.fingerprint(crypto::hash_algorithm::sha256);
+        });
+        expect(!result && result.error().code == encoding && result.error().operation == "empty certificate");
+    };
+
     "public_certificate_round_trip"_test = [] {
         for (auto choice : {provider::cng, provider::openssl}) {
             if (!provider_context::available(choice)) continue;
@@ -123,9 +137,9 @@ int main()
 
             auto duplicate = certificate_loader::load(ctx, changed(der, "\x06\x03\x55\x1d\x25"sv, 4, 0x11)).value();
             auto repeated = duplicate.get_extension<subject_alternative_name>();
-            expect(!repeated && repeated.error().code == errc::invalid_data);
+            expect(!repeated && repeated.error().code == certificate_errc::duplicate_extension);
             auto dns = duplicate.get_name_info(name_type::dns_name);
-            expect(!dns && dns.error().code == errc::invalid_data);
+            expect(!dns && dns.error().code == certificate_errc::duplicate_extension);
             auto malformed = certificate_loader::load(ctx, changed(der, "example.test"sv, 1, 0)).value();
             expect(malformed.find_extension(subject_alternative_name::oid).value().has_value());
             expect(!malformed.get_extension<subject_alternative_name>());
@@ -218,7 +232,7 @@ int main()
             expect(std::ranges::equal(certs.at(0).raw_data(), other.raw_data()));
             expect(certs.contains(leaf).value());
             auto missing = certs.remove_range(std::array{leaf, copy});
-            expect(!missing && missing.error().code == errc::not_found);
+            expect(!missing && missing.error().code == store_errc::not_found);
             expect(certs.size() == 2 && certs.contains(copy).value());
             certs.add_range(certs).value();
             expect(certs.size() == 4 && std::ranges::equal(certs.at(2).raw_data(), other.raw_data()));
@@ -271,7 +285,7 @@ int main()
                 store.add(cert).value();
                 auto copy = certificate_loader::load(ctx, cert.raw_data()).value();
                 auto duplicate = store.add(copy);
-                expect(!duplicate && duplicate.error().code == errc::already_exists);
+                expect(!duplicate && duplicate.error().code == store_errc::already_exists);
                 auto other = cert.export_der();
                 other.back() ^= std::byte{1}; // Same issuer, serial, subject and expiry, distinct DER.
                 store.add(certificate_loader::load(ctx, other).value()).value();
@@ -282,7 +296,7 @@ int main()
                 expect(!store.add(cert) && !store.remove(cert));
                 moved.remove(copy).value();
                 auto missing = moved.remove(cert);
-                expect(!missing && missing.error().code == errc::not_found);
+                expect(!missing && missing.error().code == store_errc::not_found);
                 auto remaining = moved.certificates().value();
                 expect(empty.empty() && remaining.size() == 1);
                 expect(std::ranges::equal(remaining.at(0).raw_data(), other));
@@ -367,7 +381,7 @@ int main()
             auto malformed = changed(cert.export_der(), "example.test"sv, 1, 0);
             store.add(certificate_loader::load(ctx, malformed).value()).value();
             auto incomplete = store.certificates().value().find(by_dns_san{"example.test"});
-            expect(!incomplete && incomplete.error().code == errc::invalid_data);
+            expect(!incomplete && incomplete.error().code == certificate_errc::invalid_extension);
         }
     };
 
@@ -419,11 +433,11 @@ int main()
             expect(attr.text == "\xc3\xa9" "C, Test");
             expect(std::ranges::equal(attr.encoded_value, as_bytes("\x0c\x09\xc3\xa9" "C, Test"sv)));
             auto malformed = certificate_loader::load(ctx, as_bytes(pem));
-            expect(!malformed && malformed.error().code == errc::invalid_data);
+            expect(!malformed && malformed.error().code == certificate_errc::invalid_encoding);
             auto extra = der;
             extra.insert(extra.end(), der.begin(), der.end());
             auto multiple = certificate_loader::load(ctx, extra);
-            expect(!multiple && multiple.error().code == errc::invalid_data);
+            expect(!multiple && multiple.error().code == certificate_errc::invalid_encoding);
         }
     };
 
@@ -437,18 +451,23 @@ int main()
             expect(!absent.get<subject_alternative_name>().value());
             auto malformed = load(changed(der, "example.test"sv, 1, 0));
             auto san = malformed.get<subject_alternative_name>();
-            expect(!san && san.error().code == errc::invalid_data);
+            expect(!san && san.error().code == certificate_errc::invalid_extension);
             auto bad_usage = load(changed(der, "\x03\x02\x01\x86"sv, 2, 2));
             auto usage = bad_usage.get<key_usage>();
-            expect(!usage && usage.error().code == errc::invalid_data);
+            expect(!usage && usage.error().code == certificate_errc::invalid_extension);
+            auto wrong_tag = load(changed(der, "\x03\x02\x01\x86"sv, 0, 4)).get<key_usage>();
+            expect(!wrong_tag && wrong_tag.error().code == certificate_errc::invalid_extension) << fatal;
+            const auto& failure = wrong_tag.error();
+            expect(failure.source == (choice == provider::cng ? error_source::crypt32 : error_source::openssl));
+            expect(failure.native_code != 0 && !failure.operation.empty());
             auto bad_flag = load(changed(der, "\x30\x06\x01\x01\xff\x02\x01\x00"sv, 4, 1));
             auto constraints = bad_flag.get<basic_constraints>();
-            expect(!constraints && constraints.error().code == errc::invalid_data);
+            expect(!constraints && constraints.error().code == certificate_errc::invalid_extension);
             auto duplicate = load(changed(der, "\x06\x03\x55\x1d\x25"sv, 4, 0x11));
             expect(!duplicate.find(subject_alternative_name::oid));
             expect(std::ranges::count(duplicate, "2.5.29.17", &extension::oid) == 2);
             auto repeated = duplicate.get<subject_alternative_name>();
-            expect(!repeated && repeated.error().code == errc::invalid_data);
+            expect(!repeated && repeated.error().code == certificate_errc::duplicate_extension);
         }
     };
 
@@ -458,7 +477,7 @@ int main()
         auto pem = cert.export_pem().value();
         auto reject = [](byte_view input) {
             auto loaded = certificate_loader::load(input);
-            expect(!loaded && loaded.error().code == errc::invalid_data);
+            expect(!loaded && loaded.error().code == certificate_errc::invalid_encoding);
         };
         reject({});
         reject(byte_view(der).first(der.size() - 1));

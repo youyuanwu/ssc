@@ -18,7 +18,7 @@ iterators and references. Copy a certificate to retain it across edits.
 
 - `add(cert)` appends even a duplicate and returns its zero-based index.
 - `contains(cert)` returns `result<bool>` and compares complete DER.
-- `remove(cert)` removes the first matching DER or returns `not_found`.
+- `remove(cert)` removes the first matching DER or returns `store_errc::not_found`.
 - `add_range(certs)` and `remove_range(certs)` accept a span, including
   another collection or the collection itself. Each input removes at most
   one match. A failed batch leaves membership and order unchanged.
@@ -72,7 +72,7 @@ distinct entries even when issuer, serial number and expiry coincide.
   [`X509_STORE`](https://docs.openssl.org/3.5/man3/X509_STORE_add_cert/)
   is for trusted certificates and chain validation, not search candidates.
 
-`add` reports `already_exists` for identical DER; `remove` reports `not_found`
+`add` reports `store_errc::already_exists` for identical DER; `remove` reports `store_errc::not_found`
 for missing DER. Both reject a different provider with `provider_mismatch`.
 Operations on a moved-from store return `invalid_state`.
 

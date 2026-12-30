@@ -12,6 +12,25 @@ headers. Available components:
 Persistent stores, private keys, chain validation, CMS and TLS are
 [planned](docs/design/README.md), not implemented yet.
 
+## Handle errors
+
+All components return `ssc::result<T>` (`std::expected<T, ssc::error>`).
+Compare `error.code` directly with a domain enum, not just its integer value:
+
+```cpp
+#include <system_error>
+import ssc.x509;
+
+bool is_duplicate(const ssc::error& failure)
+{
+    return failure.code == ssc::x509::store_errc::already_exists;
+}
+```
+
+`code.message()` describes the failure. `operation`, `source` and `native_code`
+retain the operation and provider diagnostics. See [error domains](docs/design/core.md#results-and-types)
+for the enum names and migration from the original single `ssc::errc`.
+
 ## Inspect a certificate
 
 Link `ssc::x509_modules` for the module or `ssc::x509` for the header.

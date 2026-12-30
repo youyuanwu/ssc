@@ -5,28 +5,29 @@
 #include <expected>
 #include <span>
 #include <string_view>
+#include <system_error>
+#include <type_traits>
 #include <vector>
 
 namespace ssc {
 
 enum class errc {
-    invalid_argument,
-    invalid_state,
-    not_supported,
-    limit_exceeded,
-    provider_failure,
-    random_failure,
-    invalid_data,
-    io_error,
-    already_exists,
-    not_found,
-    provider_mismatch
+    invalid_argument = 1,
+    invalid_state = 2,
+    not_supported = 3,
+    limit_exceeded = 4,
+    provider_failure = 5,
+    random_failure = 6,
+    io_error = 7,
+    provider_mismatch = 8
 };
+
+[[nodiscard]] std::error_code make_error_code(errc code) noexcept;
 
 enum class error_source { ssc, openssl, bcrypt, posix, crypt32 };
 
 struct error {
-    errc code;
+    std::error_code code;
     std::string_view operation;
     error_source source = error_source::ssc;
     std::uint64_t native_code = 0;
@@ -71,3 +72,5 @@ namespace random {
 }
 
 }
+
+template<> struct std::is_error_code_enum<ssc::errc> : std::true_type {};

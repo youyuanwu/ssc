@@ -53,8 +53,9 @@ On a snapshot, `find("2.5.29.17")` returns an owning raw extension if present. `
 returns `ssc::result<std::optional<typed_extension<T>>>`; the wrapper exposes
 `oid`, `critical`, `raw_data` and the decoded `value`. Absence is an empty
 optional. Direct and snapshot lookup require canonical numeric dotted OIDs
-and reject duplicates. Typed access also rejects
-malformed values. Raw iteration must
+and report `certificate_errc::duplicate_extension` for repeated OIDs.
+Malformed typed values return `certificate_errc::invalid_extension`;
+resource limits still return `ssc::errc::limit_exceeded`. Raw iteration must
 not silently discard duplicates. Validation rejects unhandled critical
 extensions even if the application never asks to decode them.
 

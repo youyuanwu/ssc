@@ -68,7 +68,7 @@ staged approach of [.NET's PKCS#12 loader](https://github.com/dotnet/runtime/blo
    Ignore storage hints, keep imports ephemeral and publish the collection
    only after all checks succeed.
 
-Report malformed encodings as `invalid_data`, a budget violation as
+Report malformed encodings as `certificate_errc::invalid_encoding`, a budget violation as
 `limit_exceeded` and an unenforceable profile as `not_supported`. Release
 partial handles and clear passwords, temporary plaintext and private material
 on all exits. Do not return a partial collection.

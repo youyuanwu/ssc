@@ -27,7 +27,7 @@ namespace ssc::crypto::detail {
 
 static std::unexpected<error> failure(std::string_view operation, NTSTATUS status)
 {
-    return std::unexpected(error{errc::provider_failure, operation, error_source::bcrypt,
+    return std::unexpected(error{ssc::errc::provider_failure, operation, error_source::bcrypt,
         static_cast<ULONG>(status)});
 }
 
@@ -48,7 +48,7 @@ static result<algorithm_info> digest_type(hash_algorithm algorithm)
     case hash_algorithm::sha256: return algorithm_info{BCRYPT_SHA256_ALG_HANDLE, 32};
     case hash_algorithm::sha384: return algorithm_info{BCRYPT_SHA384_ALG_HANDLE, 48};
     case hash_algorithm::sha512: return algorithm_info{BCRYPT_SHA512_ALG_HANDLE, 64};
-    default: return std::unexpected(error{errc::invalid_argument, "CNG hash algorithm"});
+    default: return std::unexpected(error{errc::invalid_hash_algorithm, "CNG hash algorithm"});
     }
 }
 
@@ -84,7 +84,7 @@ struct cng_hash final : hash_state {
 static result<state_ptr> create_hash(algorithm_info algorithm, byte_view key)
 {
     if (key.size() > std::numeric_limits<ULONG>::max()) {
-        return std::unexpected(error{errc::limit_exceeded, "BCryptCreateHash"});
+        return std::unexpected(error{ssc::errc::limit_exceeded, "BCryptCreateHash"});
     }
     auto state = std::make_unique<cng_hash>();
     state->digest_size = algorithm.size;
@@ -110,7 +110,7 @@ static result<bytes> one_shot(algorithm_info algorithm, byte_view key, byte_view
         return (*state)->finish(false);
     }
     if (key.size() > std::numeric_limits<ULONG>::max()) {
-        return std::unexpected(error{errc::limit_exceeded, "BCryptHash"});
+        return std::unexpected(error{ssc::errc::limit_exceeded, "BCryptHash"});
     }
     bytes output(algorithm.size);
     auto status = BCryptHash(algorithm.handle, input_pointer(key), static_cast<ULONG>(key.size()),

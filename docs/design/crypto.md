@@ -22,8 +22,10 @@ cryptographic constructions as general-purpose primitives.
 | Verification | `public_key.verify(scheme, data, signature)` | Boolean validity, distinct from provider failure |
 
 Names in the table are relative to `ssc` or `ssc::crypto`. Fallible operations
-use [core results](core.md). `finish()` consumes the hash state; reject further
-updates. `finish_and_reset()` returns the current digest and starts an empty
+use [core results](core.md). Unknown hash algorithms return
+`ssc::crypto::errc::invalid_hash_algorithm`. `finish()` consumes the hash state;
+further updates return `ssc::errc::invalid_state`.
+`finish_and_reset()` returns the current digest and starts an empty
 message using the same provider and algorithm. `crypto::to_hex()` emits
 uppercase hex without separators. Hash and sign byte sequences exactly,
 including embedded nulls.

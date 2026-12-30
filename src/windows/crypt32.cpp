@@ -19,9 +19,11 @@ import ssc.x509.der;
 
 namespace ssc::x509::detail {
 
-static std::unexpected<error> win_error(std::string_view operation, errc code = errc::invalid_data)
+template<class Code = certificate_errc>
+static std::unexpected<error> win_error(std::string_view operation, Code code = certificate_errc::invalid_encoding)
 {
-    return std::unexpected(error{code, operation, error_source::crypt32, GetLastError()});
+    auto native = GetLastError();
+    return std::unexpected(error{code, operation, error_source::crypt32, native});
 }
 
 static result<bytes> decode_base64(std::string_view text, std::size_t size)
@@ -168,7 +170,7 @@ struct windows_certificate final : certificate_impl {
         if (!ext) return std::optional<extension>{};
         auto remaining = info.cExtension - static_cast<DWORD>(ext - info.rgExtension) - 1;
         if (remaining && CertFindExtension(id.c_str(), remaining, ext + 1)) {
-            return der::invalid("duplicate extension");
+            return std::unexpected(error{certificate_errc::duplicate_extension, "duplicate extension"});
         }
         return extension{id, ext->fCritical != FALSE, copy_bytes(ext->Value.pbData, ext->Value.cbData)};
     }
@@ -308,7 +310,7 @@ struct windows_memory_store final : store_impl {
         const auto& source = static_cast<const windows_certificate&>(native(cert));
         auto found = find_exact(source);
         if (!found) return std::unexpected(found.error());
-        if (*found) return std::unexpected(error{errc::already_exists, "certificate_store::add"});
+        if (*found) return std::unexpected(error{store_errc::already_exists, "certificate_store::add"});
 
         PCCERT_CONTEXT added = nullptr;
         if (!CertAddCertificateContextToStore(store_.get(), source.get(), CERT_STORE_ADD_ALWAYS, &added)) {
@@ -333,7 +335,7 @@ struct windows_memory_store final : store_impl {
     {
         auto found = find_exact(static_cast<const windows_certificate&>(native(cert)));
         if (!found) return std::unexpected(found.error());
-        if (!*found) return std::unexpected(error{errc::not_found, "certificate_store::remove"});
+        if (!*found) return std::unexpected(error{store_errc::not_found, "certificate_store::remove"});
         // CertDeleteCertificateFromStore consumes the context even on failure.
         if (!CertDeleteCertificateFromStore(found->release())) {
             return win_error("CertDeleteCertificateFromStore", errc::provider_failure);

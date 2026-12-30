@@ -104,8 +104,8 @@ int main(int argc, char** argv)
             inspect(store.certificates().value());
         } catch (const std::bad_expected_access<error>& failure) {
             const auto& e = failure.error();
-            std::cerr << argv[1] << ": " << e.operation << " failed (SSC " << std::to_underlying(e.code)
-                << ", native " << e.native_code << ")\n";
+            std::cerr << argv[1] << ": " << e.operation << " failed: " << e.code.message()
+                << " (" << e.code << ", native " << e.native_code << ")\n";
             return 1;
         }
     }

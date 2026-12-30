@@ -8,7 +8,7 @@ namespace ssc::x509::der {
 
 inline std::unexpected<error> invalid(std::string_view operation)
 {
-    return std::unexpected(error{errc::invalid_data, operation});
+    return std::unexpected(error{certificate_errc::invalid_encoding, operation});
 }
 
 inline unsigned octet(std::byte value) { return std::to_integer<unsigned>(value); }

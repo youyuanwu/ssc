@@ -2,6 +2,11 @@
 #include <filesystem>
 import ssc.x509;
 
+ssc::error module_store_error()
+{
+    return {ssc::x509::store_errc::already_exists, "certificate_store::add"};
+}
+
 ssc::result<ssc::x509::certificate_collection> module_load()
 {
     auto cert = ssc::x509::certificate_loader::load_file("certificate.pem");

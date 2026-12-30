@@ -37,14 +37,21 @@ int main()
             if (enabled) {
                 expect(selected && selected->selected_provider() == choice);
             } else {
-                expect(!selected && selected.error().code == errc::not_supported);
+                expect(!selected && selected.error().code == ssc::errc::not_supported);
             }
         }
     };
 
     "unknown_algorithm_is_not_substituted"_test = [] {
-        auto value = hash(static_cast<hash_algorithm>(-1), {});
-        expect(!value && value.error().code == errc::invalid_argument);
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = provider_context::create(choice).value();
+            auto invalid = static_cast<hash_algorithm>(-1);
+            auto value = hash(ctx, invalid, {});
+            auto stream = hasher::create(ctx, invalid);
+            expect(!value && value.error().code == crypto::errc::invalid_hash_algorithm);
+            expect(!stream && stream.error().code == crypto::errc::invalid_hash_algorithm);
+        }
     };
 
     "sha2_and_hmac_known_answers"_test = [] {
@@ -94,7 +101,7 @@ int main()
                 auto final = stream.finish();
                 expect(final && *final == hash(ctx, algorithm, {}).value());
                 auto consumed = stream.finish_and_reset();
-                expect(!consumed && consumed.error().code == errc::invalid_state);
+                expect(!consumed && consumed.error().code == ssc::errc::invalid_state);
             }
         }
     };
@@ -117,7 +124,7 @@ int main()
             auto expected = hash(*ctx, hash_algorithm::sha256, input);
             expect(value && expected && *value == *expected);
             auto again = stream.finish();
-            expect(!again && again.error().code == errc::invalid_state);
+            expect(!again && again.error().code == ssc::errc::invalid_state);
             expect(!stream.update({}));
         }
     };

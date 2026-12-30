@@ -42,6 +42,22 @@ result<provider_context> provider_context::create(provider choice) noexcept
 
 namespace crypto {
 
+std::error_code make_error_code(errc code) noexcept
+{
+    struct category final : std::error_category {
+        const char* name() const noexcept override { return "ssc.crypto"; }
+        std::string message(int value) const override
+        {
+            switch (static_cast<errc>(value)) {
+            case errc::invalid_hash_algorithm: return "Invalid hash algorithm";
+            }
+            return "Unknown SSC cryptography error";
+        }
+    };
+    static const category instance;
+    return {static_cast<int>(code), instance};
+}
+
 std::string to_hex(byte_view data)
 {
     constexpr std::string_view digits = "0123456789ABCDEF";
@@ -64,7 +80,7 @@ static result<detail::state_ptr> make_state(provider choice, hash_algorithm algo
 #ifdef SSC_ENABLE_OPENSSL
     case provider::openssl: return detail::make_openssl_hash(algorithm);
 #endif
-    default: return std::unexpected(error{errc::not_supported, "hasher::create"});
+    default: return std::unexpected(error{ssc::errc::not_supported, "hasher::create"});
     }
 }
 
@@ -91,7 +107,7 @@ result<hasher> hasher::create(const provider_context& ctx, hash_algorithm algori
 
 result<void> hasher::update(byte_view input)
 {
-    if (!state_) return std::unexpected(error{errc::invalid_state, "hasher::update"});
+    if (!state_) return std::unexpected(error{ssc::errc::invalid_state, "hasher::update"});
     if (input.empty()) return {};
     auto status = state_->update(input);
     if (!status) state_.reset();
@@ -100,7 +116,7 @@ result<void> hasher::update(byte_view input)
 
 result<digest> hasher::complete(bool reset)
 {
-    if (!state_) return std::unexpected(error{errc::invalid_state,
+    if (!state_) return std::unexpected(error{ssc::errc::invalid_state,
         reset ? "hasher::finish_and_reset" : "hasher::finish"});
     auto value = state_->finish(reset);
     if (!value || !reset) state_.reset();
@@ -128,7 +144,7 @@ result<digest> hash(const provider_context& ctx, hash_algorithm algorithm, byte_
 #ifdef SSC_ENABLE_OPENSSL
     case provider::openssl: return detail::openssl_digest(algorithm, input).transform(tag);
 #endif
-    default: return std::unexpected(error{errc::not_supported, "hash"});
+    default: return std::unexpected(error{ssc::errc::not_supported, "hash"});
     }
 }
 
@@ -148,7 +164,7 @@ result<bytes> hmac_sha256(const provider_context& ctx, byte_view key, byte_view 
 #ifdef SSC_ENABLE_OPENSSL
     case provider::openssl: return detail::openssl_hmac_sha256(key, input);
 #endif
-    default: return std::unexpected(error{errc::not_supported, "hmac_sha256"});
+    default: return std::unexpected(error{ssc::errc::not_supported, "hmac_sha256"});
     }
 }
 

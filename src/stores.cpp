@@ -13,6 +13,25 @@ import ssc.x509.backend;
 
 namespace ssc::x509 {
 
+std::error_code make_error_code(store_errc code) noexcept
+{
+    struct category final : std::error_category {
+        const char* name() const noexcept override { return "ssc.x509.store"; }
+        std::string message(int value) const override
+        {
+            switch (static_cast<store_errc>(value)) {
+            case store_errc::not_found: return "Certificate not found";
+            case store_errc::already_exists: return "Certificate already exists";
+            case store_errc::access_denied: return "Certificate store access denied";
+            case store_errc::read_only: return "Certificate store is read-only";
+            }
+            return "Unknown SSC certificate store error";
+        }
+    };
+    static const category instance;
+    return {static_cast<int>(code), instance};
+}
+
 certificate_store::certificate_store(detail::store_ptr impl) : impl_(std::move(impl)) {}
 certificate_store::certificate_store(certificate_store&&) noexcept = default;
 certificate_store& certificate_store::operator=(certificate_store&&) noexcept = default;
@@ -102,7 +121,7 @@ result<void> certificate_collection::remove(const certificate& cert)
 {
     auto found = locate(cert);
     if (!found) return std::unexpected(found.error());
-    if (*found == entries_.end()) return std::unexpected(error{errc::not_found, "certificate_collection::remove"});
+    if (*found == entries_.end()) return std::unexpected(error{store_errc::not_found, "certificate_collection::remove"});
     entries_.erase(*found);
     return {};
 }

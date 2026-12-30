@@ -93,7 +93,7 @@ inline bytes copy_bytes(const unsigned char* data, std::size_t count)
 
 inline result<void> read_usage(const unsigned char* data, std::size_t size, key_usage& value)
 {
-    if (size != 1 && size != 2) return std::unexpected(error{errc::invalid_data, "key usage"});
+    if (size != 1 && size != 2) return std::unexpected(error{certificate_errc::invalid_extension, "key usage"});
     value.flags = static_cast<key_usage_flags>(data[0] | (size == 2 ? data[1] << 8 : 0));
     return {};
 }

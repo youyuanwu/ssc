@@ -117,7 +117,7 @@ result<std::optional<extension>> extension_collection::find(std::string_view oid
     const extension* found = nullptr;
     for (const auto& entry : entries_) {
         if (entry.oid != oid) continue;
-        if (found) return der::invalid("duplicate extension");
+        if (found) return std::unexpected(error{certificate_errc::duplicate_extension, "duplicate extension"});
         found = &entry;
     }
     if (!found) return std::optional<extension>{};

@@ -16,15 +16,36 @@ namespace ssc {
 ```
 
 Use `ssc::result<T>` for fallible operations and `ssc::result<void>` for
-mutations without a return value. An `error` contains a stable `errc`, operation and optional
-provider-qualified native code. Translate errors at the provider boundary
-while native diagnostics are still available.
+mutations without a return value. All components share `ssc::error`, so
+`and_then` and `std::unexpected` propagate failures across domains without
+converting the error type. Its `code` is a `std::error_code`. Each component
+defines its enums, `make_error_code` overloads and `std::is_error_code_enum`
+specializations. A single compiled category per domain serves both header
+and module callers. Include `<system_error>` or `import std;` for comparisons.
+
+| Enum | Category name | Examples |
+| --- | --- | --- |
+| `ssc::errc` | `ssc` | `invalid_argument`, `invalid_state`, `not_supported`, `limit_exceeded`, `provider_failure`, `provider_mismatch`, `random_failure`, `io_error` |
+| `ssc::crypto::errc` | `ssc.crypto` | `invalid_hash_algorithm` |
+| `ssc::x509::certificate_errc` | `ssc.x509.certificate` | `invalid_encoding`, `invalid_extension`, `duplicate_extension` |
+| `ssc::x509::store_errc` | `ssc.x509.store` | `not_found`, `already_exists`, `access_denied`, `read_only` |
+
+Compare `failure.code` with the enum directly. Numeric values are nonzero
+and local to a category. Use `code.message()` for diagnostics, not control
+flow. Translate provider errors at the boundary, retaining `operation`,
+`source` and `native_code` separately from the portable code.
+
+**Migration:** Rebuild callers because the `error` layout changed. Replace
+`ssc::errc::invalid_data` checks with the applicable `certificate_errc` values,
+and move `already_exists` and `not_found` checks to `store_errc`. Unknown
+hash algorithms now report `crypto::errc::invalid_hash_algorithm` rather than
+`ssc::errc::invalid_argument`. Never compare codes by `value()` alone.
 
 | Condition | Representation |
 | --- | --- |
-| Invalid encoding, malformed selector or input limit exceeded | `invalid_data`, `invalid_argument` or `limit_exceeded` |
-| Missing store, access failure, duplicate or absent entry | `store_not_found`, `access_denied`, `already_exists` or `not_found` |
-| No key, incorrect association or disallowed export | `key_not_found`, `key_mismatch` or `key_not_exportable` |
+| Malformed selector or input limit exceeded | `invalid_argument` or `limit_exceeded` |
+| Duplicate or absent store entry | `already_exists` or `not_found` |
+| No key, incorrect association or disallowed export (planned) | `key_not_found`, `key_mismatch` or `key_not_exportable` |
 | Unsupported provider capability or policy | `not_supported`, never a weaker substitute |
 | Conflicting cryptographic backends in one operation | `provider_mismatch`, never implicit key transfer |
 | Completed search with no matches | Successful empty collection |

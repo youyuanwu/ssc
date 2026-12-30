@@ -19,7 +19,8 @@ import std;
 
 namespace ssc::x509::detail {
 
-static std::unexpected<error> failure(std::string_view operation, errc code = errc::invalid_data)
+static std::unexpected<error> failure(std::string_view operation,
+    std::error_code code = certificate_errc::invalid_encoding)
 {
     return std::unexpected(error{code, operation, error_source::openssl, ERR_peek_last_error()});
 }
@@ -101,7 +102,7 @@ static result<distinguished_name> read_name(const X509_NAME* name)
         auto index = X509_NAME_ENTRY_set(entry);
         if (index == static_cast<int>(rdns.size())) rdns.emplace_back();
         if (index < 0 || index + 1 != static_cast<int>(rdns.size())) {
-            return std::unexpected(error{errc::invalid_data, "X.500 RDN"});
+            return std::unexpected(error{certificate_errc::invalid_encoding, "X.500 RDN"});
         }
         auto id = oid(X509_NAME_ENTRY_get_object(entry));
         if (!id) return std::unexpected(id.error());
@@ -189,7 +190,7 @@ struct openssl_certificate final : certificate_impl {
         int index = X509_get_ext_by_OBJ(cert_.get(), object.get(), -1);
         if (index == -1) return std::optional<extension>{};
         if (X509_get_ext_by_OBJ(cert_.get(), object.get(), index) != -1) {
-            return std::unexpected(error{errc::invalid_data, "duplicate extension"});
+            return std::unexpected(error{certificate_errc::duplicate_extension, "duplicate extension"});
         }
         auto ext = X509_get_ext(cert_.get(), index);
         return extension{id, X509_EXTENSION_get_critical(ext) != 0, contents(X509_EXTENSION_get_data(ext))};
@@ -226,14 +227,14 @@ static result<certificate_ptr> load_openssl(provider_context ctx, certificate_li
     const ASN1_BIT_STRING *issuer_id, *subject_id;
     X509_get0_uids(x, &issuer_id, &subject_id);
     if (version < 0 || version > 2 || (version < 2 && count) || (!version && (issuer_id || subject_id))) {
-        return std::unexpected(error{errc::invalid_data, "certificate version"});
+        return std::unexpected(error{certificate_errc::invalid_encoding, "certificate version"});
     }
     auto serial = X509_get0_serialNumber(x);
     if (ASN1_STRING_type(serial) == V_ASN1_NEG_INTEGER) {
-        return std::unexpected(error{errc::invalid_data, "serial number"});
+        return std::unexpected(error{certificate_errc::invalid_encoding, "serial number"});
     }
     if (!ASN1_TIME_check(X509_get0_notBefore(x)) || !ASN1_TIME_check(X509_get0_notAfter(x))) {
-        return std::unexpected(error{errc::invalid_data, "certificate validity"});
+        return std::unexpected(error{certificate_errc::invalid_encoding, "certificate validity"});
     }
     return std::make_shared<openssl_certificate>(ctx, limits, std::move(cert),
         storage ? std::move(*storage) : bytes(der.begin(), der.end()));
@@ -303,7 +304,7 @@ static result<void> alt_names(byte_view input, subject_alternative_name& value)
     auto names = decode<d2i_GENERAL_NAMES, GENERAL_NAMES_free>(input);
     if (!names) return failure("d2i_GENERAL_NAMES");
     if (sk_GENERAL_NAME_num(names.get()) == 0) {
-        return std::unexpected(error{errc::invalid_data, "subject alternative name"});
+        return std::unexpected(error{certificate_errc::invalid_extension, "subject alternative name"});
     }
     for (int i = 0; i < sk_GENERAL_NAME_num(names.get()); ++i) {
         auto name = sk_GENERAL_NAME_value(names.get(), i);
@@ -315,7 +316,7 @@ static result<void> alt_names(byte_view input, subject_alternative_name& value)
                 name->type == GEN_EMAIL ? name->d.rfc822Name : name->d.uniformResourceIdentifier;
             std::string_view text(reinterpret_cast<const char*>(ASN1_STRING_get0_data(s)), ASN1_STRING_length(s));
             if (text.empty() || !std::ranges::all_of(text, [](unsigned char c) { return c && c < 128; })) {
-                return std::unexpected(error{errc::invalid_data, "GeneralName text"});
+                return std::unexpected(error{certificate_errc::invalid_extension, "GeneralName text"});
             }
             auto& out = name->type == GEN_DNS ? value.dns_names :
                 name->type == GEN_EMAIL ? value.emails : value.uris;
@@ -324,7 +325,7 @@ static result<void> alt_names(byte_view input, subject_alternative_name& value)
         }
         case GEN_IPADD: {
             auto length = ASN1_STRING_length(name->d.iPAddress);
-            if (length != 4 && length != 16) return std::unexpected(error{errc::invalid_data, "IP address"});
+            if (length != 4 && length != 16) return std::unexpected(error{certificate_errc::invalid_extension, "IP address"});
             value.ip_addresses.push_back(contents(name->d.iPAddress));
             break;
         }
@@ -348,7 +349,7 @@ struct openssl_memory_store final : store_impl {
     {
         auto present = entries_.contains(cert);
         if (!present) return std::unexpected(present.error());
-        if (*present) return std::unexpected(error{errc::already_exists, "certificate_store::add"});
+        if (*present) return std::unexpected(error{store_errc::already_exists, "certificate_store::add"});
         return entries_.add(cert).transform([](std::size_t) {});
     }
 

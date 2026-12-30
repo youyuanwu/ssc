@@ -16,6 +16,24 @@ namespace ssc::x509 {
 
 using der::invalid;
 
+std::error_code make_error_code(certificate_errc code) noexcept
+{
+    struct category final : std::error_category {
+        const char* name() const noexcept override { return "ssc.x509.certificate"; }
+        std::string message(int value) const override
+        {
+            switch (static_cast<certificate_errc>(value)) {
+            case certificate_errc::invalid_encoding: return "Invalid certificate encoding";
+            case certificate_errc::invalid_extension: return "Invalid certificate extension";
+            case certificate_errc::duplicate_extension: return "Duplicate certificate extension";
+            }
+            return "Unknown SSC certificate error";
+        }
+    };
+    static const category instance;
+    return {static_cast<int>(code), instance};
+}
+
 static constexpr std::string_view begin_pem = "-----BEGIN CERTIFICATE-----";
 static constexpr std::string_view end_pem = "-----END CERTIFICATE-----";
 

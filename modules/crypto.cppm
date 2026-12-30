@@ -9,6 +9,8 @@ export namespace ssc {
     using ::ssc::provider_context;
 
     namespace crypto {
+        using ::ssc::crypto::errc;
+        using ::ssc::crypto::make_error_code;
         using ::ssc::crypto::hash_algorithm;
         using ::ssc::crypto::digest;
         using ::ssc::crypto::to_hex;

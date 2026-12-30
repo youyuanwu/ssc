@@ -22,6 +22,10 @@ private:
 
 namespace crypto {
 
+enum class errc { invalid_hash_algorithm = 1 };
+
+[[nodiscard]] std::error_code make_error_code(errc code) noexcept;
+
 enum class hash_algorithm { sha256, sha384, sha512 };
 
 struct digest {
@@ -60,3 +64,5 @@ private:
 
 }
 }
+
+template<> struct std::is_error_code_enum<ssc::crypto::errc> : std::true_type {};

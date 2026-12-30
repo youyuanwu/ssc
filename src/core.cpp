@@ -17,10 +17,34 @@ import ssc.core.random;
 #include "random.hpp"
 #include <algorithm>
 #include <cstring>
+#include <string>
 #include <utility>
 #endif
 
 namespace ssc {
+
+std::error_code make_error_code(errc code) noexcept
+{
+    struct category final : std::error_category {
+        const char* name() const noexcept override { return "ssc"; }
+        std::string message(int value) const override
+        {
+            switch (static_cast<errc>(value)) {
+            case errc::invalid_argument: return "Invalid argument";
+            case errc::invalid_state: return "Invalid operation for the current state";
+            case errc::not_supported: return "Operation not supported";
+            case errc::limit_exceeded: return "Resource limit exceeded";
+            case errc::provider_failure: return "Cryptographic provider failed";
+            case errc::random_failure: return "Random number generation failed";
+            case errc::io_error: return "Input/output error";
+            case errc::provider_mismatch: return "Cryptographic providers do not match";
+            }
+            return "Unknown SSC error";
+        }
+    };
+    static const category instance;
+    return {static_cast<int>(code), instance};
+}
 
 void secure_erase(std::span<std::byte> buffer) noexcept
 {
@@ -104,8 +128,9 @@ result<void> random::fill(std::span<std::byte> output) noexcept
             n = getrandom(buffer.data(), count, 0);
         } while (n < 0 && errno == EINTR);
         if (n < 0) {
+            const auto native = static_cast<unsigned>(errno);
             return std::unexpected(error{errc::random_failure, "getrandom",
-                error_source::posix, static_cast<unsigned>(errno)});
+                error_source::posix, native});
         }
         return static_cast<std::size_t>(n);
 #endif

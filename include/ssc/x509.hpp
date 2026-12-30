@@ -9,6 +9,29 @@
 
 namespace ssc::x509 {
 
+enum class certificate_errc {
+    invalid_encoding = 1,
+    invalid_extension = 2,
+    duplicate_extension = 3
+};
+
+enum class store_errc {
+    not_found = 1,
+    already_exists = 2,
+    access_denied = 3,
+    read_only = 4
+};
+
+[[nodiscard]] std::error_code make_error_code(certificate_errc code) noexcept;
+[[nodiscard]] std::error_code make_error_code(store_errc code) noexcept;
+
+}
+
+template<> struct std::is_error_code_enum<ssc::x509::certificate_errc> : std::true_type {};
+template<> struct std::is_error_code_enum<ssc::x509::store_errc> : std::true_type {};
+
+namespace ssc::x509 {
+
 namespace detail {
     struct backend;
     struct certificate_impl;
@@ -147,11 +170,14 @@ private:
             if (!found) return std::unexpected(found.error());
             if (!*found) return std::optional<typed_extension<T>>{};
             auto& entry = **found;
-            auto checked = check_value(entry.value);
-            if (!checked) return std::unexpected(checked.error());
+            auto status = check_value(entry.value);
             T value{};
-            auto status = decode(entry.value, value);
-            if (!status) return std::unexpected(status.error());
+            if (status) status = decode(entry.value, value);
+            if (!status) {
+                auto& failure = status.error();
+                if (failure.code == certificate_errc::invalid_encoding) failure.code = certificate_errc::invalid_extension;
+                return std::unexpected(failure);
+            }
             return typed_extension<T>{std::move(value), entry.critical, std::move(entry.value)};
         }
 

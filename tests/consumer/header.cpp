@@ -3,9 +3,12 @@
 
 ssc::result<ssc::crypto::digest> module_digest(ssc::crypto::hasher stream);
 ssc::result<ssc::x509::certificate_collection> module_load();
+ssc::error module_store_error();
 
 bool mixed_round_trip()
 {
+    const auto failure = module_store_error();
+    if (failure.code != ssc::x509::store_errc::already_exists || failure.code.message().empty()) return false;
     auto stream = ssc::crypto::hasher::create(ssc::crypto::hash_algorithm::sha256);
     if (!stream) return false;
     auto result = module_digest(std::move(*stream));

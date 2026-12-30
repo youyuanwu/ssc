@@ -20,7 +20,7 @@ namespace ssc::crypto::detail {
 
 static std::unexpected<error> failure(std::string_view operation)
 {
-    return std::unexpected(error{errc::provider_failure, operation, error_source::openssl,
+    return std::unexpected(error{ssc::errc::provider_failure, operation, error_source::openssl,
         ERR_peek_last_error()});
 }
 
@@ -63,7 +63,7 @@ static const EVP_MD* digest_type(hash_algorithm algorithm)
 result<state_ptr> make_openssl_hash(hash_algorithm algorithm)
 {
     auto md = digest_type(algorithm);
-    if (!md) return std::unexpected(error{errc::invalid_argument, "hasher::create"});
+    if (!md) return std::unexpected(error{errc::invalid_hash_algorithm, "hasher::create"});
     auto state = std::make_unique<evp_hash>();
     if (!state->ctx) return failure("EVP_MD_CTX_new");
     if (EVP_DigestInit_ex2(state->ctx.get(), md, nullptr) != 1) {
@@ -75,7 +75,7 @@ result<state_ptr> make_openssl_hash(hash_algorithm algorithm)
 result<bytes> openssl_digest(hash_algorithm algorithm, byte_view input)
 {
     auto md = digest_type(algorithm);
-    if (!md) return std::unexpected(error{errc::invalid_argument, "hash"});
+    if (!md) return std::unexpected(error{errc::invalid_hash_algorithm, "hash"});
     bytes output(EVP_MAX_MD_SIZE);
     std::size_t size = 0;
     if (EVP_Q_digest(nullptr, EVP_MD_get0_name(md), nullptr, input.data(), input.size(),
