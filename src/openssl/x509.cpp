@@ -119,8 +119,9 @@ static result<std::chrono::sys_seconds> read_time(const ASN1_TIME* time)
     using namespace std::chrono;
     std::tm t{};
     if (ASN1_TIME_to_tm(time, &t) != 1) return failure("ASN1_TIME_to_tm");
-    return sys_days(year{t.tm_year + 1900} / (t.tm_mon + 1) / t.tm_mday) +
-        hours(t.tm_hour) + minutes(t.tm_min) + seconds(t.tm_sec);
+    // Widen before adding sub-day components: minutes can have a 32-bit representation.
+    sys_seconds date = sys_days(year{t.tm_year + 1900} / (t.tm_mon + 1) / t.tm_mday);
+    return date + hours(t.tm_hour) + minutes(t.tm_min) + seconds(t.tm_sec);
 }
 
 struct openssl_certificate final : certificate_impl {
@@ -399,6 +400,6 @@ static result<store_ptr> open_memory(provider_context ctx)
 }
 
 const backend openssl_backend{encode_pkcs7, load_openssl, decode_name,
-    constraints, usage, purposes, alt_names, subject_id, authority_id, open_memory};
+    constraints, usage, purposes, alt_names, subject_id, authority_id, openssl_subject, openssl_self_sign, open_memory};
 
 }

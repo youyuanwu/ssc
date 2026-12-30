@@ -41,7 +41,14 @@ SPKI in .NET. RSA exercises embedded NUL password bytes; P-256 uses an
 explicit empty password and covers Windows CNG's signing KeyUsage attribute.
 Do not use production
 keys or log the pipe contents. The [signature profiles](crypto.md#signature-profiles) explicitly
-select RSA-PSS and DER ECDSA rather than platform defaults.
+select RSA-PSS, RSA PKCS#1 and DER ECDSA rather than platform defaults.
+
+For each profile the checker also loads an SSC self-signed certificate and
+compares it with .NET `CertificateRequest.CreateSelfSigned` using the same
+key, subject, validity and extensions. It checks the subject, issuer, SPKI,
+extension OIDs, criticality and raw values, positive serial, inner and outer
+signature algorithms, and verifies the signature over the original signed
+bytes. This is not a chain trust decision.
 
 The checker then reads the public fixtures and compares every enabled provider
 with `X509CertificateLoader`. [Empty subject](../../tests/empty-subject.pem)

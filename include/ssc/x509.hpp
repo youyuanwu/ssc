@@ -6,6 +6,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <variant>
 
 namespace ssc::x509 {
 
@@ -167,6 +168,7 @@ public:
 
 private:
     friend class certificate;
+    friend class certificate_request;
     static bool valid_oid(std::string_view oid);
     struct decoder {
         certificate_limits limits;
@@ -248,6 +250,29 @@ private:
     std::shared_ptr<const detail::certificate_impl> impl_;
     std::shared_ptr<const crypto::detail::private_key_impl> key_;
     std::shared_ptr<const std::filesystem::path> source_path_;
+};
+
+using request_extension = std::variant<basic_constraints, key_usage, enhanced_key_usage,
+    subject_alternative_name, subject_key_identifier>;
+
+class certificate_request {
+public:
+    [[nodiscard]] static result<certificate_request> create(std::string_view subject,
+        const crypto::private_key& signer, crypto::signature_scheme scheme);
+    [[nodiscard]] static result<certificate_request> create(const distinguished_name& subject,
+        const crypto::private_key& signer, crypto::signature_scheme scheme);
+    [[nodiscard]] result<void> add_extension(request_extension value, bool critical);
+    [[nodiscard]] result<certificate> create_self_signed(std::chrono::sys_seconds not_before,
+        std::chrono::sys_seconds not_after) const;
+
+private:
+    certificate_request(bytes subject, std::shared_ptr<const crypto::detail::private_key_impl> signer,
+        crypto::signature_scheme scheme)
+        : subject_(std::move(subject)), signer_(std::move(signer)), scheme_(scheme) {}
+    bytes subject_;
+    std::shared_ptr<const crypto::detail::private_key_impl> signer_;
+    crypto::signature_scheme scheme_;
+    std::vector<std::pair<request_extension, bool>> extensions_;
 };
 
 class certificate_collection;

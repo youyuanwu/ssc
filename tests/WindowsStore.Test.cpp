@@ -176,6 +176,22 @@ int main()
             auto message = std::as_bytes(std::span("native signer"));
             auto signed_data = acquired.sign(scheme, message).value();
             expect(leaf.public_key().value().verify(scheme, message, signed_data).value());
+            if (rsa) {
+                constexpr auto pkcs1 = crypto::signature_scheme::rsa_pkcs1_sha256;
+                auto signed_pkcs1 = acquired.sign(pkcs1, message).value();
+                expect(leaf.public_key().value().verify(pkcs1, message, signed_pkcs1).value());
+            }
+            auto request = certificate_request::create("CN=SSC native key", acquired, scheme).value();
+            auto now = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
+            auto issued = request.create_self_signed(now, now + std::chrono::hours(1)).value();
+            auto der = issued.raw_data();
+            std::unique_ptr<const CERT_CONTEXT, decltype(&CertFreeCertificateContext)> context(
+                CertCreateCertificateContext(X509_ASN_ENCODING, reinterpret_cast<const BYTE*>(der.data()),
+                    static_cast<DWORD>(der.size())), CertFreeCertificateContext);
+            expect(context != nullptr) << fatal;
+            expect(CryptVerifyCertificateSignatureEx(0, X509_ASN_ENCODING, CRYPT_VERIFY_CERT_SIGN_SUBJECT_CERT,
+                const_cast<CERT_CONTEXT*>(context.get()), CRYPT_VERIFY_CERT_SIGN_ISSUER_CERT,
+                const_cast<CERT_CONTEXT*>(context.get()), 0, nullptr) != 0);
             auto denied = acquired.export_unencrypted_pkcs8();
             expect(!denied && denied.error().code == crypto::key_errc::key_not_exportable);
             expect(!acquired.export_encrypted_pkcs8({}, 2048));

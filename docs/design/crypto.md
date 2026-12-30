@@ -42,6 +42,7 @@ when reset is requested. Failed updates or finalization invalidate a stream.
 | `signature_scheme` | Generation | Signature format |
 | --- | --- | --- |
 | `rsa_pss_sha256` | `generate_rsa(2048)`, `3072` or `4096` bits | RSA-PSS with SHA-256, MGF1-SHA-256 and a 32-byte salt |
+| `rsa_pkcs1_sha256` | Same RSA keys | RSA PKCS#1 v1.5 signature with SHA-256 (`RSASignaturePadding.Pkcs1` in .NET) |
 | `ecdsa_p256_sha256` | `generate_ec(ec_curve::nist_p256)` | ECDSA P-256 with SHA-256 and a DER sequence of two integers (`DSASignatureFormat.Rfc3279DerSequence` in .NET) |
 
 `private_key::sign` and `public_key::verify` take the original message and

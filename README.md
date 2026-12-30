@@ -7,7 +7,7 @@ headers. Available components:
 | --- | --- | --- |
 | `ssc.core` | `<ssc/core.hpp>` | Results and errors, move-only secret storage, erasure, fixed-time comparison and OS random bytes |
 | `ssc.crypto` | `<ssc/crypto.hpp>` | Provider selection, one-shot and incremental SHA-256/384/512, HMAC-SHA256/512, ephemeral RSA and EC keys, encrypted and plain PKCS#8, signatures, public key inspection, SPKI export and fingerprints |
-| `ssc.x509` | `<ssc/x509.hpp>` | Public DER/PEM certificates, private key association, names, validity, serials, version, signature OID, SHA-2 fingerprints, legacy SHA-1 lookup, raw and typed extensions, PEM and PKCS#7 collections, memory, directory and Windows system stores, typed searches |
+| `ssc.x509` | `<ssc/x509.hpp>` | Self-signed certificates, public DER/PEM certificates, private key association, names, validity, serials, version, signature OID, SHA-2 fingerprints, legacy SHA-1 lookup, raw and typed extensions, PEM and PKCS#7 collections, memory, directory and Windows system stores, typed searches |
 
 Key persistence, PFX, chain validation, CMS and TLS are
 [planned](docs/design/README.md), not implemented yet.
@@ -110,11 +110,42 @@ ssc::result<bool> sign_and_verify(ssc::byte_view message)
 ```
 
 For RSA, use `private_key::generate_rsa(3072)` and
-`signature_scheme::rsa_pss_sha256`. Both factories accept a provider context
+`signature_scheme::rsa_pss_sha256` or `signature_scheme::rsa_pkcs1_sha256`.
+Both factories accept a provider context
 as the first argument. Private keys are move-only and ephemeral. Their public
 keys do not retain the private handle. Supply the original message, not a
 digest. Check the **contained boolean** after checking `result`: `false`
 means the signature did not verify. See [signature profiles](docs/design/crypto.md#signature-profiles).
+
+## Create a self-signed certificate
+
+```cpp
+import std;
+import ssc.x509;
+
+ssc::result<ssc::x509::certificate> make_server_identity()
+{
+    using namespace std::chrono;
+    using namespace ssc::x509;
+    auto key = ssc::crypto::private_key::generate_rsa(2048);
+    if (!key) return std::unexpected(key.error());
+    auto request = certificate_request::create("CN=service.example, O=SSC", *key,
+        ssc::crypto::signature_scheme::rsa_pkcs1_sha256);
+    if (!request) return std::unexpected(request.error());
+    subject_alternative_name names;
+    names.dns_names = {"service.example"};
+    if (auto result = request->add_extension(names, false); !result)
+        return std::unexpected(result.error());
+    if (auto result = request->add_extension(enhanced_key_usage{{"1.3.6.1.5.5.7.3.1"}}, false); !result)
+        return std::unexpected(result.error());
+    auto now = floor<seconds>(system_clock::now());
+    return request->create_self_signed(now - minutes{5}, now + days{30});
+}
+```
+
+The request retains the signer. Each call returns a new v3 certificate with
+a fresh serial and the matching key, without installing or trusting it.
+See [self-signing](docs/design/issuance.md) for EC, extensions and CA roots.
 
 ## Load an existing PEM identity
 

@@ -26,7 +26,7 @@ encrypted PKCS#8, PEM identities and certificates-only PKCS#7.
 | --- | --- | --- |
 | 1 | [Crypto compatibility](crypto.md) (implemented) | Return a negative verdict for wrong-key RSA signatures on CNG. Match `ComputeHmac` (HMAC-SHA512) and support [legacy SHA-1 certificate lookup](identity.md#identifiers) without adding general SHA-1 signing. |
 | 2 | [Usable identities](keys.md) (partial) | Combined and separate PEM files, source paths and non-exportable NCrypt signers are implemented. Legacy CryptoAPI support and machine-scope validation remain. |
-| 3 | [Self-signed certificates](issuance.md) | Generate client and server identities with a subject, validity, DNS/IP SANs, key usage and EKUs. Return the certificate with a usable signer. General CA and CSR workflows are lower priority. |
+| 3 | [Self-signed certificates](issuance.md) (implemented) | Generate client/server identities or explicit CA roots with a retained signer. CSR and issuer-signed workflows are lower priority. |
 | 4 | [CMS](cms.md) | Exchange PKCS#7 enveloped data for configuration and secrets, including historical encrypted values. Test signed-message compatibility separately from raw signatures; `AccountHelper` consumes the serialized bytes. |
 | 5 | [PFX and persistence](encoding.md#pfx-limits-and-selection) | Bound PKCS#12 import and export, preserve associations and intermediates, round-trip with .NET and cover explicit identity installation, removal and key lifetime in isolated stores. |
 | 6 | [Peer validation](validation.md) | Build chains with system or custom trust, identify issuers, check client/server purposes and hostnames, and distinguish revoked, offline and other failures by depth. |
@@ -127,6 +127,18 @@ Replace `SecurityCredentials::AcquireSsl`'s local identity setup with the
 [native binding](native-interop.md) for the same role. Keep the binding
 alive alongside the connection generation; do not swap the certificate
 before its native key and chain have been accepted.
+
+### Self-generated identities
+
+For `SecuritySettings::GenerateClientCert` and `CreateSelfGeneratedCertSslServer`,
+generate a key, supply the `CN=` subject and create a self-signed certificate.
+OpenSF's `CryptoUtility::CreateSelfSignedCertificate` backdates by one day:
+pass `now - std::chrono::days{1}` and the configured expiration explicitly.
+Add DNS SANs as a noncritical `subject_alternative_name` when requested.
+`rsa_pkcs1_sha256` matches OpenSSL's usual RSA `X509_sign` SHA-256 profile.
+SSC uses a fresh positive serial rather than Linux OpenSF's fixed `1`.
+It does not write a private-key file, name a container, install a certificate
+or change trust. Those are separate operations.
 
 ### Encrypted and signed data
 

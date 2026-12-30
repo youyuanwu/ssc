@@ -153,7 +153,7 @@ static void check_signature(const provider_context& ctx, crypto::signature_schem
 {
     using namespace std::string_view_literals;
     auto message = std::as_bytes(std::span("SSC\0signatures"sv));
-    auto password = scheme == crypto::signature_scheme::rsa_pss_sha256
+    auto password = scheme != crypto::signature_scheme::ecdsa_p256_sha256
         ? std::as_bytes(std::span("SSC\0password"sv)) : byte_view{};
     auto cert = certificate_loader::load(ctx, std::as_bytes(std::span(pem))).value();
     auto key = cert.public_key().value();
@@ -177,7 +177,7 @@ static void check_signature(const provider_context& ctx, crypto::signature_schem
     }
     auto identity = [&] {
         constexpr auto allow = crypto::key_export_policy::exportable;
-        auto signer = scheme == crypto::signature_scheme::rsa_pss_sha256
+        auto signer = scheme != crypto::signature_scheme::ecdsa_p256_sha256
             ? crypto::private_key::generate_rsa(ctx, 2048, allow).value()
             : crypto::private_key::generate_ec(ctx, crypto::ec_curve::nist_p256, allow).value();
         auto spki = signer.public_key().value().export_subject_public_key_info();
@@ -200,6 +200,18 @@ static void check_signature(const provider_context& ctx, crypto::signature_schem
     std::cout << crypto::to_hex(signed_data) << std::endl;
     auto wrapped = identity.get_private_key().value().export_encrypted_pkcs8(password, 12'345).value();
     std::cout << crypto::to_hex(wrapped.bytes()) << std::endl;
+    auto request = certificate_request::create("CN=host.example.test, O=SSC, C=US",
+        identity.get_private_key().value(), scheme).value();
+    request.add_extension(basic_constraints{}, true).value();
+    request.add_extension(key_usage{key_usage_flags::digital_signature}, true).value();
+    request.add_extension(enhanced_key_usage{{"1.3.6.1.5.5.7.3.1", "1.3.6.1.5.5.7.3.2"}}, false).value();
+    subject_alternative_name names;
+    names.dns_names.emplace_back("host.example.test");
+    names.ip_addresses.push_back({std::byte{127}, std::byte{}, std::byte{}, std::byte{1}});
+    request.add_extension(names, false).value();
+    using namespace std::chrono;
+    auto self = request.create_self_signed(sys_days{year{2025}/January/1}, sys_days{year{2026}/January/1}).value();
+    std::cout << crypto::to_hex(self.raw_data()) << std::endl;
 }
 
 int main(int argc, char** argv)
@@ -211,14 +223,15 @@ int main(int argc, char** argv)
     bool stores = argc == 2 && std::string_view(argv[1]) == "--windows-stores";
     bool exchanging = std::string_view(argv[1]) == "--exchange";
     bool signatures = argc == 4 && std::string_view(argv[1]) == "--signature";
+    std::string_view profile = signatures ? argv[2] : "";
     std::string pem, pkcs7;
     bytes signature;
     std::array<secure_buffer, 4> keys;
     if (signatures) {
         std::string_view hex = argv[3];
-        if ((std::string_view(argv[2]) != "rsa" && std::string_view(argv[2]) != "ec") ||
+        if ((profile != "rsa" && profile != "pkcs1" && profile != "ec") ||
             hex.empty() || hex.size() % 2 || !std::getline(std::cin, pem, '\0')) {
-            std::cerr << "Expected --signature rsa|ec HEX and a certificate on stdin\n";
+            std::cerr << "Expected --signature rsa|pkcs1|ec HEX and a certificate on stdin\n";
             return 2;
         }
         for (auto& input : keys) {
@@ -254,8 +267,10 @@ int main(int argc, char** argv)
                 return 0;
             }
             if (signatures) {
-                check_signature(ctx, std::string_view(argv[2]) == "rsa" ? crypto::signature_scheme::rsa_pss_sha256
-                    : crypto::signature_scheme::ecdsa_p256_sha256, pem, signature, keys);
+                auto scheme = profile == "rsa" ? crypto::signature_scheme::rsa_pss_sha256 :
+                    profile == "pkcs1" ? crypto::signature_scheme::rsa_pkcs1_sha256 :
+                    crypto::signature_scheme::ecdsa_p256_sha256;
+                check_signature(ctx, scheme, pem, signature, keys);
                 continue;
             }
             auto store = certificate_store::open_memory(ctx).value();

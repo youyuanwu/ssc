@@ -34,7 +34,7 @@ enum class key_errc {
 
 enum class hash_algorithm { sha256, sha384, sha512 };
 enum class ec_curve { nist_p256 };
-enum class signature_scheme { rsa_pss_sha256, ecdsa_p256_sha256 };
+enum class signature_scheme { rsa_pss_sha256, ecdsa_p256_sha256, rsa_pkcs1_sha256 };
 enum class private_key_format { pkcs8, rsa_pkcs1, ec_sec1 };
 enum class key_export_policy { non_exportable, exportable };
 

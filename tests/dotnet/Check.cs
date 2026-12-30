@@ -16,8 +16,9 @@ Console.WriteLine($"{RuntimeInformation.FrameworkDescription} on {RuntimeInforma
 if (args.Length == 2 && args[1] == "--windows-stores") return CheckStores(args[0]);
 
 int failures = 0;
-CheckSignatures(args[0], true);
-CheckSignatures(args[0], false);
+CheckSignatures(args[0], "rsa");
+CheckSignatures(args[0], "pkcs1");
+CheckSignatures(args[0], "ec");
 foreach (string path in args.Skip(1))
 {
     using var cert = X509CertificateLoader.LoadCertificateFromFile(path);
@@ -136,14 +137,16 @@ foreach (string path in args.Skip(1))
 }
 return failures == 0 ? 0 : 1;
 
-static void CheckSignatures(string executable, bool rsa)
+static void CheckSignatures(string executable, string profile)
 {
+    bool rsa = profile != "ec";
+    var padding = profile == "pkcs1" ? RSASignaturePadding.Pkcs1 : RSASignaturePadding.Pss;
     byte[] data = "SSC\0signatures"u8.ToArray();
     var hash = HashAlgorithmName.SHA256;
     const DSASignatureFormat der = DSASignatureFormat.Rfc3279DerSequence;
     using AsymmetricAlgorithm signer = rsa ? RSA.Create(2048) : ECDsa.Create(ECCurve.NamedCurves.nistP256);
     var request = signer is RSA r
-        ? new CertificateRequest("CN=SSC RSA", r, hash, RSASignaturePadding.Pss)
+        ? new CertificateRequest("CN=SSC RSA", r, hash, padding)
         : new CertificateRequest("CN=SSC EC", (ECDsa)signer, hash);
     var start = DateTimeOffset.UnixEpoch.AddYears(55);
     using var cert = request.CreateSelfSigned(start, start.AddYears(1));
@@ -156,9 +159,8 @@ static void CheckSignatures(string executable, bool rsa)
         throw new InvalidDataException("Unexpected .NET key association");
     using AsymmetricAlgorithm recovered = rsa ? associated.GetRSAPrivateKey()! : associated.GetECDsaPrivateKey()!;
     byte[] signature = recovered is RSA rsaKey
-        ? rsaKey.SignData(data, hash, RSASignaturePadding.Pss)
+        ? rsaKey.SignData(data, hash, padding)
         : ((ECDsa)recovered).SignData(data, hash, der);
-    string profile = rsa ? "rsa" : "ec";
     using var probe = Process.Start(new ProcessStartInfo(Path.GetFullPath(executable))
     {
         UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardInput = true,
@@ -166,7 +168,7 @@ static void CheckSignatures(string executable, bool rsa)
         ArgumentList = { "--signature", profile, Convert.ToHexString(signature) }
     }) ?? throw new InvalidOperationException("Cannot start SSC signature probe");
     var generator = signer is RSA issuer
-        ? X509SignatureGenerator.CreateForRSA(issuer, RSASignaturePadding.Pss)
+        ? X509SignatureGenerator.CreateForRSA(issuer, padding)
         : X509SignatureGenerator.CreateForECDsa((ECDsa)signer);
     var certPem = cert.ExportCertificatePem();
     var keyPem = signer.ExportPkcs8PrivateKeyPem();
@@ -202,7 +204,7 @@ static void CheckSignatures(string executable, bool rsa)
         probe.StandardInput.Flush();
         byte[] signed = Convert.FromHexString(probe.StandardOutput.ReadLine() ?? throw new InvalidDataException("Missing SSC signature"));
         bool Verify(byte[] message) => verifier is RSA key
-            ? key.VerifyData(message, signed, hash, RSASignaturePadding.Pss)
+            ? key.VerifyData(message, signed, hash, padding)
             : ((ECDsa)verifier).VerifyData(message, signed, hash, der);
         if (!Verify(data) || Verify([])) throw new InvalidDataException("Invalid SSC signature result");
         byte[] wrapped = Convert.FromHexString(probe.StandardOutput.ReadLine() ?? throw new InvalidDataException("Missing encrypted PKCS#8"));
@@ -210,12 +212,60 @@ static void CheckSignatures(string executable, bool rsa)
         restored.ImportEncryptedPkcs8PrivateKey(password, wrapped, out int consumed);
         if (consumed != wrapped.Length || !spki.AsSpan().SequenceEqual(restored.ExportSubjectPublicKeyInfo()))
             throw new InvalidDataException("Encrypted SSC key did not round-trip");
-        Console.WriteLine($"{profile} ({fields[0]}): encrypted PKCS#8 and signatures verified both ways; plain, legacy and combined PEM imported");
+        byte[] issued = Convert.FromHexString(probe.StandardOutput.ReadLine() ?? throw new InvalidDataException("Missing self-signed certificate"));
+        CheckSelfSigned(issued, restored, start, padding);
+        Console.WriteLine($"{profile} ({fields[0]}): self-signed certificate verified; encrypted PKCS#8 and signatures verified both ways");
         count++;
     }
     probe.WaitForExit();
     probe.StandardInput.Close();
     if (probe.ExitCode != 0 || count == 0) throw new InvalidDataException($"SSC {profile} signature probe failed");
+}
+
+static void CheckSelfSigned(byte[] encoded, AsymmetricAlgorithm signer, DateTimeOffset start, RSASignaturePadding padding)
+{
+    const string subject = "CN=host.example.test, O=SSC, C=US";
+    var hash = HashAlgorithmName.SHA256;
+    var request = signer is RSA rsa
+        ? new CertificateRequest(subject, rsa, hash, padding)
+        : new CertificateRequest(subject, (ECDsa)signer, hash);
+    request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
+    request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
+    request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
+        new OidCollection { new Oid("1.3.6.1.5.5.7.3.1"), new Oid("1.3.6.1.5.5.7.3.2") }, false));
+    var san = new SubjectAlternativeNameBuilder();
+    san.AddDnsName("host.example.test");
+    san.AddIpAddress(System.Net.IPAddress.Loopback);
+    request.CertificateExtensions.Add(san.Build());
+    using var reference = request.CreateSelfSigned(start, start.AddYears(1));
+    using var cert = X509CertificateLoader.LoadCertificate(encoded);
+    if (cert.Version != 3 || cert.Subject != reference.Subject || cert.Issuer != reference.Issuer ||
+        !cert.SubjectName.RawData.AsSpan().SequenceEqual(cert.IssuerName.RawData) ||
+        cert.NotBefore != reference.NotBefore || cert.NotAfter != reference.NotAfter ||
+        cert.SignatureAlgorithm.Value != reference.SignatureAlgorithm.Value ||
+        !cert.PublicKey.ExportSubjectPublicKeyInfo().AsSpan().SequenceEqual(signer.ExportSubjectPublicKeyInfo()) ||
+        cert.Extensions.Count != reference.Extensions.Count)
+        throw new InvalidDataException("Self-signed certificate metadata differs from .NET");
+    foreach (X509Extension expected in reference.Extensions)
+    {
+        var actual = cert.Extensions[expected.Oid!.Value!];
+        if (actual == null || actual.Critical != expected.Critical || !actual.RawData.AsSpan().SequenceEqual(expected.RawData))
+            throw new InvalidDataException($"Self-signed extension differs from .NET: {expected.Oid.Value}");
+    }
+    var reader = new AsnReader(encoded, AsnEncodingRules.DER);
+    var sequence = reader.ReadSequence();
+    reader.ThrowIfNotEmpty();
+    var tbs = sequence.ReadEncodedValue();
+    var algorithm = sequence.ReadEncodedValue();
+    var signature = sequence.ReadBitString(out int unused);
+    sequence.ThrowIfNotEmpty();
+    var fields = new AsnReader(tbs, AsnEncodingRules.DER).ReadSequence();
+    fields.ReadEncodedValue();
+    if (fields.ReadInteger() <= 0 || !fields.ReadEncodedValue().Span.SequenceEqual(algorithm.Span) || unused != 0)
+        throw new InvalidDataException("Invalid self-signed serial or signature metadata");
+    bool valid = signer is RSA key ? key.VerifyData(tbs.Span, signature, hash, padding)
+        : ((ECDsa)signer).VerifyData(tbs.Span, signature, hash, DSASignatureFormat.Rfc3279DerSequence);
+    if (!valid) throw new InvalidDataException("Invalid SSC certificate signature");
 }
 
 static string Preview(string? s) => s == null ? "<missing>" : s.Length > 100 ? s[..100] + "..." : s;

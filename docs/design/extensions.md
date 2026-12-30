@@ -14,7 +14,8 @@ separators. Surname (`2.5.4.4`) and given name (`2.5.4.42`) use `SN` and
 `G`. Unknown attribute types retain the `OID.` prefix and dotted number.
 Unrecognized value encodings use `#` followed by DER hex.
 The display format is not a canonical identity or a general RFC 4514 codec.
-Builders are planned.
+For issuance, [certificate requests](issuance.md) accept a structured name
+or a bounded text subset. A general name builder is planned.
 
 `distinguished_name::from_der` preserves the encoded name and exposes the
 ordered sequence of relative distinguished names (RDNs). An RDN can contain
@@ -74,8 +75,8 @@ extensions even if the application never asks to decode them.
 | `name_constraints` | Permitted and excluded subtrees |
 
 Use the same typed values when building [requests and certificates](issuance.md).
-`subject_alternative_name_builder` accepts separate DNS, IP, URI and email
-methods. Explicitly set criticality when adding an extension. Reject duplicate
+`add_extension` accepts DNS and IP SANs directly. A general SAN builder
+with URI and email methods is planned. Explicitly set criticality when adding an extension. Reject duplicate
 OIDs and inconsistent CA, path length and signing usages before signing.
 Parsing AIA or distribution points must never initiate [retrieval](revocation.md).
 

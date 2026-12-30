@@ -16,6 +16,8 @@ module ssc.crypto.backend;
 import std;
 #endif
 
+#include "signing.hpp"
+
 namespace ssc::crypto::detail {
 
 static std::unexpected<error> key_failure(std::string_view operation)
@@ -90,6 +92,21 @@ result<secure_buffer> decrypt_openssl_key(byte_view password, const encrypted_ke
     return plain;
 }
 
+static result<void> configure_padding(EVP_PKEY_CTX* op, signature_scheme scheme)
+{
+    if (scheme == signature_scheme::ecdsa_p256_sha256) return {};
+    if (scheme == signature_scheme::rsa_pkcs1_sha256) {
+        if (EVP_PKEY_CTX_set_rsa_padding(op, RSA_PKCS1_PADDING) <= 0) return key_failure("RSA PKCS#1 padding");
+        return {};
+    }
+    if (EVP_PKEY_CTX_set_rsa_padding(op, RSA_PKCS1_PSS_PADDING) <= 0 ||
+        EVP_PKEY_CTX_set_rsa_mgf1_md(op, EVP_sha256()) <= 0 ||
+        EVP_PKEY_CTX_set_rsa_pss_saltlen(op, RSA_PSS_SALTLEN_DIGEST) <= 0) {
+        return key_failure("RSA-PSS parameters");
+    }
+    return {};
+}
+
 static result<evp_operation> signature_operation(EVP_PKEY* key, signature_scheme scheme, bool signing)
 {
     evp_operation op(EVP_PKEY_CTX_new_from_pkey(nullptr, key, nullptr), EVP_PKEY_CTX_free);
@@ -98,13 +115,7 @@ static result<evp_operation> signature_operation(EVP_PKEY* key, signature_scheme
         return key_failure(signing ? "EVP_PKEY_sign_init" : "EVP_PKEY_verify_init");
     }
     if (EVP_PKEY_CTX_set_signature_md(op.get(), EVP_sha256()) <= 0) return key_failure("EVP_PKEY_CTX_set_signature_md");
-    if (scheme == signature_scheme::rsa_pss_sha256) {
-        if (EVP_PKEY_CTX_set_rsa_padding(op.get(), RSA_PKCS1_PSS_PADDING) <= 0 ||
-            EVP_PKEY_CTX_set_rsa_mgf1_md(op.get(), EVP_sha256()) <= 0 ||
-            EVP_PKEY_CTX_set_rsa_pss_saltlen(op.get(), RSA_PSS_SALTLEN_DIGEST) <= 0) {
-            return key_failure("RSA-PSS parameters");
-        }
-    }
+    if (auto status = configure_padding(op.get(), scheme); !status) return std::unexpected(status.error());
     return op;
 }
 
@@ -175,9 +186,9 @@ struct openssl_private_key final : private_key_impl {
         return equal == 1;
     }
 
-    result<bytes> sign_hash(byte_view digest) const override
+    result<bytes> sign_hash(signature_scheme requested, byte_view digest) const override
     {
-        auto op = signature_operation(key.get(), scheme, true);
+        auto op = signature_operation(key.get(), requested, true);
         if (!op) return std::unexpected(op.error());
         auto data = reinterpret_cast<const unsigned char*>(digest.data());
         std::size_t size = 0;
@@ -192,10 +203,28 @@ struct openssl_private_key final : private_key_impl {
     evp_key key;
 };
 
+extern "C++" result<void> sign_certificate(const private_key& signer, signature_scheme scheme, X509* certificate)
+{
+    auto retained = private_key_impl::retain(signer);
+    if (!retained || retained->context.selected_provider() != provider::openssl) {
+        return std::unexpected(error{ssc::errc::provider_mismatch, "X509_sign_ctx"});
+    }
+    auto key = static_cast<const openssl_private_key&>(*retained).key.get();
+    if (X509_set_pubkey(certificate, key) != 1) return key_failure("X509_set_pubkey");
+    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> ctx(EVP_MD_CTX_new(), EVP_MD_CTX_free);
+    EVP_PKEY_CTX* op = nullptr;
+    if (!ctx || EVP_DigestSignInit(ctx.get(), &op, EVP_sha256(), nullptr, key) != 1) {
+        return key_failure("EVP_DigestSignInit");
+    }
+    if (auto status = configure_padding(op, scheme); !status) return status;
+    if (X509_sign_ctx(certificate, ctx.get()) <= 0) return key_failure("X509_sign_ctx");
+    return {};
+}
+
 result<key_ptr> generate_openssl_key(provider_context ctx, signature_scheme scheme, unsigned bits,
     key_export_policy policy)
 {
-    evp_key key(scheme == signature_scheme::rsa_pss_sha256
+    evp_key key(rsa_scheme(scheme)
         ? EVP_PKEY_Q_keygen(nullptr, nullptr, "RSA", static_cast<std::size_t>(bits))
         : EVP_PKEY_Q_keygen(nullptr, nullptr, "EC", "prime256v1"), EVP_PKEY_free);
     if (!key) return key_failure("EVP_PKEY_Q_keygen");
@@ -206,7 +235,7 @@ result<key_ptr> import_openssl_key(provider_context ctx, const key_input& input,
 {
     auto cursor = reinterpret_cast<const unsigned char*>(input.encoded.data());
     auto end = cursor + input.encoded.size();
-    int type = input.scheme == signature_scheme::rsa_pss_sha256 ? EVP_PKEY_RSA : EVP_PKEY_EC;
+    int type = rsa_scheme(input.scheme) ? EVP_PKEY_RSA : EVP_PKEY_EC;
     auto size = static_cast<long>(input.encoded.size());
     auto invalid = [](std::string_view operation) {
         return std::unexpected(error{key_errc::invalid_key_encoding, operation, error_source::openssl, ERR_peek_last_error()});

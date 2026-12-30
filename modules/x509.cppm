@@ -27,6 +27,8 @@ export namespace ssc::x509 {
     using ::ssc::x509::authority_key_identifier;
     using ::ssc::x509::extension_collection;
     using ::ssc::x509::certificate;
+    using ::ssc::x509::request_extension;
+    using ::ssc::x509::certificate_request;
     using ::ssc::x509::certificate_loader;
     using ::ssc::x509::by_fingerprint;
     using ::ssc::x509::by_subject;

@@ -155,7 +155,7 @@ result<crypto::public_key> private_key::public_key() const
 {
     struct generated_public_key final : detail::public_key_impl {
         generated_public_key(const detail::private_key_impl& key, bytes encoded)
-            : public_key_impl(key.context, key.scheme == signature_scheme::rsa_pss_sha256
+            : public_key_impl(key.context, detail::rsa_scheme(key.scheme)
                 ? detail::rsa_oid : detail::ec_oid, encoded), der(std::move(encoded)), bits(key.bits) {}
         result<unsigned> key_size() const override { return bits; }
         bytes der;
@@ -168,19 +168,13 @@ result<crypto::public_key> private_key::public_key() const
     return generated_public_key::wrap(std::make_shared<generated_public_key>(*impl_, std::move(*spki)));
 }
 
-static bool valid_scheme(signature_scheme scheme)
-{
-    return scheme == signature_scheme::rsa_pss_sha256 || scheme == signature_scheme::ecdsa_p256_sha256;
-}
-
 result<bytes> private_key::sign(signature_scheme scheme, byte_view data) const
 {
     if (!impl_) return std::unexpected(error{ssc::errc::invalid_state, "private_key::sign"});
-    if (!valid_scheme(scheme)) return std::unexpected(error{key_errc::invalid_signature_scheme, "private_key::sign"});
-    if (impl_->scheme != scheme) return std::unexpected(error{key_errc::incompatible_key, "private_key::sign"});
+    if (auto status = impl_->check_scheme(scheme, "private_key::sign"); !status) return std::unexpected(status.error());
     auto digest = hash(impl_->context, hash_algorithm::sha256, data);
     if (!digest) return std::unexpected(digest.error());
-    return impl_->sign_hash(digest->value);
+    return impl_->sign_hash(scheme, digest->value);
 }
 
 // P-256 signatures have two positive DER INTEGERs with short-form lengths.
@@ -210,8 +204,8 @@ static bool decode_p256(byte_view der, std::span<std::byte, 64> raw)
 result<bool> public_key::verify(signature_scheme scheme, byte_view data, byte_view signature) const
 {
     if (!impl_) return std::unexpected(error{ssc::errc::invalid_state, "public_key::verify"});
-    if (!valid_scheme(scheme)) return std::unexpected(error{key_errc::invalid_signature_scheme, "public_key::verify"});
-    const bool rsa = scheme == signature_scheme::rsa_pss_sha256;
+    if (!detail::valid_scheme(scheme)) return std::unexpected(error{key_errc::invalid_signature_scheme, "public_key::verify"});
+    const bool rsa = detail::rsa_scheme(scheme);
     if (impl_->algorithm != (rsa ? detail::rsa_oid : detail::ec_oid)) {
         return std::unexpected(error{key_errc::incompatible_key, "public_key::verify"});
     }

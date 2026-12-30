@@ -64,7 +64,7 @@ cached handles. Windows can label an imported P-256 key as ECDH even when
 it allows signing. As in .NET, SSC accepts that representation for ECDSA
 only when both the key permissions and certificate usage permit signing.
 The P-256 curve and both public coordinates must still match.
-Only the existing RSA-PSS and ECDSA P-256
+Only the existing RSA-PSS, RSA PKCS#1 and ECDSA P-256
 [signing profiles](crypto.md#signature-profiles) are supported. `NCryptSignHash`
 runs silently; a provider requiring interaction may still reject the operation.
 No private bytes are requested. Both plain and encrypted private export are

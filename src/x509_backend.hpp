@@ -62,6 +62,18 @@ protected:
 
 using store_ptr = std::unique_ptr<store_impl>;
 
+using subject_fields = std::vector<std::pair<std::string, std::string>>;
+
+struct issuance {
+    byte_view subject;
+    const crypto::private_key& signer;
+    crypto::signature_scheme scheme;
+    std::chrono::sys_seconds not_before;
+    std::chrono::sys_seconds not_after;
+    std::uint64_t serial;
+    std::span<const std::pair<request_extension, bool>> extensions;
+};
+
 struct backend {
     static const certificate_impl& native(const certificate& cert) { return *cert.impl_; }
 
@@ -74,9 +86,20 @@ struct backend {
     result<void> (*alt_names)(byte_view, subject_alternative_name&);
     result<void> (*subject_id)(byte_view, subject_key_identifier&);
     result<void> (*authority_id)(byte_view, authority_key_identifier&);
+    result<bytes> (*encode_subject)(const subject_fields&);
+    result<bytes> (*self_sign)(const issuance&);
     result<store_ptr> (*open_memory)(provider_context);
     result<store_ptr> (*open_system)(provider_context, store_name, store_location, open_mode) = nullptr;
 };
+
+#ifdef SSC_ENABLE_OPENSSL
+result<bytes> openssl_subject(const subject_fields&);
+result<bytes> openssl_self_sign(const issuance&);
+#endif
+#ifdef SSC_ENABLE_CNG
+result<bytes> windows_subject(const subject_fields&);
+result<bytes> windows_self_sign(const issuance&);
+#endif
 
 }
 
@@ -98,6 +121,16 @@ inline bytes copy_bytes(const unsigned char* data, std::size_t count)
 {
     auto view = std::as_bytes(std::span(data, count));
     return bytes(view.begin(), view.end());
+}
+
+inline result<void> check_ec_signing_usage(key_usage usage)
+{
+    constexpr auto signing = key_usage_flags::digital_signature | key_usage_flags::non_repudiation |
+        key_usage_flags::key_cert_sign | key_usage_flags::crl_sign;
+    if (usage.has(key_usage_flags::key_agreement) && (usage.flags & signing) == key_usage_flags::none) {
+        return std::unexpected(error{crypto::key_errc::incompatible_key, "EC signing usage"});
+    }
+    return {};
 }
 
 inline result<void> read_usage(const unsigned char* data, std::size_t size, key_usage& value)

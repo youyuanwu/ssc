@@ -32,6 +32,7 @@ use [.NET 11](interop.md) and the [OpenSF baseline](opensf.md).
 | [Private export](keys.md#independent-policy-choices) | Explicitly opt in to private PKCS#8 DER or PEM export. Plain and encrypted exports return a `secure_buffer`. | Ordinary .NET software key imports can allow plaintext re-export. OpenSF Linux writes PEM, not raw DER. SSC does not persist keys or automatically enable export on import. |
 | [Password-based encryption](encoding.md#encrypted-pkcs8) | Require explicit password bytes, PBES2/PBKDF2-HMAC-SHA256/AES-256-CBC and 1–1,000,000 iterations. | .NET supports additional profiles. Its [PBES2 reader](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/libraries/Common/src/System/Security/Cryptography/PasswordBasedEncryption.cs) requires positive iterations without this SSC ceiling. PFX limits are separate. |
 | [Signature bytes](crypto.md#signature-profiles) | Require explicit profiles. ECDSA uses DER, not fixed-width `r \|\| s`. | .NET ECDSA defaults to P1363; request `Rfc3279DerSequence`. Raw signatures cannot replace OpenSF `SignMessage` output, which is a PKCS#7 message. |
+| [Self-signing](issuance.md) | Retain the signer, require explicit dates, and require CA status and certificate-signing usage together. | .NET permits more extension and subject forms. OpenSF backdates by one day and can write key material; SSC does neither implicitly. |
 
 Legacy Windows CryptoAPI key acquisition, PFX, CMS and chain validation are
 **not** intentional incompatibilities. Their status is tracked below.
@@ -59,7 +60,7 @@ the caller has permission to use the key.
 | `X500DistinguishedName`, `X509Extension` | Subject and SAN handling | [Structured names, raw OID lookup, SAN, KU, EKU, SKI, AKI, basic constraints](extensions.md) | Supported: [OpenSSL and Windows Crypt32](../../tests/X509.Test.cpp) |
 | `GetNameInfo`, `SerialNumberBytes`, `GetCertHashString` | Display and certificate identifiers | [Simple, DNS, email and URL names, padded serials, explicit SHA-2 hex](x509.md) | Supported: [Windows .NET comparison](interop.md) |
 | `X500DistinguishedNameBuilder`, `SubjectAlternativeNameBuilder` | Certificate issuance | [Name and extension construction](extensions.md) | Planned |
-| `CertificateRequest.CreateSelfSigned` | `CertificateManager`, `CreateSelfSignedCertificate` | [Explicit self-signed profiles](issuance.md) | Planned |
+| `CertificateRequest.CreateSelfSigned` | `CertificateManager`, `CreateSelfSignedCertificate` | [Explicit self-signed profiles](issuance.md) | Supported subset: [OpenSSL and Windows CNG](../../tests/X509.Test.cpp), [NCrypt](../../tests/WindowsStore.Test.cpp), [.NET verification](interop.md) |
 | `CertificateRequest.Create`, `LoadSigningRequest` | Test chains and renewals | [CSR verification and issuer signing](issuance.md) | Planned |
 | `X509SignatureGenerator` | Provider-held signing keys | [External signing callbacks and hardware integrations](keys.md) | Deferred |
 
@@ -85,7 +86,7 @@ the caller has permission to use the key.
 | --- | --- | --- | --- |
 | `CryptographicOperations`, `RandomNumberGenerator` | `SecureString`, `secure_erase`, `GenerateRandomString` | [Secret buffers, comparison and random bytes](core.md) | Supported: [Windows and Linux](../../tests/Core.Test.cpp) |
 | `SHA256`, `SHA384`, `SHA512`, `HMACSHA256`, `HMACSHA512` | `ComputeHash`, `ComputeHmac` | [Provider-backed digests and MACs](crypto.md) | Supported: [OpenSSL and CNG](../../tests/Crypto.Test.cpp) |
-| `RSA`, `ECDsa` | Key operations | [Ephemeral key generation, RSA-PSS and ECDSA signatures](crypto.md#signature-profiles) | Supported subset: [OpenSSL and Windows CNG](../../tests/Crypto.Test.cpp), [.NET exchange](interop.md) |
+| `RSA`, `ECDsa` | Key operations | [Ephemeral key generation, RSA-PSS, RSA PKCS#1 and ECDSA signatures](crypto.md#signature-profiles) | Supported subset: [OpenSSL and Windows CNG](../../tests/Crypto.Test.cpp), [.NET exchange](interop.md) |
 | `EnvelopedCms`, `SignedCms` | `EncryptText`, `DecryptText`, `SignMessage` | [Binary CMS operations](cms.md); SF handles text encoding | Planned |
 | `PemEncoding` | PEM certificate and key loading | [Labeled PEM blocks](encoding.md) | Planned |
 | `System.Formats.Asn1` | No standalone requirement | General-purpose ASN.1 reader/writer | Deferred |

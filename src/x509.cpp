@@ -590,12 +590,7 @@ static result<void> check_ec_signing_usage(const certificate& cert)
 {
     auto usage = cert.get_extension<key_usage>();
     if (!usage) return std::unexpected(usage.error());
-    constexpr auto signing = key_usage_flags::digital_signature | key_usage_flags::non_repudiation |
-        key_usage_flags::key_cert_sign | key_usage_flags::crl_sign;
-    if (*usage && (*usage)->value.has(key_usage_flags::key_agreement) &&
-        ((*usage)->value.flags & signing) == key_usage_flags::none) {
-        return std::unexpected(error{crypto::key_errc::incompatible_key, "EC signing usage"});
-    }
+    if (*usage) return detail::check_ec_signing_usage((*usage)->value);
     return {};
 }
 

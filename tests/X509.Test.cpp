@@ -158,6 +158,119 @@ int main()
         }
     };
 
+    "self_signed_requests_retain_the_signer_and_issue_fresh_v3_identities"_test = [] {
+        auto start = sys_days{year{2049}/December/31} + 23h + 59min + 59s;
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = provider_context::create(choice).value();
+            for (bool rsa : {false, true}) {
+                auto scheme = rsa ? crypto::signature_scheme::rsa_pss_sha256 : crypto::signature_scheme::ecdsa_p256_sha256;
+                auto request = [&] {
+                    auto signer = rsa ? crypto::private_key::generate_rsa(ctx, 2048).value()
+                                      : crypto::private_key::generate_ec(ctx, crypto::ec_curve::nist_p256).value();
+                    return certificate_request::create("CN=service.test, O=\"SSC, Test\", C=US", signer, scheme).value();
+                }();
+                auto bare = request.create_self_signed(start, start + 24h).value();
+                expect(bare.has_private_key() && bare.selected_provider() == choice && !bare.source_path());
+                expect(bare.version() == 3 && bare.extensions().value().size() == 0);
+                expect(bare.subject().value() == "CN=service.test, O=\"SSC, Test\", C=US");
+                expect(bare.issuer().value() == bare.subject().value());
+                expect(bare.not_before().value() == start && bare.not_after().value() == start + 24h);
+                expect(bare.signature_algorithm().value() == (rsa ? "1.2.840.113549.1.1.10" : "1.2.840.10045.4.3.2"));
+                auto serial = bare.normalized_serial_number().value();
+                expect(!serial.empty() && serial.size() <= 8 && serial.front() != std::byte{});
+                subject_alternative_name names;
+                names.dns_names = {"service.test", "*.example.test"};
+                names.ip_addresses = {bytes(16)};
+                names.ip_addresses.front().back() = std::byte{1};
+                request.add_extension(names, false).value();
+                request.add_extension(key_usage{key_usage_flags::digital_signature}, true).value();
+                request.add_extension(enhanced_key_usage{{"1.3.6.1.5.5.7.3.1", "1.3.6.1.5.5.7.3.2"}}, false).value();
+                request.add_extension(basic_constraints{}, true).value();
+                auto identity = request.create_self_signed(start, start + 24h).value();
+                expect(identity.serial_number().value() != bare.serial_number().value());
+                auto key = identity.get_private_key().value();
+                expect(!key.export_unencrypted_pkcs8());
+                auto signature = key.sign(scheme, as_bytes("service")).value();
+                for (auto target : {provider::cng, provider::openssl}) {
+                    if (!provider_context::available(target)) continue;
+                    auto copy = certificate_loader::load(provider_context::create(target).value(), identity.raw_data()).value();
+                    expect(!copy.has_private_key() && copy.extensions().value().size() == 4);
+                    expect(copy.public_key().value().verify(scheme, as_bytes("service"), signature).value());
+                    auto san = copy.get_extension<subject_alternative_name>().value().value();
+                    expect(!san.critical && std::ranges::equal(san.value.ip_addresses, names.ip_addresses) &&
+                        std::ranges::equal(san.value.dns_names, names.dns_names));
+                    auto bc = copy.get_extension<basic_constraints>().value().value();
+                    expect(bc.critical && !bc.value.certificate_authority && !bc.value.path_length);
+                    auto ku = copy.get_extension<key_usage>().value().value();
+                    expect(ku.critical && ku.value.has(key_usage_flags::digital_signature));
+                    expect(copy.get_extension<enhanced_key_usage>().value()->value.purposes.size() == 2);
+                }
+            }
+        }
+    };
+
+    "self_signed_root_requires_explicit_ca_and_signing_usage"_test = [] {
+        using enum key_usage_flags;
+        auto start = sys_days{year{2025}/January/1};
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = provider_context::create(choice).value();
+            auto key = crypto::private_key::generate_ec(ctx, crypto::ec_curve::nist_p256,
+                crypto::key_export_policy::exportable).value();
+            auto name = certificate_loader::load_file(ctx, "certificate.pem").value().subject_name().value();
+            auto request = certificate_request::create(name, key, crypto::signature_scheme::ecdsa_p256_sha256).value();
+            auto first = sys_days{year{1950}/January/1};
+            auto last = sys_days{year{10000}/January/1} - 1s;
+            auto boundary = request.create_self_signed(first, last).value();
+            expect(boundary.not_before().value() == first && boundary.not_after().value() == last);
+            expect(!request.create_self_signed(first - 1s, last));
+            expect(!certificate_request::create("CN=" + std::string(65, 'a'), key,
+                crypto::signature_scheme::ecdsa_p256_sha256));
+            expect(!request.add_extension(basic_constraints{false, 1}, true));
+            request.add_extension(basic_constraints{true, 0}, true).value();
+            expect(!request.create_self_signed(start, start + 24h));
+            request.add_extension(key_usage{key_cert_sign | crl_sign}, true).value();
+            auto duplicate = request.add_extension(key_usage{digital_signature}, false);
+            expect(!duplicate && duplicate.error().code == certificate_errc::duplicate_extension);
+            auto id = key.public_key().value().spki_fingerprint(crypto::hash_algorithm::sha256).value();
+            request.add_extension(subject_key_identifier{id.value}, false).value();
+            auto root = request.create_self_signed(start, start + 24h).value();
+            auto bc = root.get_extension<basic_constraints>().value().value();
+            expect(bc.critical && bc.value.certificate_authority && bc.value.path_length == 0);
+            expect(root.get_extension<key_usage>().value()->value.has(key_cert_sign | crl_sign));
+            expect(std::ranges::equal(root.get_extension<subject_key_identifier>().value()->value.key_identifier, id.value));
+            expect(std::ranges::equal(root.subject_name().value().encoded(), name.encoded()));
+            expect(root.get_private_key().value().export_unencrypted_pkcs8().has_value());
+        }
+    };
+
+    "certificate_request_rejects_invalid_names_schemes_dates_and_extensions"_test = [] {
+        auto key = crypto::private_key::generate_ec(crypto::ec_curve::nist_p256).value();
+        constexpr auto scheme = crypto::signature_scheme::ecdsa_p256_sha256;
+        for (auto name : {""sv, "missing"sv, "CN="sv, "CN=\"a"sv, "CN=a\0b"sv, "CN=a,"sv, "C=USA"sv}) {
+            expect(!certificate_request::create(name, key, scheme));
+        }
+        auto wrong = certificate_request::create("CN=test", key, crypto::signature_scheme::rsa_pss_sha256);
+        expect(!wrong && wrong.error().code == crypto::key_errc::incompatible_key);
+        auto request = certificate_request::create("CN=test", key, scheme).value();
+        auto start = sys_days{year{2025}/January/1};
+        expect(!request.create_self_signed(start, start - 1s));
+        expect(!request.create_self_signed(start, sys_seconds::max()));
+        expect(!request.add_extension(subject_alternative_name{}, false));
+        subject_alternative_name names;
+        names.dns_names = {"bad..test"};
+        expect(!request.add_extension(names, false));
+        names.dns_names.clear();
+        names.ip_addresses = {bytes(5)};
+        expect(!request.add_extension(names, false));
+        expect(!request.add_extension(enhanced_key_usage{{"1.2.03"}}, false));
+        expect(!request.add_extension(key_usage{key_usage_flags::encipher_only}, true));
+        expect(!request.add_extension(key_usage{key_usage_flags::key_agreement}, true));
+        request.add_extension(key_usage{key_usage_flags::key_cert_sign}, true).value();
+        expect(!request.create_self_signed(start, start + 24h));
+    };
+
     "private_key_associations_survive_snapshots_but_not_public_export"_test = [] {
         for (auto choice : {provider::cng, provider::openssl}) {
             if (!provider_context::available(choice)) continue;

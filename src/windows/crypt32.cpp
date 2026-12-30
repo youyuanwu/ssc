@@ -538,6 +538,7 @@ static result<store_ptr> open_system(provider_context ctx, store_name name, stor
 }
 
 const backend crypt32_backend{encode_pkcs7, load_crypt32, decode_name,
-    constraints, usage, purposes, alt_names, subject_id, authority_id, open_memory, open_system};
+    constraints, usage, purposes, alt_names, subject_id, authority_id, windows_subject, windows_self_sign,
+    open_memory, open_system};
 
 }

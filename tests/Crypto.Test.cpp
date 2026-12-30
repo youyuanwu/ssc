@@ -88,6 +88,13 @@ int main()
                     auto empty = signer.sign(scheme, {}).value();
                     auto pub = signer.public_key().value();
                     expect(pub.verify(scheme, {}, empty).value());
+                    if (scheme == rsa) {
+                        constexpr auto pkcs1 = signature_scheme::rsa_pkcs1_sha256;
+                        auto classic = signer.sign(pkcs1, message).value();
+                        expect(pub.verify(pkcs1, message, classic).value());
+                        expect(!pub.verify(rsa, message, classic).value());
+                        expect(!pub.verify(pkcs1, message, signature).value());
+                    }
                     return pub;
                 }();
                 expect(key.selected_provider() == choice);
