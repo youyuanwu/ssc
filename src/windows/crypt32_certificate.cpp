@@ -1,6 +1,7 @@
 module ssc.x509.backend;
 import std;
 import ssc.native.windows;
+import ssc.x509.pkcs12;
 import :windows_names;
 import :windows_certificate;
 import :windows_extensions;
@@ -51,7 +52,7 @@ static result<certificate_ptr> load_crypt32(provider_context ctx, certificate_li
     return std::make_shared<windows_certificate>(ctx, limits, std::move(cert));
 }
 
-const backend crypt32_backend{encode_pkcs7, load_crypt32, decode_name,
+const backend crypt32_backend{encode_pkcs7, pkcs12::windows_verify_mac, pkcs12::windows_export, load_crypt32, decode_name,
     windows::constraints, windows::usage, windows::purposes, windows::alt_names,
     windows::subject_id, windows::authority_id,
     windows_subject, windows_self_sign, windows_memory, windows_system};

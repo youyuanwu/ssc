@@ -177,6 +177,87 @@ static void check_signed_cms(const provider_context& ctx, crypto::signature_sche
     }
 }
 
+static void check_pkcs12(const provider_context& ctx, crypto::signature_scheme scheme,
+    const certificate& issuer, const certificate& identity)
+{
+    constexpr auto password = "SSC-\xc3\xa9";
+    auto read = [] {
+        std::string hex;
+        if (!std::getline(std::cin, hex, '\0')) throw std::runtime_error("Expected .NET PFX");
+        return decode_hex(hex);
+    };
+    auto received = certificate_loader::load_pkcs12(ctx, read(), password).value();
+    if (received.size() != 2 || !received.contains(issuer).value() || !received.contains(identity).value()) {
+        throw std::runtime_error("Unexpected .NET PFX certificate set");
+    }
+    for (const auto& cert : received) {
+        if (cert.has_private_key() != std::ranges::equal(cert.raw_data(), issuer.raw_data())) {
+            throw std::runtime_error("Unexpected .NET PFX key association");
+        }
+    }
+    certificate_collection bundle(ctx);
+    (void)bundle.add(identity).value();
+    (void)bundle.add(issuer).value();
+    auto output = bundle.export_pkcs12(password).value();
+    std::cout << crypto::to_hex(output.bytes()) << std::endl;
+
+    auto nested = read();
+    pkcs12_loader_limits limits;
+    limits.mac_iteration_limit = 29;
+    limits.individual_kdf_iteration_limit = 71;
+    limits.total_kdf_iteration_limit = 37 + 71;
+    auto loaded = certificate_loader::load_pkcs12(ctx, nested, password, limits).value();
+    if (!loaded.at(0).has_private_key()) throw std::runtime_error("Missing nested PFX key");
+    for (auto field : {&pkcs12_loader_limits::mac_iteration_limit, &pkcs12_loader_limits::individual_kdf_iteration_limit,
+        &pkcs12_loader_limits::total_kdf_iteration_limit}) {
+        auto lower = limits;
+        --(lower.*field);
+        auto result = certificate_loader::load_pkcs12(ctx, nested, password, lower);
+        if (result || result.error().code != errc::limit_exceeded) throw std::runtime_error("PFX work limit");
+    }
+    auto mismatch = certificate_loader::load_pkcs12(ctx, read(), password);
+    auto multiple = certificate_loader::load_pkcs12(ctx, read(), password);
+    auto legacy = certificate_loader::load_pkcs12(ctx, read(), password);
+    auto sha1 = certificate_loader::load_pkcs12(ctx, read(), password);
+    if (mismatch || mismatch.error().code != crypto::key_errc::key_mismatch ||
+        multiple || multiple.error().code != errc::limit_exceeded) throw std::runtime_error("PFX identity limits");
+    if (legacy || legacy.error().code != errc::not_supported || sha1 || sha1.error().code != errc::not_supported) {
+        throw std::runtime_error("Expected legacy PFX rejection");
+    }
+    if (scheme == crypto::signature_scheme::ecdsa_p256_sha256) {
+        for (auto form : {"null", "empty"}) {
+            auto data = read();
+            auto restored = certificate_loader::load_pkcs12(ctx, data, "", limits);
+            if (!restored || !restored->at(0).has_private_key()) {
+                throw std::runtime_error(std::format("Failed {}-password PFX MAC", form));
+            }
+            auto lower = limits;
+            --lower.mac_iteration_limit;
+            auto over = certificate_loader::load_pkcs12(ctx, data, "", lower);
+            auto wrong = certificate_loader::load_pkcs12(ctx, data, "wrong");
+            if (over || over.error().code != errc::limit_exceeded ||
+                wrong || wrong.error().code != certificate_errc::pkcs12_integrity_failed) {
+                throw std::runtime_error("Unexpected PFX MAC limit or password acceptance");
+            }
+        }
+        auto marker = certificate_loader::load_pkcs12(ctx, read(), password);
+        if (!marker || !marker->at(0).has_private_key()) throw std::runtime_error("PFX machine-key marker");
+        for (auto bag : {"key", "certificate"}) {
+            auto multi = certificate_loader::load_pkcs12(ctx, read(), password);
+            if (multi || multi.error().code != errc::limit_exceeded) {
+                throw std::runtime_error(std::format("Expected multi-valued {} attribute rejection", bag));
+            }
+        }
+        auto p384 = read();
+        auto unauthenticated = certificate_loader::load_pkcs12(ctx, p384, "wrong");
+        auto unsupported = certificate_loader::load_pkcs12(ctx, p384, password);
+        if (unauthenticated || unauthenticated.error().code != certificate_errc::pkcs12_integrity_failed ||
+            unsupported || unsupported.error().code != crypto::key_errc::unsupported_curve) {
+            throw std::runtime_error("Expected authenticated PFX curve error");
+        }
+    }
+}
+
 static void check_signature(const provider_context& ctx, crypto::signature_scheme scheme,
     std::string_view pem, byte_view signature, const std::array<secure_buffer, 4>& keys)
 {
@@ -242,6 +323,7 @@ static void check_signature(const provider_context& ctx, crypto::signature_schem
     auto self = request.create_self_signed(sys_days{year{2025}/January/1}, sys_days{year{2026}/January/1}).value();
     std::cout << crypto::to_hex(self.raw_data()) << std::endl;
     check_signed_cms(ctx, scheme, cert, self);
+    check_pkcs12(ctx, scheme, cert, identity);
 }
 
 static bytes decode_hex(std::string_view hex)

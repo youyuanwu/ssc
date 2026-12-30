@@ -2,6 +2,7 @@
 #include <openssl/cms.h>
 #include <openssl/err.h>
 #include <openssl/pkcs7.h>
+#include <openssl/pkcs12.h>
 #include <openssl/x509.h>
 #endif
 
@@ -129,6 +130,66 @@ int main()
     };
 
 #ifdef TEST_OPENSSL
+    "pkcs12_exchanges_opensf_empty_password_identities_for_cms_decryption"_test = [] {
+        auto ctx = checked(provider_context::create(provider::openssl));
+        auto key = checked(crypto::private_key::generate_rsa(ctx, 2048, crypto::key_export_policy::exportable));
+        auto cert = issue(key, key_usage_flags::key_encipherment, false);
+        auto exported = checked(cert.export_pkcs12(""));
+        ERR_raise(ERR_LIB_USER, 1);
+        auto wrong = certificate_loader::load_pkcs12(ctx, exported.bytes(), "wrong");
+        expect(!wrong && wrong.error().code == certificate_errc::pkcs12_integrity_failed);
+        expect(ERR_GET_LIB(ERR_peek_last_error()) == ERR_LIB_USER);
+        ERR_clear_error();
+        auto cursor = reinterpret_cast<const unsigned char*>(exported.bytes().data());
+        std::unique_ptr<PKCS12, decltype(&PKCS12_free)> pfx(
+            d2i_PKCS12(nullptr, &cursor, static_cast<long>(exported.bytes().size())), PKCS12_free);
+        expect(pfx != nullptr) << fatal;
+        EVP_PKEY* raw_key = nullptr;
+        X509* raw_cert = nullptr;
+        // LinuxCryptUtil reads with nullptr but writes with explicit empty strings.
+        auto status = PKCS12_parse(pfx.get(), nullptr, &raw_key, &raw_cert, nullptr);
+        std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> native_key(raw_key, EVP_PKEY_free);
+        std::unique_ptr<X509, decltype(&X509_free)> native_cert(raw_cert, X509_free);
+        expect(status == 1 && native_key && native_cert) << fatal;
+        pfx.reset(PKCS12_create("", "", native_key.get(), native_cert.get(), nullptr, 0, 0, 0, 0, 0));
+        expect(pfx != nullptr) << fatal;
+        auto size = i2d_PKCS12(pfx.get(), nullptr);
+        expect(size > 0) << fatal;
+        secure_buffer encoded(size);
+        auto out = reinterpret_cast<unsigned char*>(encoded.bytes().data());
+        expect(i2d_PKCS12(pfx.get(), &out) == size) << fatal;
+        certificate_collection recipients(ctx);
+        checked(recipients.add(cert));
+        auto data = std::as_bytes(std::span(u"SSC test"sv));
+        auto envelope = checked(cms::encrypt(data, recipients, profile));
+        for (auto reader : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(reader)) continue;
+            auto target = checked(provider_context::create(reader));
+            auto identities = checked(certificate_loader::load_pkcs12(target, encoded.bytes(), ""));
+            auto plain = checked(cms::decrypt(envelope, identities));
+            expect(std::ranges::equal(plain.bytes(), data));
+        }
+
+        // The null encoding differs only in the MAC derivation, not in PBES2.
+        expect(PKCS12_set_mac(pfx.get(), nullptr, 0, nullptr, 0, 29, EVP_sha256()) == 1) << fatal;
+        expect(PKCS12_verify_mac(pfx.get(), "", 0) == 0) << fatal;
+        size = i2d_PKCS12(pfx.get(), nullptr);
+        expect(size > 0) << fatal;
+        encoded.resize(size);
+        out = reinterpret_cast<unsigned char*>(encoded.bytes().data());
+        expect(i2d_PKCS12(pfx.get(), &out) == size) << fatal;
+        pkcs12_loader_limits limits;
+        limits.mac_iteration_limit = 29;
+        ERR_raise(ERR_LIB_USER, 1);
+        auto restored = checked(certificate_loader::load_pkcs12(ctx, encoded.bytes(), "", limits));
+        expect(restored.at(0).has_private_key());
+        expect(ERR_GET_LIB(ERR_peek_last_error()) == ERR_LIB_USER);
+        ERR_clear_error();
+        --limits.mac_iteration_limit;
+        auto denied = certificate_loader::load_pkcs12(ctx, encoded.bytes(), "", limits);
+        expect(!denied && denied.error().code == errc::limit_exceeded);
+    };
+
     "cms_compares_opensf_pkcs7_writer_and_native_cms_reader"_test = [] {
         auto ctx = provider_context::create(provider::openssl).value();
         auto key = checked(crypto::private_key::generate_rsa(ctx, 2048, crypto::key_export_policy::exportable));

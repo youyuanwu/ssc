@@ -40,6 +40,8 @@ using ::BCryptDestroyKey, ::BCryptExportKey, ::BCryptFinalizeKeyPair, ::BCryptGe
 using ::BCryptGenerateSymmetricKey, ::BCryptImportKeyPair;
 
 using ::NCRYPT_KEY_HANDLE, ::NCryptDecrypt, ::NCryptExportKey, ::NCryptFreeObject, ::NCryptGetProperty, ::NCryptSignHash;
+using ::NCRYPT_HANDLE, ::NCryptOpenStorageProvider, ::NCryptImportKey, ::NCryptSetProperty, ::NCryptFinalizeKey;
+using ::CERT_KEY_CONTEXT, ::PKCS12_PBES2_EXPORT_PARAMS, ::PFXExportCertStoreEx, ::PFXVerifyPassword;
 
 using ::CRYPT_ALGORITHM_IDENTIFIER, ::CRYPT_BIT_BLOB, ::CRYPT_DATA_BLOB, ::CRYPT_DER_BLOB, ::CRYPT_SEQUENCE_OF_ANY;
 using ::CRYPT_ECC_PRIVATE_KEY_INFO, ::CRYPT_ENCRYPTED_PRIVATE_KEY_INFO, ::CRYPT_PRIVATE_KEY_INFO;
@@ -75,6 +77,19 @@ inline constexpr auto cp_utf8 = CP_UTF8;
 inline constexpr auto mb_err_invalid_chars = MB_ERR_INVALID_CHARS;
 inline constexpr auto wc_err_invalid_chars = WC_ERR_INVALID_CHARS;
 inline constexpr auto error_success = ERROR_SUCCESS;
+inline constexpr auto error_invalid_password = ERROR_INVALID_PASSWORD;
+inline constexpr auto ms_key_storage_provider = MS_KEY_STORAGE_PROVIDER;
+inline constexpr auto ncrypt_pkcs8_private_key_blob = NCRYPT_PKCS8_PRIVATE_KEY_BLOB;
+inline constexpr auto ncrypt_do_not_finalize_flag = NCRYPT_DO_NOT_FINALIZE_FLAG;
+inline constexpr auto ncrypt_export_policy_property = NCRYPT_EXPORT_POLICY_PROPERTY;
+inline constexpr auto ncrypt_allow_export_flag = NCRYPT_ALLOW_EXPORT_FLAG;
+inline constexpr auto cert_ncrypt_key_spec = CERT_NCRYPT_KEY_SPEC;
+inline constexpr auto export_private_keys = EXPORT_PRIVATE_KEYS;
+inline constexpr auto report_not_able_to_export_private_key = REPORT_NOT_ABLE_TO_EXPORT_PRIVATE_KEY;
+inline constexpr auto pkcs12_export_silent = PKCS12_EXPORT_SILENT;
+inline constexpr auto pkcs12_export_pbes2_params = PKCS12_EXPORT_PBES2_PARAMS;
+inline constexpr auto pkcs12_encrypt_certificates = PKCS12_ENCRYPT_CERTIFICATES;
+inline constexpr wchar_t pkcs12_pbes2_alg_aes256_sha256[] = PKCS12_PBES2_ALG_AES256_SHA256;
 inline constexpr auto error_access_denied = ERROR_ACCESS_DENIED;
 inline constexpr auto error_file_not_found = ERROR_FILE_NOT_FOUND;
 inline constexpr auto error_path_not_found = ERROR_PATH_NOT_FOUND;

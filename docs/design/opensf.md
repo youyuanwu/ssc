@@ -28,7 +28,7 @@ encrypted PKCS#8, PEM identities and certificates-only PKCS#7.
 | 2 | [Usable identities](keys.md) (partial) | Combined and separate PEM files, source paths and non-exportable NCrypt signers are implemented. Legacy CryptoAPI support and machine-scope validation remain. |
 | 3 | [Self-signed certificates](issuance.md) (implemented) | Generate client/server identities or explicit CA roots with a retained signer. CSR and issuer-signed workflows are lower priority. |
 | 4 | [CMS](cms.md) | Multi-recipient RSA-OAEP SHA-256/AES-256-CBC and single-signer attached or detached SHA-256 signatures. Legacy envelopes are excluded. Trust evaluation belongs to milestone 6. |
-| 5 | [PFX and persistence](encoding.md#pfx-limits-and-selection) | Bound PKCS#12 import and export, preserve associations and intermediates, round-trip with .NET and cover explicit identity installation, removal and key lifetime in isolated stores. |
+| 5 | [PFX and persistence](encoding.md#pfx-limits-and-selection) (partial) | Single-identity modern PFX import and export with intermediates is implemented. Explicit installation, removal and persisted key lifetime remain. |
 | 6 | [Peer validation](validation.md) | Build chains with system or custom trust, identify issuers, check client/server purposes and hostnames, and distinguish revoked, offline and other failures by depth. |
 | 7 | [Native TLS handoff](native-interop.md) | Retain certificates, private keys and intermediates for OpenSSL and Schannel without serializing private key material. Test both client and server credentials. |
 | 8 | [Rotation and monitoring](tls.md) | Detect changes, prepare usable replacements before publication, retain the previous generation on failure and expose [expiry and health](health.md) information. |
@@ -139,6 +139,18 @@ Add DNS SANs as a noncritical `subject_alternative_name` when requested.
 SSC uses a fresh positive serial rather than Linux OpenSF's fixed `1`.
 It does not write a private-key file, name a container, install a certificate
 or change trust. Those are separate operations.
+
+### PKCS#12 interchange
+
+Linux `InstallCoreFxCertificate` writes `PKCS12_create("", "", ...)` and
+`ReadPrivateKey` calls `PKCS12_parse` with a null password. The
+[native comparison](../../tests/Cms.Test.cpp) exchanges these forms with
+SSC using an explicit empty password and exercises CMS decryption. Older
+OpenSSL defaults can produce legacy PFX files outside the SSC profile.
+Windows `CertStore::PFXExport` sets `EXPORT_PRIVATE_KEYS` without specifying
+PBES2. In a Windows comparison with disposable RSA and EC identities,
+those flags produced a SHA-1 MAC. SSC explicitly requests AES-256/SHA-256
+and rejects such legacy bundles. No keys are installed by either SSC loader.
 
 ### Encrypted and signed data
 

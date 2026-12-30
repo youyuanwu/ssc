@@ -17,6 +17,7 @@ result<key_ptr> import_cng_key(provider_context ctx, const key_input& input, key
 result<bool> cng_verify(signature_scheme scheme, byte_view spki, byte_view digest, byte_view signature);
 
 enum class ncrypt_operation { sign, decrypt };
+std::unexpected<error> ncrypt_failure(std::string_view operation, SECURITY_STATUS status);
 result<private_key> acquire_ncrypt_key(provider_context ctx, PCCERT_CONTEXT cert,
     signature_scheme scheme, unsigned bits, byte_view spki, ncrypt_operation operation);
 

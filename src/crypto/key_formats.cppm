@@ -28,6 +28,11 @@ struct encrypted_key_input {
     byte_view ciphertext;
 };
 
+inline constexpr int max_iterations = 1'000'000;
+result<encrypted_key_input> inspect_pbes2(byte_view algorithm, byte_view ciphertext);
+result<encrypted_key_input> inspect_encrypted_key(byte_view input);
+result<secure_buffer> decrypt_pbes2(const provider_context& ctx, byte_view password, const encrypted_key_input& input);
+
 inline std::unexpected<error> decryption_failed()
 {
     return std::unexpected(error{key_errc::key_decryption_failed, "decrypt PKCS#8"});

@@ -10,6 +10,7 @@ export namespace ssc::x509 {
     using ::ssc::x509::make_error_code;
     using ::ssc::x509::certificate_limits;
     using ::ssc::x509::certificate_collection_limits;
+    using ::ssc::x509::pkcs12_loader_limits;
     using ::ssc::x509::name_attribute;
     using ::ssc::x509::relative_distinguished_name;
     using ::ssc::x509::name_type;

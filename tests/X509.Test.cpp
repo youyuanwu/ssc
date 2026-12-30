@@ -41,6 +41,16 @@ static byte_view as_bytes(std::string_view text)
     return std::as_bytes(std::span(text));
 }
 
+template<class T>
+static T checked(result<T> value)
+{
+    if (!value) {
+        auto& e = value.error();
+        throw std::runtime_error(std::format("{}: {} ({:#x})", e.operation, e.code.message(), e.native_code));
+    }
+    return std::move(*value);
+}
+
 static bytes changed(bytes der, std::string_view pattern, std::size_t offset, unsigned value)
 {
     auto match = std::ranges::search(der, as_bytes(pattern));
@@ -678,6 +688,97 @@ int main()
             expect(!limited && limited.error().code == errc::limit_exceeded);
         }
         expect(certificate_loader::load_pem_bundle({}).value().export_certificate_pems().value().empty());
+    };
+
+    "pkcs12_retains_one_signing_identity_and_public_certificates_across_providers"_test = [] {
+        using enum crypto::signature_scheme;
+        constexpr auto allow = crypto::key_export_policy::exportable;
+        for (auto writer : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(writer)) continue;
+            auto ctx = checked(provider_context::create(writer));
+            for (auto scheme : {rsa_pss_sha256, ecdsa_p256_sha256}) {
+                auto key = scheme == rsa_pss_sha256 ? checked(crypto::private_key::generate_rsa(ctx, 2048, allow))
+                    : checked(crypto::private_key::generate_ec(ctx, crypto::ec_curve::nist_p256, allow));
+                auto request = checked(certificate_request::create("CN=SSC PFX", key, scheme));
+                auto leaf = checked(request.create_self_signed(sys_seconds{}, sys_seconds{} + 24h));
+                auto extra = checked(certificate_loader::load_file(ctx, "authority.pem"));
+                certificate_collection bundle(ctx);
+                checked(bundle.add(extra));
+                checked(bundle.add(leaf));
+                checked(bundle.add(extra));
+                for (auto password : {""sv, "pfx-\xc3\xa9"sv}) {
+                    auto output = checked(bundle.export_pkcs12(password));
+                    for (auto reader : {provider::cng, provider::openssl}) {
+                        if (!provider_context::available(reader)) continue;
+                        auto target = checked(provider_context::create(reader));
+                        auto loaded = checked(certificate_loader::load_pkcs12(target, output.bytes(), password));
+                        expect(loaded.size() == 3);
+                        expect(std::ranges::count_if(loaded, [&](const certificate& cert) {
+                            return std::ranges::equal(cert.raw_data(), extra.raw_data());
+                        }) == 2);
+                        expect(std::ranges::count_if(loaded, &certificate::has_private_key) == 1) << fatal;
+                        auto identity = *std::ranges::find_if(loaded, &certificate::has_private_key);
+                        loaded.clear();
+                        expect(std::ranges::equal(identity.raw_data(), leaf.raw_data()));
+                        auto restored = checked(identity.get_private_key());
+                        auto message = as_bytes("SSC\0PFX"sv);
+                        auto signature = checked(restored.sign(scheme, message));
+                        expect(checked(checked(leaf.public_key()).verify(scheme, message, signature)));
+                        auto denied = identity.export_pkcs12(password);
+                        expect(!denied && denied.error().code == crypto::key_errc::key_not_exportable);
+                        auto wrong = certificate_loader::load_pkcs12(target, output.bytes(), "wrong");
+                        expect(!wrong && wrong.error().code == certificate_errc::pkcs12_integrity_failed);
+                    }
+                }
+            }
+        }
+    };
+
+    "pkcs12_rejects_ambiguous_identity_bad_integrity_and_excessive_work"_test = [] {
+        auto ctx = provider_context::create().value();
+        auto key = checked(crypto::private_key::generate_ec(ctx, crypto::ec_curve::nist_p256,
+            crypto::key_export_policy::exportable));
+        auto request = checked(certificate_request::create("CN=SSC PFX", key, crypto::signature_scheme::ecdsa_p256_sha256));
+        auto leaf = checked(request.create_self_signed(sys_seconds{}, sys_seconds{} + 24h));
+        auto output = checked(leaf.export_pkcs12("pw"));
+        auto data = output.bytes();
+        auto loaded = checked(certificate_loader::load_pkcs12(data, "pw", {}, crypto::key_export_policy::exportable));
+        expect(loaded.at(0).get_private_key().value().export_unencrypted_pkcs8().has_value());
+        temporary_directory dir;
+        auto path = dir.path / "identity.pfx";
+        {
+            std::ofstream file(path, std::ios::binary);
+            file.exceptions(std::ios::failbit | std::ios::badbit);
+            file.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
+        }
+        auto from_file = checked(certificate_loader::load_pkcs12_file(ctx, path, "pw"));
+        expect(from_file.at(0).source_path() == fs::absolute(path) && from_file.at(0).has_private_key());
+        auto short_read = certificate_loader::load_pkcs12_file(path, "pw", {.max_input_bytes = data.size() - 1});
+        expect(!short_read && short_read.error().code == errc::limit_exceeded);
+        auto duplicate = checked(certificate_loader::load(leaf.raw_data()));
+        checked(loaded.add(duplicate));
+        auto ambiguous = loaded.export_pkcs12("pw");
+        expect(!ambiguous && ambiguous.error().code == certificate_errc::ambiguous_identity);
+        expect(!duplicate.export_pkcs12("pw"));
+        expect(!leaf.export_pkcs12("a\0b"sv));
+        expect(!leaf.export_pkcs12("\xff"sv));
+        expect(!certificate_loader::load_pkcs12(data, "pw", {.max_keys = 2}));
+        expect(!certificate_loader::load_pkcs12(data.first(data.size() - 1), "pw"));
+        pkcs12_loader_limits limits;
+        limits.max_input_bytes = data.size();
+        expect(certificate_loader::load_pkcs12(data, "pw", limits).has_value());
+        for (auto field : {&pkcs12_loader_limits::max_input_bytes, &pkcs12_loader_limits::mac_iteration_limit,
+            &pkcs12_loader_limits::max_keys, &pkcs12_loader_limits::max_certificates, &pkcs12_loader_limits::max_depth,
+            &pkcs12_loader_limits::max_safes, &pkcs12_loader_limits::max_attributes,
+            &pkcs12_loader_limits::individual_kdf_iteration_limit, &pkcs12_loader_limits::total_kdf_iteration_limit}) {
+            limits = {};
+            limits.*field = field == &pkcs12_loader_limits::max_input_bytes ? data.size() - 1 : 0;
+            auto result = certificate_loader::load_pkcs12(data, "pw", limits);
+            expect(!result && result.error().code == errc::limit_exceeded);
+        }
+        data[data.size() / 2] ^= std::byte{1};
+        auto damaged = certificate_loader::load_pkcs12(data, "pw");
+        expect(!damaged && damaged.error().code == certificate_errc::pkcs12_integrity_failed);
     };
 
     "certificates_only_pkcs7_round_trips_across_providers"_test = [] {

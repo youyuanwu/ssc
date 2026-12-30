@@ -42,6 +42,17 @@ SSC rejects .NET messages with a missing certificate or multiple signers.
 These checks intentionally use signature-only verification, not a trust
 store. See [OpenSF signing differences](opensf.md#encrypted-and-signed-data).
 
+The PFX checks use .NET `ExportPkcs12(Pbes2Aes256Sha256, ...)` and
+`X509CertificateLoader.LoadPkcs12Collection` with `EphemeralKeySet`. They
+compare certificate DER and key associations in both directions and sign
+with the returned identity. `Pkcs12Builder` also exercises a shrouded key
+inside an encrypted safe, exact MAC and cumulative PBKDF2 limits, mismatched
+or multiple keys, TripleDES and SHA-1 rejection. Additional fixtures distinguish
+null and empty MAC encodings, empty machine-key markers, multi-valued key
+and certificate attributes, and an unsupported P-384 identity before and
+after MAC verification. These checks use disposable test material over
+the local child process pipes.
+
 The signature checks generate disposable RSA-2048 and P-256 keys in .NET and
 each enabled SSC provider. .NET uses `CopyWithPrivateKey` and signs through
 the recovered key. SSC verifies that signature using the public certificate.

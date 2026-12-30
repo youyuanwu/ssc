@@ -16,6 +16,8 @@ std::error_code make_error_code(certificate_errc code) noexcept
             case certificate_errc::invalid_encoding: return "Invalid certificate encoding";
             case certificate_errc::invalid_extension: return "Invalid certificate extension";
             case certificate_errc::duplicate_extension: return "Duplicate certificate extension";
+            case certificate_errc::pkcs12_integrity_failed: return "Incorrect password or invalid PKCS#12 integrity";
+            case certificate_errc::ambiguous_identity: return "Ambiguous certificate identity";
             }
             return "Unknown SSC certificate error";
         }
