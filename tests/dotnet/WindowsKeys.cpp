@@ -5,6 +5,23 @@ import ssc.cms;
 using namespace ssc;
 using namespace ssc::x509;
 
+certificate persisted_certificate(const crypto::private_key& key, crypto::signature_scheme scheme)
+{
+    using namespace std::chrono;
+    auto request = certificate_request::create("CN=SSC persisted", key, scheme).value();
+    return request.create_self_signed(sys_days{year{2025}/January/1}, sys_days{year{2026}/January/1}).value();
+}
+
+void check_persisted_cms(const provider_context& ctx, const certificate& identity, byte_view message)
+{
+    certificate_collection recipients(ctx), identities(ctx);
+    (void)recipients.add(certificate_loader::load(ctx, identity.raw_data()).value()).value();
+    (void)identities.add(identity).value();
+    auto envelope = cms::encrypt(message, recipients, cms::encryption_profile::rsa_oaep_sha256_aes256_cbc).value();
+    auto plain = cms::decrypt(envelope, identities).value();
+    if (!std::ranges::equal(plain.bytes(), message)) throw std::runtime_error("Persisted RSA CMS mismatch");
+}
+
 void check_windows_keys(const provider_context& ctx, std::string_view profile)
 {
     using namespace crypto;
@@ -49,17 +66,8 @@ void check_windows_keys(const provider_context& ctx, std::string_view profile)
     }
     send("signature", key.sign(scheme, message).value());
 
-    using namespace std::chrono;
-    auto request = certificate_request::create("CN=SSC persisted", key, scheme).value();
-    auto cert = request.create_self_signed(sys_days{year{2025}/January/1}, sys_days{year{2026}/January/1}).value();
+    auto cert = persisted_certificate(key, scheme);
     auto leaf = certificate_loader::load(ctx, cert.raw_data()).value();
     auto attached = leaf.copy_with_private_key(key).value();
-    if (rsa) {
-        certificate_collection recipients(ctx), identities(ctx);
-        (void)recipients.add(leaf).value();
-        (void)identities.add(attached).value();
-        auto envelope = cms::encrypt(message, recipients, cms::encryption_profile::rsa_oaep_sha256_aes256_cbc).value();
-        auto plain = cms::decrypt(envelope, identities).value();
-        if (!std::ranges::equal(plain.bytes(), message)) throw std::runtime_error("Persisted RSA CMS mismatch");
-    }
+    if (rsa) check_persisted_cms(ctx, attached, message);
 }

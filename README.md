@@ -10,7 +10,7 @@ headers. Available components:
 | `ssc.x509` | `<ssc/x509.hpp>` | Self-signed certificates, public DER/PEM certificates, private key association, names, validity, serials, version, signature OID, SHA-2 fingerprints, legacy SHA-1 lookup, raw and typed extensions, PEM and PKCS#7 collections, single-identity PFX, memory, directory and Windows system stores, typed searches |
 | `ssc.cms` | `<ssc/cms.hpp>` | Multi-recipient RSA-OAEP SHA-256/AES-256-CBC EnvelopedData and single-signer attached or detached SignedData |
 
-Identity installation, persistent key deletion, chain validation and TLS are
+Persistent key deletion, chain validation and TLS are
 [planned](docs/design/README.md), not implemented yet.
 See [intentional differences from .NET and OpenSF](docs/design/api-parity.md#intentional-differences)
 for certificate identity, lookup, store mutation and signing semantics.
@@ -381,6 +381,12 @@ The Windows-native provider opens existing `My`, `Root` and `CA` stores at
 request `open_mode::read_write` for `My`. Snapshots follow Windows enumeration
 order and outlive the store. OpenSSL returns `ssc::errc::not_supported` rather
 than switching providers. See the [optional .NET store comparison](docs/design/interop.md#windows-system-stores).
+
+Use [import_identity](docs/design/stores.md#install-an-existing-windows-identity)
+on a writable `My` store for a certificate backed by an existing named
+Software KSP key in the same scope. This installs the certificate and a key
+reference, not a copy of the private key. `add` still accepts only public
+certificates in system stores. Removing a certificate leaves its key intact.
 
 ## Encrypt binary CMS content
 

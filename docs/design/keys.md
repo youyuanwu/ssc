@@ -9,7 +9,7 @@ The implemented [signature profiles](crypto.md#signature-profiles) support
 ephemeral generation, [encrypted PKCS#8](encoding.md#encrypted-pkcs8) and [plain key interchange](encoding.md#unencrypted-private-keys),
 public key derivation, signing, verification and certificate association.
 The Windows provider also supports [named keys](#named-windows-keys).
-Persistent identity import and external signing are planned.
+Persisting an ephemeral key and external signing are planned.
 
 ## Attaching an existing key
 
@@ -128,7 +128,9 @@ broader permissions. Public SPKI export, certificate requests and
 `copy_with_private_key` work without reading private bytes.
 
 Releasing the final wrapper closes the handle, **not** the container.
-No certificate is installed. Plan cleanup with the provisioning tool
+Creating a key does not install a certificate. Use
+[`import_identity`](stores.md#install-an-existing-windows-identity) separately.
+Plan cleanup with the provisioning tool
 that owns the key; SSC does not yet provide durable key deletion. The
 [opt-in .NET check](../../tests/dotnet/README.md#disposable-windows-keys)
 exercises CurrentUser creation, reopening, signing, CMS decryption and cleanup.
@@ -141,7 +143,7 @@ into a bitmask, represent the following decisions separately:
 | Choice | Contract |
 | --- | --- |
 | Ephemeral | Default for generation and loading. No durable container; release native resources after the final reference. |
-| Persisted | Explicit Windows named key creation. Identity installation is planned. Never inferred from a PFX attribute. |
+| Persisted | Explicit Windows named key creation. Installing a certificate references the existing container. Never inferred from a PFX attribute. |
 | `key_export_policy::non_exportable` | Default. SSC refuses private export. This is not a claim of hardware isolation. |
 | `key_export_policy::exportable` | Explicit opt-in during generation or import. Export still requires provider permission. Ordinary exports require encryption. |
 | Storage location | Windows user or machine key storage, or an explicit supported destination. Do not reinterpret a location across backends. |

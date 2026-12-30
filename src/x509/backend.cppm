@@ -28,7 +28,7 @@ struct close_store {
 };
 
 using store_handle = std::unique_ptr<void, close_store>;
-store_ptr adopt_system_store(provider_context ctx, store_handle store, open_mode mode);
+store_ptr adopt_system_store(provider_context ctx, store_handle store, store_location location, open_mode mode);
 result<store_ptr> windows_memory(provider_context);
 result<store_ptr> windows_system(provider_context, store_name, store_location, open_mode);
 #endif

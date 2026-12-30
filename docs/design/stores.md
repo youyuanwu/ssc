@@ -155,12 +155,60 @@ Enumeration does not acquire signers. Use
 to request a noninteractive NCrypt signer.
 
 `Root` and `CA` reject write requests with `store_errc::read_only` before
-opening the store. For `My`, explicit writes add public DER only, without
+opening the store. For `My`, `add` writes public DER only, without
 copying native properties or replacing existing entries. A key association
 returns `errc::not_supported`. Removing a certificate does not delete its
 key container. Opening a missing store reports `store_errc::store_not_found`;
 permission failures report `store_errc::access_denied`. OpenSSL does not
 expose Windows stores, even on Windows.
+
+## Install an existing Windows identity
+
+`certificate_store::import_identity` requires a writable `My` store and an
+identity backed by a [named Software KSP key](keys.md#named-windows-keys)
+in the same user or machine scope. Use a self-signed certificate created with
+that key, or attach the key to a public certificate:
+
+```cpp
+ssc::result<void> install(const ssc::x509::certificate& leaf, std::string_view name)
+{
+    using namespace ssc::x509;
+    auto ctx = ssc::provider_context::create(ssc::provider::cng);
+    if (!ctx) return std::unexpected(ctx.error());
+    auto key = ssc::crypto::private_key::open_persisted(
+        *ctx, ssc::crypto::key_storage_location::current_user, name);
+    if (!key) return std::unexpected(key.error());
+    auto identity = leaf.copy_with_private_key(*key);
+    if (!identity) return std::unexpected(identity.error());
+    auto store = certificate_store::open(*ctx, store_name::my, store_location::current_user, open_mode::read_write);
+    if (!store) return std::unexpected(store.error());
+    return store->import_identity(*identity);
+}
+```
+
+For a renewal, `previous.get_private_key()` can supply the signer instead
+of `open_persisted`. Attach it to the new public certificate with
+`copy_with_private_key` before importing. This also works when .NET
+installed the previous certificate and the original store is closed.
+
+SSC reads the provider, name and scope from the live NCrypt handle, then
+stages a fresh Crypt32 context from the certificate DER. It sets only
+`CERT_KEY_PROV_INFO_PROP_ID`, using zero for the Software KSP legacy key
+specification as [.NET does](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/CertificateHelpers.Windows.cs).
+`CERT_NCRYPT_KEY_SPEC` identifies a handle, not the legacy specification
+passed to `NCryptOpenKey`. SSC reopens the named key silently to verify
+its public parameters. A single `CertAddCertificateContextToStore` with
+`CERT_STORE_ADD_NEW` publishes the association. A duplicate returns
+`store_errc::already_exists` without upgrading, replacing or removing the
+existing entry. Preparation failures discard the staged context; there is
+no partial public insertion or newly created key to roll back.
+
+The input must have an explicitly attached key. Public-only inputs and
+deleted containers report `key_not_found`. Ephemeral keys (including PFX
+imports), other providers' containers and directly forwarding a native
+store entry report `not_supported`. A scope mismatch reports `invalid_argument`.
+No private bytes are exported. Reopening the store resolves the key by name;
+removal leaves the key available for other certificates.
 
 ## Persistent store rules
 
@@ -175,7 +223,7 @@ expose Windows stores, even on Windows.
   Removing an entry releases the store's reference; snapshots keep
   their own references. Adding the public copy later does not restore the key.
   For persistent stores reject key-bearing adds; require `import_identity`
-  for explicit key persistence. Never silently drop or copy a key.
+  for an existing named key association. Never silently drop or copy a key.
 - `remove(cert)` matches exact DER, never a subject prefix. Report absence.
   Do not delete separate key containers or externally managed directory files.
 - Future directory writes require restricted permissions and atomic publication.

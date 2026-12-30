@@ -79,6 +79,29 @@ through the verified handle, then checks that the key is absent. If the
 identity differs, it refuses deletion. Avoid forcibly terminating the run:
 interruption before the public key is recorded can leave a test key behind.
 
+### Isolated Windows identity installation
+
+**This opt-in check creates disposable CurrentUser stores and named keys.**
+Run only with permission to create and delete both. It never writes to
+`My`, `Root`, `CA` or LocalMachine. The normal target does not run it.
+
+```powershell
+dotnet run --project tests\dotnet -- $probe --windows-identities
+```
+
+[.NET](WindowsIdentities.cs) registers a fresh `SSC-Test-<GUID>` store
+with create-new semantics and creates a matching disposable RSA or P-256
+key. [The probe](WindowsIdentities.cpp) opens that existing store through
+an internal adapter, not a public arbitrary-store API. It checks scope and
+duplicate rejection, installs the association, reopens it and tests RSA CMS
+decryption. .NET verifies a signature and reinstalls the identity. For both
+installers, SSC checks direct NCrypt reopening from the stored properties
+and installs a renewal using the recovered key. SSC removes the certificate
+and signs with the retained key. The runner verifies the key survived
+removal, then deletes it. A final import must fail with `key_not_found` and
+leave the store empty. Cleanup checks that both the key and store are gone.
+Avoid interrupting cleanup.
+
 ## How an exchange works
 
 [Program.cs](Program.cs) selects the suites. For `signatures`, `signed` and

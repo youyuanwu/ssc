@@ -8,6 +8,9 @@ using namespace ssc::x509;
 export void check_certificates(const provider_context&, std::span<char*> paths, bool exchanging);
 export void check_stores(const provider_context&);
 export void check_windows_keys(const provider_context&, std::string_view profile);
+#ifdef TEST_CNG
+export void check_windows_identities(const provider_context&, std::string_view profile);
+#endif
 export void check_enveloped(const provider_context&);
 export void check_signatures(const provider_context&, crypto::signature_scheme, std::string_view issuer_pem);
 export void check_signed(const provider_context&, crypto::signature_scheme, const certificate& issuer);
@@ -17,6 +20,8 @@ std::string fingerprints(const certificate_collection&, bool sort = true);
 crypto::private_key generate_key(const provider_context&, crypto::signature_scheme);
 certificate issue_leaf(const provider_context&, crypto::signature_scheme);
 certificate self_signed(const crypto::private_key&, crypto::signature_scheme);
+certificate persisted_certificate(const crypto::private_key&, crypto::signature_scheme);
+void check_persisted_cms(const provider_context&, const certificate& identity, byte_view message);
 
 export std::string read_text(std::string_view name)
 {

@@ -42,7 +42,7 @@ using ::BCryptGenerateSymmetricKey, ::BCryptImportKeyPair;
 using ::NCRYPT_KEY_HANDLE, ::NCryptDecrypt, ::NCryptExportKey, ::NCryptFreeObject, ::NCryptGetProperty, ::NCryptSignHash;
 using ::NCRYPT_HANDLE, ::NCryptOpenStorageProvider, ::NCryptImportKey, ::NCryptSetProperty, ::NCryptFinalizeKey;
 using ::NCryptCreatePersistedKey, ::NCryptOpenKey;
-using ::CERT_KEY_CONTEXT, ::PKCS12_PBES2_EXPORT_PARAMS, ::PFXExportCertStoreEx, ::PFXVerifyPassword;
+using ::CERT_KEY_CONTEXT, ::CRYPT_KEY_PROV_INFO, ::PKCS12_PBES2_EXPORT_PARAMS, ::PFXExportCertStoreEx, ::PFXVerifyPassword;
 
 using ::CRYPT_ALGORITHM_IDENTIFIER, ::CRYPT_BIT_BLOB, ::CRYPT_DATA_BLOB, ::CRYPT_DER_BLOB, ::CRYPT_SEQUENCE_OF_ANY;
 using ::CRYPT_ECC_PRIVATE_KEY_INFO, ::CRYPT_ENCRYPTED_PRIVATE_KEY_INFO, ::CRYPT_PRIVATE_KEY_INFO;
@@ -54,7 +54,8 @@ using ::CryptExportPublicKeyInfoEx, ::CryptExportPublicKeyInfoFromBCryptKeyHandl
 using ::CERT_ALT_NAME_ENTRY, ::CERT_ALT_NAME_INFO, ::CERT_AUTHORITY_KEY_ID2_INFO, ::CERT_BASIC_CONSTRAINTS2_INFO;
 using ::CERT_CONTEXT, ::CERT_ECC_SIGNATURE, ::CERT_ENHKEY_USAGE, ::CERT_EXTENSION, ::CERT_INFO, ::CERT_NAME_INFO;
 using ::CERT_PUBLIC_KEY_INFO, ::CERT_RDN, ::CERT_RDN_ATTR, ::CERT_SIGNED_CONTENT_INFO, ::HCERTSTORE, ::PCCERT_CONTEXT;
-using ::CertAddCertificateLinkToStore, ::CertAddEncodedCertificateToStore, ::CertCloseStore, ::CertControlStore;
+using ::CertAddCertificateContextToStore, ::CertAddCertificateLinkToStore, ::CertAddEncodedCertificateToStore;
+using ::CertCloseStore, ::CertControlStore;
 using ::CertCreateCertificateContext, ::CertDeleteCertificateFromStore, ::CertDuplicateCertificateContext;
 using ::CertEnumCertificateContextProperties, ::CertEnumCertificatesInStore, ::CertFindCertificateInStore;
 using ::CertFindExtension, ::CertFreeCertificateContext, ::CertGetCertificateContextProperty, ::CertGetNameStringW;
@@ -81,6 +82,11 @@ inline constexpr auto error_success = ERROR_SUCCESS;
 inline constexpr auto error_invalid_password = ERROR_INVALID_PASSWORD;
 inline constexpr auto ms_key_storage_provider = MS_KEY_STORAGE_PROVIDER;
 inline constexpr auto ncrypt_machine_key_flag = NCRYPT_MACHINE_KEY_FLAG;
+inline constexpr auto ncrypt_provider_handle_property = NCRYPT_PROVIDER_HANDLE_PROPERTY;
+inline constexpr auto ncrypt_name_property = NCRYPT_NAME_PROPERTY;
+inline constexpr auto ncrypt_key_type_property = NCRYPT_KEY_TYPE_PROPERTY;
+inline constexpr auto nte_not_supported = NTE_NOT_SUPPORTED;
+inline constexpr auto nte_buffer_too_small = NTE_BUFFER_TOO_SMALL;
 inline constexpr auto ncrypt_persist_flag = NCRYPT_PERSIST_FLAG;
 inline constexpr auto ncrypt_rsa_algorithm = NCRYPT_RSA_ALGORITHM;
 inline constexpr auto ncrypt_ecdsa_p256_algorithm = NCRYPT_ECDSA_P256_ALGORITHM;
@@ -223,6 +229,7 @@ inline constexpr auto cert_hcryptprov_or_ncrypt_key_handle_prop_id = CERT_HCRYPT
 inline constexpr auto cert_key_context_prop_id = CERT_KEY_CONTEXT_PROP_ID;
 inline constexpr auto cert_key_prov_handle_prop_id = CERT_KEY_PROV_HANDLE_PROP_ID;
 inline constexpr auto cert_key_prov_info_prop_id = CERT_KEY_PROV_INFO_PROP_ID;
+inline constexpr auto crypt_machine_keyset = CRYPT_MACHINE_KEYSET;
 inline constexpr auto cert_key_spec_prop_id = CERT_KEY_SPEC_PROP_ID;
 inline constexpr auto cert_name_attr_type = CERT_NAME_ATTR_TYPE;
 inline constexpr auto cert_name_issuer_flag = CERT_NAME_ISSUER_FLAG;

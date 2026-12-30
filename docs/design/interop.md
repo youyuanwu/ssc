@@ -25,8 +25,9 @@ cmake --build build\windows-dev --target ssc_dotnet_check --parallel 2
 
 The target runs all deterministic suites. The [checker README](../../tests/dotnet/README.md)
 explains how to run individual suites, follow a PFX exchange, diagnose
-protocol errors and add new checks. Both the read-only [Windows store comparison](#windows-system-stores)
-and the [disposable CurrentUser key test](../../tests/dotnet/README.md#disposable-windows-keys)
+protocol errors and add new checks. The read-only [Windows store comparison](#windows-system-stores),
+[disposable CurrentUser key test](../../tests/dotnet/README.md#disposable-windows-keys)
+and [isolated identity installation test](../../tests/dotnet/README.md#isolated-windows-identity-installation)
 require explicit opt-in.
 
 ### Coverage
@@ -144,6 +145,14 @@ thumbprints are printed. The stores can change between reads, so this is
 not part of the deterministic fixture suite. The [mutation tests](../../tests/WindowsStore.Test.cpp)
 use a private Crypt32 collection backed by memory, never a real personal
 or trust store.
+
+The separate `--windows-identities` check writes only to newly registered
+`SSC-Test-<GUID>` CurrentUser stores. It exercises SSC and .NET installation
+in both directions, direct `NCryptOpenKey` with the stored provider info,
+renewal with a recovered signer, duplicate rejection, signing, RSA CMS
+decryption and removal without deleting the key. After explicit key deletion
+it verifies that a stale signer cannot publish an entry. The custom store
+name is test-only.
 
 ## Implementation references
 

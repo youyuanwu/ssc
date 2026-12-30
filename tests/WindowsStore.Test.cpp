@@ -96,7 +96,7 @@ static certificate native_identity(const provider_context& ctx, native_algorithm
         retained_store->reset(CertDuplicateStore(store.get()));
         if (!*retained_store) throw std::system_error(GetLastError(), std::system_category(), "CertDuplicateStore");
     }
-    auto reader = x509_detail::adopt_system_store(ctx, std::move(store), open_mode::read_only);
+    auto reader = x509_detail::adopt_system_store(ctx, std::move(store), store_location::current_user, open_mode::read_only);
     std::vector<certificate> snapshot;
     reader->copy_to(snapshot).value();
     return snapshot.at(0);
@@ -277,7 +277,7 @@ int main()
         expect(logical != nullptr) << fatal;
         expect(CertAddStoreToCollection(logical.get(), physical.get(),
             CERT_PHYSICAL_STORE_ADD_ENABLE_FLAG, 0) != 0) << fatal;
-        auto writer = x509_detail::adopt_system_store(ctx, std::move(logical), open_mode::read_write);
+        auto writer = x509_detail::adopt_system_store(ctx, std::move(logical), store_location::current_user, open_mode::read_write);
         auto key = crypto::private_key::generate_ec(ctx, crypto::ec_curve::nist_p256).value();
         auto attached = with_subject_key(ctx, cert, key).copy_with_private_key(key).value();
         auto persist = writer->add(attached);
@@ -292,7 +292,7 @@ int main()
         expect(!CertGetCertificateContextProperty(stored.get(), CERT_FIRST_USER_PROP_ID, nullptr, &size));
         stored.reset();
 
-        auto reader = x509_detail::adopt_system_store(ctx, std::move(physical), open_mode::read_only);
+        auto reader = x509_detail::adopt_system_store(ctx, std::move(physical), store_location::current_user, open_mode::read_only);
         auto add = reader->add(cert);
         auto remove = reader->remove(cert);
         expect(!add && add.error().code == store_errc::read_only);
@@ -358,7 +358,12 @@ int main()
             auto denied = acquired.export_unencrypted_pkcs8();
             expect(!denied && denied.error().code == crypto::key_errc::key_not_exportable);
             expect(!acquired.export_encrypted_pkcs8({}, 2048));
-            expect(leaf.copy_with_private_key(acquired).value().has_private_key());
+            auto attached = leaf.copy_with_private_key(acquired).value();
+            expect(attached.has_private_key());
+            auto writer = x509_detail::adopt_system_store(ctx, memory_store(),
+                store_location::current_user, open_mode::read_write);
+            auto install = writer->import_identity(attached);
+            expect(!install && install.error().code == errc::not_supported);
             auto wrong = native_identity(ctx, algorithm, true).get_private_key();
             expect(!wrong && wrong.error().code == crypto::key_errc::key_mismatch);
         }
@@ -369,6 +374,26 @@ int main()
         auto cert = native_identity(ctx, native_algorithm::ecdh, false, NCRYPT_ALLOW_KEY_AGREEMENT_FLAG);
         auto key = cert.get_private_key();
         expect(!key && key.error().code == crypto::key_errc::incompatible_key);
+    };
+
+    "identity_installation_requires_a_writable_store_and_named_key"_test = [] {
+        auto ctx = provider_context::create(provider::cng).value();
+        auto leaf = certificate_loader::load_file(ctx, "dotnet.pem").value();
+        auto signer = crypto::private_key::generate_rsa(ctx, 2048, crypto::key_export_policy::exportable).value();
+        auto public_only = with_subject_key(ctx, certificate_loader::load_file(ctx, "rsa.pem").value(), signer);
+        auto ephemeral = public_only.copy_with_private_key(signer).value();
+        auto open = [&](open_mode mode) {
+            return x509_detail::store_impl::wrap_store(x509_detail::adopt_system_store(ctx, memory_store(),
+                store_location::current_user, mode));
+        };
+        auto denied = open(open_mode::read_only).import_identity(ephemeral);
+        expect(!denied && denied.error().code == store_errc::read_only);
+        auto writer = open(open_mode::read_write);
+        auto missing = writer.import_identity(leaf);
+        expect(!missing && missing.error().code == crypto::key_errc::key_not_found);
+        auto unsupported = writer.import_identity(ephemeral);
+        expect(!unsupported && unsupported.error().code == errc::not_supported);
+        expect(writer.certificates().value().empty());
     };
 
     "persistent_add_rejects_a_key_association_without_opening_the_key"_test = [] {
@@ -388,7 +413,7 @@ int main()
         info.pwszProvName = provider_name;
         info.dwKeySpec = CERT_NCRYPT_KEY_SPEC;
         expect(CertSetCertificateContextProperty(entry, CERT_KEY_PROV_INFO_PROP_ID, 0, &info) != 0) << fatal;
-        auto reader = x509_detail::adopt_system_store(ctx, std::move(source), open_mode::read_only);
+        auto reader = x509_detail::adopt_system_store(ctx, std::move(source), store_location::current_user, open_mode::read_only);
         std::vector<certificate> snapshot;
         reader->copy_to(snapshot).value();
         expect(snapshot.at(0).has_private_key());
@@ -400,7 +425,7 @@ int main()
         expect(CertSetCertificateContextProperty(entry, CERT_KEY_PROV_INFO_PROP_ID, 0, &info) != 0) << fatal;
         auto legacy = snapshot.at(0).get_private_key();
         expect(!legacy && legacy.error().code == errc::not_supported);
-        auto writer = x509_detail::adopt_system_store(ctx, memory_store(), open_mode::read_write);
+        auto writer = x509_detail::adopt_system_store(ctx, memory_store(), store_location::current_user, open_mode::read_write);
         auto added = writer->add(snapshot.at(0));
         expect(!added && added.error().code == errc::not_supported);
         std::vector<certificate> empty;

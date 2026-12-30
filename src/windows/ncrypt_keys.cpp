@@ -100,6 +100,66 @@ result<DWORD> ncrypt_dword(NCRYPT_KEY_HANDLE key, LPCWSTR property, std::string_
     return value;
 }
 
+static result<std::wstring> object_name(NCRYPT_HANDLE handle)
+{
+    constexpr auto operation = "NCryptGetProperty(Name)";
+    wchar_t buffer[max_key_name_bytes + 1]{};
+    DWORD size = 0;
+    auto status = NCryptGetProperty(handle, NCRYPT_NAME_PROPERTY, reinterpret_cast<PBYTE>(buffer),
+        sizeof(buffer), &size, NCRYPT_SILENT_FLAG);
+    if (status == NTE_NOT_FOUND || status == NTE_NOT_SUPPORTED) {
+        return std::unexpected(error{ssc::errc::not_supported, operation, error_source::ncrypt,
+            static_cast<DWORD>(status)});
+    }
+    if (status == NTE_BUFFER_TOO_SMALL) {
+        return std::unexpected(error{ssc::errc::limit_exceeded, operation, error_source::ncrypt,
+            static_cast<DWORD>(status)});
+    }
+    if (status) return ncrypt_failure(operation, status);
+    if (!size) return std::unexpected(error{ssc::errc::not_supported, operation});
+    if (size > sizeof(buffer) || size % sizeof(wchar_t) || buffer[size / sizeof(wchar_t) - 1]) {
+        return std::unexpected(error{ssc::errc::provider_failure, operation});
+    }
+    std::wstring name(buffer, size / sizeof(wchar_t) - 1);
+    if (name.empty() || name.contains(L'\0')) return std::unexpected(error{ssc::errc::not_supported, operation});
+    return name;
+}
+
+result<ncrypt_key_name> persisted_name(const private_key& key)
+{
+    auto impl = private_key_impl::retain(key);
+    auto native = dynamic_cast<const ncrypt_private_key*>(impl.get());
+    constexpr auto operation = "expected a named Software KSP key";
+    if (!native) return std::unexpected(error{ssc::errc::not_supported, operation});
+
+    // Read the live handle, not the certificate's potentially stale provider metadata.
+    ncrypt_handle provider;
+    DWORD size = 0;
+    auto status = NCryptGetProperty(native->key, NCRYPT_PROVIDER_HANDLE_PROPERTY,
+        reinterpret_cast<PBYTE>(&provider.value), sizeof(provider.value), &size, NCRYPT_SILENT_FLAG);
+    if (status) return ncrypt_failure("NCryptGetProperty(Provider Handle)", status);
+    if (size != sizeof(provider.value) || !provider.value) {
+        return std::unexpected(error{ssc::errc::provider_failure, "NCrypt provider handle"});
+    }
+    auto ksp = object_name(provider.value);
+    if (!ksp) return std::unexpected(ksp.error());
+    if (*ksp != MS_KEY_STORAGE_PROVIDER) return std::unexpected(error{ssc::errc::not_supported, operation});
+    auto name = object_name(native->key);
+    if (!name) return std::unexpected(name.error());
+    auto length = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, name->data(), static_cast<int>(name->size()),
+        nullptr, 0, nullptr, nullptr);
+    if (!length) {
+        return std::unexpected(error{ssc::errc::invalid_argument, "NCrypt key name", error_source::win32, GetLastError()});
+    }
+    if (static_cast<std::size_t>(length) > max_key_name_bytes) {
+        return std::unexpected(error{ssc::errc::limit_exceeded, "NCrypt key name"});
+    }
+    auto type = ncrypt_dword(native->key, NCRYPT_KEY_TYPE_PROPERTY, "NCryptGetProperty(Key Type)");
+    if (!type) return std::unexpected(type.error());
+    auto location = (*type & NCRYPT_MACHINE_KEY_FLAG) ? key_storage_location::local_machine : key_storage_location::current_user;
+    return ncrypt_key_name{std::move(*name), location};
+}
+
 result<private_key> adopt_ncrypt_key(provider_context ctx, signature_scheme scheme, unsigned bits,
     ncrypt_handle& handle, bool finalize)
 {

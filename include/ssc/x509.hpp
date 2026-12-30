@@ -448,9 +448,11 @@ public:
 
     [[nodiscard]] result<certificate_collection> certificates() const;
     [[nodiscard]] result<void> add(const certificate& cert);
+    [[nodiscard]] result<void> import_identity(const certificate& identity);
     [[nodiscard]] result<void> remove(const certificate& cert);
 
 private:
+    friend struct detail::store_impl;
     explicit certificate_store(std::unique_ptr<detail::store_impl> impl);
     std::unique_ptr<detail::store_impl> impl_;
 };

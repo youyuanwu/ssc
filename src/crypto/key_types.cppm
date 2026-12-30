@@ -6,6 +6,7 @@ export namespace ssc::crypto::detail {
 
 inline constexpr char rsa_oid[] = "1.2.840.113549.1.1.1";
 inline constexpr char ec_oid[] = "1.2.840.10045.2.1";
+inline constexpr std::size_t max_key_name_bytes = 1024;
 
 inline bool rsa_scheme(signature_scheme scheme)
 {

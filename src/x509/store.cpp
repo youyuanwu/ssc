@@ -84,6 +84,13 @@ result<void> certificate_store::add(const certificate& cert)
     return impl_->add(cert);
 }
 
+result<void> certificate_store::import_identity(const certificate& identity)
+{
+    if (!impl_) return std::unexpected(error{errc::invalid_state, "certificate_store::import_identity"});
+    if (auto status = identity.check_provider(impl_->context.selected_provider()); !status) return status;
+    return impl_->import_identity(identity);
+}
+
 result<void> certificate_store::remove(const certificate& cert)
 {
     if (!impl_) return std::unexpected(error{errc::invalid_state, "certificate_store::remove"});

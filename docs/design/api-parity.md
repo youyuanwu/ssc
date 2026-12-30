@@ -36,7 +36,7 @@ use [.NET 11](interop.md) and the [OpenSF baseline](opensf.md).
 | [CMS encryption](cms.md) | RSA-OAEP SHA-256, MGF1 SHA-256, AES-256-CBC and explicit recipient collections. SKI addressing requires an SKI extension. | Specify `RSAEncryptionPadding.OaepSHA256` in .NET. SSC rejects the legacy RSA key transport used by default OpenSF writers. |
 | [CMS signing](cms.md#signed-data) | One issuer/serial signer, one embedded certificate, SHA-256 and no attributes. Signing enforces KeyUsage. | Use `EndCertOnly` and `CheckSignature(true)` in .NET. SSC neither validates chains nor reproduces OpenSF account derivation. |
 
-Legacy Windows CryptoAPI key acquisition, identity installation and chain validation are
+Legacy Windows CryptoAPI key acquisition, persistent PFX installation and chain validation are
 **not** intentional incompatibilities. Their status is tracked below.
 NCrypt acquisition is supported, but a Crypt32 property is not proof that
 the caller has permission to use the key.
@@ -50,6 +50,7 @@ the caller has permission to use the key.
 | `CopyWithPrivateKey`, key accessors | `CryptoUtility::CreateCertFromKey`, `ReadPrivateKey` | [Associate a key or acquire a Windows NCrypt signer](keys.md) | Supported subset: [OpenSSL and Windows CNG](../../tests/X509.Test.cpp), [native signers](../../tests/WindowsStore.Test.cpp), [.NET exchange](interop.md) |
 | `CreateFromPemFile`, `CreateFromEncryptedPemFile` | Combined PEM or explicit companion files | [Bounded file loaders](x509.md#loading) with explicit key format and paths | Supported subset: [OpenSSL and Windows CNG](../../tests/X509.Test.cpp) |
 | `CngKey.Create`, `CngKey.Open` | Key container and machine/user selection | [Explicit named NCrypt keys](keys.md#named-windows-keys) | [CurrentUser exchange](../../tests/dotnet/WindowsKeys.cs); machine validation and persistent PFX installation pending |
+| `CopyWithPrivateKey`, `X509Store.Add` | `CryptoUtility::InstallCertificate` | [Install an existing named key association](stores.md#install-an-existing-windows-identity) without replacement | Windows CNG only; [isolated CurrentUser exchange](../../tests/dotnet/WindowsIdentities.cs) |
 | `Pkcs12LoaderLimits`, PFX export | `CertStore::PFXExport`, `CertificateManager::SaveAsPFX` | [Bounded import and explicit encrypted export](encoding.md#pfx-limits-and-selection) | One modern identity plus public certificates: [CNG and OpenSSL](../../tests/X509.Test.cpp), [.NET](interop.md) |
 | `ImportFromPem`, `ImportPkcs8PrivateKey`, `ExportPkcs8PrivateKeyPem`, `CreateFromPem` | `LinuxCryptUtil::ReadPrivateKey`, `WritePrivateKey` | [Plain PKCS#8, PKCS#1 and SEC1 import; opt-in PKCS#8 DER and PEM export](encoding.md#unencrypted-private-keys) | Supported subset: [OpenSSL and CNG](../../tests/Crypto.Test.cpp), [combined identities](../../tests/X509.Test.cpp), [.NET PEM exchange](interop.md) |
 | `ImportEncryptedPkcs8PrivateKey`, `ExportEncryptedPkcs8PrivateKey`, `CreateFromEncryptedPem` | Password-protected identities | [Encrypted PKCS#8](encoding.md#encrypted-pkcs8) | Supported subset: [OpenSSL and CNG](../../tests/Crypto.Test.cpp), [PEM identities](../../tests/X509.Test.cpp), [.NET exchange](interop.md) |

@@ -17,6 +17,12 @@ result<key_ptr> import_cng_key(provider_context ctx, const key_input& input, key
 result<bool> cng_verify(signature_scheme scheme, byte_view spki, byte_view digest, byte_view signature);
 
 enum class ncrypt_operation { sign, decrypt };
+struct ncrypt_key_name {
+    std::wstring name;
+    key_storage_location location;
+};
+result<ncrypt_key_name> persisted_name(const private_key& key);
+
 struct ncrypt_handle {
     ncrypt_handle() = default;
     ncrypt_handle(const ncrypt_handle&) = delete;
