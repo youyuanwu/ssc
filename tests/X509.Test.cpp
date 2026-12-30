@@ -201,6 +201,63 @@ int main()
         }
     };
 
+    "standalone_collections_allow_duplicates_and_remove_the_first_match"_test = [] {
+        certificate_collection defaults;
+        expect(defaults.add(certificate_loader::load_file("dotnet.pem").value()).value() == 0);
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = provider_context::create(choice).value();
+            auto leaf = certificate_loader::load_file(ctx, "dotnet.pem").value();
+            auto other = certificate_loader::load_file(ctx, "certificate.pem").value();
+            auto copy = certificate_loader::load(ctx, leaf.raw_data()).value();
+            certificate_collection certs(ctx);
+            expect(certs.add(leaf).value() == 0);
+            certs.add_range(std::array{other, copy}).value();
+            expect(certs.find(by_common_name{"leaf.example.test"}).value().size() == 2);
+            certs.remove(copy).value();
+            expect(std::ranges::equal(certs.at(0).raw_data(), other.raw_data()));
+            expect(certs.contains(leaf).value());
+            auto missing = certs.remove_range(std::array{leaf, copy});
+            expect(!missing && missing.error().code == errc::not_found);
+            expect(certs.size() == 2 && certs.contains(copy).value());
+            certs.add_range(certs).value();
+            expect(certs.size() == 4 && std::ranges::equal(certs.at(2).raw_data(), other.raw_data()));
+            auto selected = certs.find(by_common_name{"leaf.example.test"}).value();
+            certs.remove_range(selected).value();
+            expect(certs.size() == 2 && !certs.contains(leaf).value());
+            certs.remove_range(certs).value();
+            expect(certs.empty() && selected.size() == 2);
+        }
+    };
+
+    "collection_edits_are_isolated_and_provider_checked"_test = [] {
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = provider_context::create(choice).value();
+            auto cert = certificate_loader::load_file(ctx, "certificate.pem").value();
+            auto store = certificate_store::open_memory(ctx).value();
+            store.add(cert).value();
+            auto snapshot = store.certificates().value();
+            auto copy = snapshot;
+            expect(snapshot.add(snapshot.at(0)).value() == 1);
+            expect(snapshot.size() == 2 && copy.size() == 1);
+            snapshot.clear();
+            expect(snapshot.empty() && snapshot.selected_provider() == choice);
+            copy.remove(cert).value();
+            expect(copy.empty() && store.certificates().value().contains(cert).value());
+
+            auto other = choice == provider::cng ? provider::openssl : provider::cng;
+            if (provider_context::available(other)) {
+                auto foreign = certificate_loader::load(provider_context::create(other).value(), cert.raw_data()).value();
+                auto mixed = snapshot.add_range(std::array{cert, foreign});
+                expect(!mixed && mixed.error().code == errc::provider_mismatch && snapshot.empty());
+                expect(snapshot.add(cert).value() == 0);
+                auto removed = snapshot.remove(foreign);
+                expect(!removed && removed.error().code == errc::provider_mismatch && snapshot.size() == 1);
+            }
+        }
+    };
+
     "memory_store_uses_exact_der_and_owning_snapshots"_test = [] {
         static_assert(std::movable<certificate_store> && !std::copyable<certificate_store>);
         static_assert(std::ranges::random_access_range<const certificate_collection>);
@@ -245,6 +302,39 @@ int main()
                 expect(!remove && remove.error().code == errc::provider_mismatch);
                 expect(store.certificates().value().empty());
             }
+        }
+    };
+
+    "memory_store_preserves_per_entry_limits_and_independent_order"_test = [] {
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = provider_context::create(choice).value();
+            certificate_limits limits;
+            limits.max_depth = 6; // Enough for the certificate, not the AKI's nested issuer name.
+            auto authority = certificate_loader::load_file(ctx, "authority.pem", limits).value();
+            auto leaf = certificate_loader::load_file(ctx, "dotnet.pem").value();
+            auto first = certificate_store::open_memory(ctx).value();
+            first.add(authority).value();
+            first.add(leaf).value();
+            auto original = first.certificates().value();
+            auto reversed = [&] {
+                auto second = certificate_store::open_memory(ctx).value();
+                second.add(original.at(1)).value();
+                second.add(original.at(0)).value();
+                return second.certificates().value();
+            }();
+            auto unchanged = first.certificates().value();
+            expect(std::ranges::equal(unchanged.at(0).raw_data(), authority.raw_data()));
+            expect(std::ranges::equal(reversed.at(0).raw_data(), leaf.raw_data()));
+            first.remove(reversed.at(1)).value();
+            first.add(certificate_loader::load_file(ctx, "authority.pem").value()).value();
+            auto renewed = first.certificates().value();
+            expect(std::ranges::equal(renewed.at(0).raw_data(), leaf.raw_data()));
+            expect(renewed.at(1).get_extension<authority_key_identifier>().value().has_value());
+            auto limited = original.at(0).get_extension<authority_key_identifier>();
+            expect(!limited && limited.error().code == errc::limit_exceeded);
+            auto copied = reversed.at(1).get_extension<authority_key_identifier>();
+            expect(!copied && copied.error().code == errc::limit_exceeded);
         }
     };
 

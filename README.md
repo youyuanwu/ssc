@@ -46,7 +46,16 @@ uppercase hex, `serial_number_bytes()` includes the ASN.1 sign byte, and
 `normalized_serial_number()` returns the unsigned magnitude. `raw_data()`
 borrows DER from the certificate; `export_der()` makes an owning copy.
 
-## Search a memory store
+## Collections and memory stores
+
+Use `certificate_collection` directly for an ordered list of certificates.
+Construct it with the default provider or pass a `provider_context`. `add`
+returns the insertion index and allows duplicates. `remove` removes the first
+exact DER match. `add_range`, `remove_range`, `contains`, `clear` and the
+typed searches work on standalone collections and store snapshots alike.
+
+A memory store rejects duplicates. Editing a collection returned by
+`certificates()` does not change the store.
 
 ```cpp
 import std;

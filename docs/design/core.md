@@ -16,7 +16,7 @@ namespace ssc {
 ```
 
 Use `ssc::result<T>` for fallible operations and `ssc::result<void>` for
-mutations. An `error` contains a stable `errc`, operation and optional
+mutations without a return value. An `error` contains a stable `errc`, operation and optional
 provider-qualified native code. Translate errors at the provider boundary
 while native diagnostics are still available.
 

@@ -23,6 +23,7 @@ passing tests and the tested providers. Split a row if provider support differs.
 | `ImportFromPem`, `ExportPkcs8PrivateKey` | `LinuxCryptUtil::ReadPrivateKey`, `WritePrivateKey` | [Explicit plain PEM import and compatibility export](keys.md) | Planned |
 | `ExportCertificatePems`, `ExportPkcs7Pem` | Bundle exchange | [Public collection codecs](encoding.md) | Planned |
 | `X509Store.Certificates`, `Add`, `Remove` | `CertStore::OpenMemoryStore` | [Memory store and snapshots](stores.md) | Supported: [OpenSSL and Windows Crypt32](../../tests/X509.Test.cpp) |
+| `X509Certificate2Collection.Add`, `AddRange`, `Contains`, `Remove`, `RemoveRange`, `Clear` | In-memory candidate lists | [Mutable standalone collections](stores.md#standalone-collections) | Supported: [OpenSSL and Windows Crypt32](../../tests/X509.Test.cpp), [.NET comparison](interop.md) |
 | `X509Store`, `StoreName`, `StoreLocation`, `OpenFlags` | `CertStore`, `InstallCertificate`, `UninstallCertificate` | [Named Windows and directory stores](stores.md) | Planned |
 | `X509Certificate2Collection.Find`, `FindByThumbprint` | `X509FindValue`, `Thumbprint`, `X509FindSubjectAltName` | [Typed filters and algorithm-aware fingerprints](stores.md) | Supported subset: [OpenSSL and Windows Crypt32](../../tests/X509.Test.cpp), [.NET comparison](interop.md) |
 | `X500DistinguishedName`, `X509Extension` | Subject and SAN handling | [Structured names, raw OID lookup, SAN, KU, EKU, SKI, AKI, basic constraints](extensions.md) | Supported: [OpenSSL and Windows Crypt32](../../tests/X509.Test.cpp) |

@@ -112,6 +112,8 @@ struct windows_certificate final : certificate_impl {
     windows_certificate(provider_context ctx, certificate_limits limits, owner cert)
         : certificate_impl(ctx, limits, crypt32_backend), cert_(std::move(cert)) {}
 
+    PCCERT_CONTEXT get() const noexcept { return cert_.get(); }
+
     byte_view encoded() const noexcept override
     {
         return std::as_bytes(std::span(cert_->pbCertEncoded, cert_->cbCertEncoded));
@@ -293,7 +295,114 @@ static result<void> alt_names(byte_view input, subject_alternative_name& value)
     return {};
 }
 
+struct close_store {
+    void operator()(HCERTSTORE store) const noexcept { CertCloseStore(store, 0); }
+};
+
+struct windows_memory_store final : store_impl {
+    using handle = std::unique_ptr<void, close_store>;
+    windows_memory_store(provider_context ctx, handle store) : store_impl(ctx), store_(std::move(store)) {}
+
+    result<void> add(const certificate& cert) override
+    {
+        const auto& source = static_cast<const windows_certificate&>(native(cert));
+        auto found = find_exact(source);
+        if (!found) return std::unexpected(found.error());
+        if (*found) return std::unexpected(error{errc::already_exists, "certificate_store::add"});
+
+        PCCERT_CONTEXT added = nullptr;
+        if (!CertAddCertificateContextToStore(store_.get(), source.get(), CERT_STORE_ADD_ALWAYS, &added)) {
+            return win_error("CertAddCertificateContextToStore", errc::provider_failure);
+        }
+        windows_certificate::owner entry(added, CertFreeCertificateContext);
+        // Crypt32 does not guarantee enumeration order. Only annotate the private store's copy.
+        metadata info{next_order_, source.limits};
+        CRYPT_DATA_BLOB blob{sizeof(info), reinterpret_cast<BYTE*>(&info)};
+        if (!CertSetCertificateContextProperty(entry.get(), metadata_id, 0, &blob)) {
+            auto failure = win_error("CertSetCertificateContextProperty", errc::provider_failure);
+            if (!CertDeleteCertificateFromStore(entry.release())) {
+                return win_error("CertDeleteCertificateFromStore", errc::provider_failure);
+            }
+            return failure;
+        }
+        ++next_order_;
+        return {};
+    }
+
+    result<void> remove(const certificate& cert) override
+    {
+        auto found = find_exact(static_cast<const windows_certificate&>(native(cert)));
+        if (!found) return std::unexpected(found.error());
+        if (!*found) return std::unexpected(error{errc::not_found, "certificate_store::remove"});
+        // CertDeleteCertificateFromStore consumes the context even on failure.
+        if (!CertDeleteCertificateFromStore(found->release())) {
+            return win_error("CertDeleteCertificateFromStore", errc::provider_failure);
+        }
+        return {};
+    }
+
+    result<void> copy_to(std::vector<certificate>& entries) const override
+    {
+        using item = std::pair<std::uint64_t, certificate>;
+        std::vector<item> ordered;
+        windows_certificate::owner cursor(nullptr, CertFreeCertificateContext);
+        for (;;) {
+            cursor.reset(CertEnumCertificatesInStore(store_.get(), cursor.release()));
+            if (!cursor) {
+                if (GetLastError() == CRYPT_E_NOT_FOUND) break;
+                return win_error("CertEnumCertificatesInStore", errc::provider_failure);
+            }
+            metadata info{};
+            DWORD size = sizeof(info);
+            if (!CertGetCertificateContextProperty(cursor.get(), metadata_id, &info, &size)) {
+                return win_error("CertGetCertificateContextProperty", errc::provider_failure);
+            }
+            if (size != sizeof(info)) return std::unexpected(error{errc::provider_failure, "memory store metadata"});
+            windows_certificate::owner copy(CertDuplicateCertificateContext(cursor.get()), CertFreeCertificateContext);
+            if (!copy) return win_error("CertDuplicateCertificateContext", errc::provider_failure);
+            ordered.emplace_back(info.order,
+                wrap(std::make_shared<windows_certificate>(context, info.limits, std::move(copy))));
+        }
+        std::ranges::sort(ordered, {}, &item::first);
+        entries.reserve(ordered.size());
+        for (auto& entry : ordered) entries.push_back(std::move(entry.second));
+        return {};
+    }
+
+private:
+    struct metadata {
+        std::uint64_t order;
+        certificate_limits limits;
+    };
+    static constexpr DWORD metadata_id = CERT_FIRST_USER_PROP_ID;
+
+    result<windows_certificate::owner> find_exact(const windows_certificate& cert) const
+    {
+        windows_certificate::owner match(nullptr, CertFreeCertificateContext);
+        for (;;) {
+            match.reset(CertFindCertificateInStore(store_.get(), X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
+                0, CERT_FIND_EXISTING, cert.get(), match.release()));
+            if (!match) {
+                if (GetLastError() == CRYPT_E_NOT_FOUND) return match;
+                return win_error("CertFindCertificateInStore", errc::provider_failure);
+            }
+            auto encoded = std::as_bytes(std::span(match->pbCertEncoded, match->cbCertEncoded));
+            if (std::ranges::equal(encoded, cert.encoded())) return match;
+        }
+    }
+
+    handle store_;
+    std::uint64_t next_order_ = 0;
+};
+
+static result<store_ptr> open_memory(provider_context ctx)
+{
+    windows_memory_store::handle store(CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0, 0, nullptr));
+    if (!store) return win_error("CertOpenStore", errc::provider_failure);
+    return std::make_unique<windows_memory_store>(ctx, std::move(store));
+}
+
 const backend crypt32_backend{decode_base64, encode_pem, load_crypt32, decode_name,
-    constraints, usage, purposes, alt_names, subject_id, authority_id};
+    constraints, usage, purposes, alt_names, subject_id, authority_id, open_memory};
 
 }

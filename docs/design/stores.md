@@ -4,9 +4,27 @@
 
 `certificate_store` owns a move-only store handle. `certificates()` returns
 an owning `certificate_collection` snapshot, not a live view. Store mutations
-only affect subsequent snapshots. A snapshot is a read-only C++ range with
-`size()`, `empty()`, `at(index)` and `selected_provider()`. Memory stores
-and search are implemented; persistent stores are planned.
+only affect subsequent snapshots. Editing a snapshot never changes the store.
+Collections, memory stores and search are implemented; persistent stores are planned.
+
+## Standalone collections
+
+`certificate_collection certs;` selects the default provider. Use
+`certificate_collection certs(ctx);` to select one explicitly. Copies and
+search results have independent membership and share immutable certificate
+handles. Iteration and `at(index)` expose const certificates so edits go
+through the provider checks. As with a vector, mutations can invalidate
+iterators and references. Copy a certificate to retain it across edits.
+
+- `add(cert)` appends even a duplicate and returns its zero-based index.
+- `contains(cert)` returns `result<bool>` and compares complete DER.
+- `remove(cert)` removes the first matching DER or returns `not_found`.
+- `add_range(certs)` and `remove_range(certs)` accept a span, including
+  another collection or the collection itself. Each input removes at most
+  one match. A failed batch leaves membership and order unchanged.
+- `clear()` removes every entry without changing `selected_provider()`.
+
+Mixing providers returns `provider_mismatch` even for identical DER.
 
 ## Example: index a public certificate
 
@@ -40,10 +58,20 @@ The returned matches outlive the temporary store. No system store changes.
 
 ## Opening and changing a store
 
-The memory store holds shared immutable native certificates in insertion
-order. A snapshot copies those references, not DER or decoded metadata.
-It does not open a Windows store or an OpenSSL trust store. This preserves
+Both providers preserve insertion order, per-certificate parsing limits and
 distinct entries even when issuer, serial number and expiry coincide.
+
+- Windows uses a private Crypt32 `CERT_STORE_PROV_MEMORY` store. It checks
+  `CERT_FIND_EXISTING` candidates against the complete DER before adding or
+  removing an entry. Crypt32 copies the context on add. Only this private
+  copy carries an SSC property for insertion order and limits, since native
+  enumeration order is unspecified. Snapshots duplicate context references
+  and remain valid after removal or store closure.
+- The OpenSSL memory store uses `certificate_collection` and checks
+  `contains` before adding to enforce the store's duplicate policy.
+  [`X509_STORE`](https://docs.openssl.org/3.5/man3/X509_STORE_add_cert/)
+  is for trusted certificates and chain validation, not search candidates.
+
 `add` reports `already_exists` for identical DER; `remove` reports `not_found`
 for missing DER. Both reject a different provider with `provider_mismatch`.
 Operations on a moved-from store return `invalid_state`.

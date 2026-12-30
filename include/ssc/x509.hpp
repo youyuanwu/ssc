@@ -12,6 +12,7 @@ namespace ssc::x509 {
 namespace detail {
     struct backend;
     struct certificate_impl;
+    struct store_impl;
 }
 
 struct certificate_limits {
@@ -198,6 +199,8 @@ private:
     friend class certificate_loader;
     friend class certificate_collection;
     friend class certificate_store;
+    friend struct detail::store_impl;
+    result<void> check_provider(provider choice) const;
     extension_collection::decoder decoder() const noexcept;
     explicit certificate(std::shared_ptr<const detail::certificate_impl> impl) : impl_(std::move(impl)) {}
     std::shared_ptr<const detail::certificate_impl> impl_;
@@ -228,13 +231,23 @@ struct valid_at { std::chrono::sys_seconds time; };
 
 class certificate_collection {
 public:
-    [[nodiscard]] provider selected_provider() const noexcept { return provider_; }
+    certificate_collection();
+    explicit certificate_collection(const provider_context& ctx) : context_(ctx) {}
+
+    [[nodiscard]] provider selected_provider() const noexcept { return context_.selected_provider(); }
     [[nodiscard]] auto begin() const noexcept { return entries_.begin(); }
     [[nodiscard]] auto end() const noexcept { return entries_.end(); }
     [[nodiscard]] std::size_t size() const noexcept { return entries_.size(); }
     [[nodiscard]] bool empty() const noexcept { return entries_.empty(); }
     [[nodiscard]] const certificate& at(std::size_t index) const & { return entries_.at(index); }
     const certificate& at(std::size_t) const && = delete;
+
+    [[nodiscard]] result<std::size_t> add(const certificate& cert);
+    [[nodiscard]] result<void> add_range(std::span<const certificate> certs);
+    [[nodiscard]] result<bool> contains(const certificate& cert) const;
+    [[nodiscard]] result<void> remove(const certificate& cert);
+    [[nodiscard]] result<void> remove_range(std::span<const certificate> certs);
+    void clear() noexcept { entries_.clear(); }
 
     [[nodiscard]] result<certificate_collection> find(const by_fingerprint& filter) const;
     [[nodiscard]] result<certificate_collection> find(const by_subject& filter) const;
@@ -250,12 +263,12 @@ public:
 
 private:
     friend class certificate_store;
-    explicit certificate_collection(provider choice) : provider_(choice) {}
+    result<std::vector<certificate>::const_iterator> locate(const certificate& cert) const;
     template<class Predicate>
     result<certificate_collection> select(Predicate matches) const;
     result<certificate_collection> find_name(byte_view encoded, bool for_issuer) const;
 
-    provider provider_;
+    provider_context context_;
     std::vector<certificate> entries_;
 };
 
@@ -263,17 +276,17 @@ class certificate_store {
 public:
     [[nodiscard]] static result<certificate_store> open_memory();
     [[nodiscard]] static result<certificate_store> open_memory(const provider_context& ctx);
-    certificate_store(certificate_store&&) noexcept = default;
-    certificate_store& operator=(certificate_store&&) noexcept = default;
+    certificate_store(certificate_store&&) noexcept;
+    certificate_store& operator=(certificate_store&&) noexcept;
+    ~certificate_store();
 
     [[nodiscard]] result<certificate_collection> certificates() const;
     [[nodiscard]] result<void> add(const certificate& cert);
     [[nodiscard]] result<void> remove(const certificate& cert);
 
 private:
-    explicit certificate_store(provider choice) : contents_(new certificate_collection(choice)) {}
-    result<std::vector<certificate>::iterator> locate(const certificate& cert);
-    std::unique_ptr<certificate_collection> contents_;
+    explicit certificate_store(std::unique_ptr<detail::store_impl> impl);
+    std::unique_ptr<detail::store_impl> impl_;
 };
 
 }

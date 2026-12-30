@@ -27,7 +27,9 @@ DER and PEM, SHA-256, padded serials, versions, signature OIDs, display
 names, UTC instants, raw extensions, criticality and typed extension
 fields. For each certificate it also searches the set of distinct inputs by
 SHA-256 thumbprint, serial number and validity at both endpoints. It compares
-sorted SHA-256 IDs, not just match counts. Native tests check insertion order.
+sorted SHA-256 IDs, not just match counts. A separate collection check compares
+the index of an appended duplicate, the ordered IDs after removing its first
+occurrence and the remaining count after range removal.
 Any missing, unexpected or differing field fails the command.
 Text fields are compared as UTF-8 hex so separators and line endings survive
 the line-oriented probe protocol. Display names can vary by OS and locale;

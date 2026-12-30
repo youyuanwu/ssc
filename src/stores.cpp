@@ -8,9 +8,15 @@ import ssc.x509.backend;
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <iterator>
 #endif
 
 namespace ssc::x509 {
+
+certificate_store::certificate_store(detail::store_ptr impl) : impl_(std::move(impl)) {}
+certificate_store::certificate_store(certificate_store&&) noexcept = default;
+certificate_store& certificate_store::operator=(certificate_store&&) noexcept = default;
+certificate_store::~certificate_store() = default;
 
 result<certificate_store> certificate_store::open_memory()
 {
@@ -21,52 +27,101 @@ result<certificate_store> certificate_store::open_memory()
 
 result<certificate_store> certificate_store::open_memory(const provider_context& ctx)
 {
-    return certificate_store(ctx.selected_provider());
+    auto store = detail::backend_for(ctx.selected_provider()).open_memory(ctx);
+    if (!store) return std::unexpected(store.error());
+    return certificate_store(std::move(*store));
 }
 
 result<certificate_collection> certificate_store::certificates() const
 {
-    if (!contents_) return std::unexpected(error{errc::invalid_state, "certificate_store::certificates"});
-    return *contents_;
+    if (!impl_) return std::unexpected(error{errc::invalid_state, "certificate_store::certificates"});
+    certificate_collection snapshot(impl_->context);
+    auto status = impl_->copy_to(snapshot.entries_);
+    if (!status) return std::unexpected(status.error());
+    return snapshot;
 }
 
-result<std::vector<certificate>::iterator> certificate_store::locate(const certificate& cert)
+result<void> certificate::check_provider(provider choice) const
 {
-    if (!contents_ || !cert.impl_) return std::unexpected(error{errc::invalid_state, "certificate_store::locate"});
-    if (cert.selected_provider() != contents_->selected_provider()) {
-        return std::unexpected(error{errc::provider_mismatch, "certificate_store::locate"});
-    }
-    return std::ranges::find_if(contents_->entries_, [&](const certificate& entry) {
-        return std::ranges::equal(entry.raw_data(), cert.raw_data());
-    });
+    if (!impl_) return std::unexpected(error{errc::invalid_state, "certificate"});
+    if (selected_provider() != choice) return std::unexpected(error{errc::provider_mismatch, "certificate"});
+    return {};
 }
 
 result<void> certificate_store::add(const certificate& cert)
 {
-    auto found = locate(cert);
-    if (!found) return std::unexpected(found.error());
-    if (*found != contents_->entries_.end()) {
-        return std::unexpected(error{errc::already_exists, "certificate_store::add"});
-    }
-    contents_->entries_.push_back(cert);
-    return {};
+    if (!impl_) return std::unexpected(error{errc::invalid_state, "certificate_store::add"});
+    if (auto status = cert.check_provider(impl_->context.selected_provider()); !status) return status;
+    return impl_->add(cert);
 }
 
 result<void> certificate_store::remove(const certificate& cert)
 {
+    if (!impl_) return std::unexpected(error{errc::invalid_state, "certificate_store::remove"});
+    if (auto status = cert.check_provider(impl_->context.selected_provider()); !status) return status;
+    return impl_->remove(cert);
+}
+
+certificate_collection::certificate_collection() : certificate_collection(provider_context::create().value()) {}
+
+result<std::size_t> certificate_collection::add(const certificate& cert)
+{
+    auto status = cert.check_provider(selected_provider());
+    if (!status) return std::unexpected(status.error());
+    entries_.push_back(cert);
+    return entries_.size() - 1;
+}
+
+result<void> certificate_collection::add_range(std::span<const certificate> certs)
+{
+    if (certs.empty()) return {};
+    for (const auto& cert : certs) {
+        if (auto status = cert.check_provider(selected_provider()); !status) return status;
+    }
+    // The input may be a span into this collection, including the entire collection.
+    std::vector<certificate> batch(certs.begin(), certs.end());
+    entries_.insert(entries_.end(), std::make_move_iterator(batch.begin()), std::make_move_iterator(batch.end()));
+    return {};
+}
+
+result<std::vector<certificate>::const_iterator> certificate_collection::locate(const certificate& cert) const
+{
+    auto status = cert.check_provider(selected_provider());
+    if (!status) return std::unexpected(status.error());
+    return std::ranges::find_if(entries_, [&](const certificate& entry) {
+        return std::ranges::equal(entry.raw_data(), cert.raw_data());
+    });
+}
+
+result<bool> certificate_collection::contains(const certificate& cert) const
+{
+    return locate(cert).transform([this](auto found) { return found != entries_.end(); });
+}
+
+result<void> certificate_collection::remove(const certificate& cert)
+{
     auto found = locate(cert);
     if (!found) return std::unexpected(found.error());
-    if (*found == contents_->entries_.end()) {
-        return std::unexpected(error{errc::not_found, "certificate_store::remove"});
+    if (*found == entries_.end()) return std::unexpected(error{errc::not_found, "certificate_collection::remove"});
+    entries_.erase(*found);
+    return {};
+}
+
+result<void> certificate_collection::remove_range(std::span<const certificate> certs)
+{
+    if (certs.empty()) return {};
+    auto remaining = *this;
+    for (const auto& cert : certs) {
+        if (auto status = remaining.remove(cert); !status) return status;
     }
-    contents_->entries_.erase(*found);
+    entries_.swap(remaining.entries_);
     return {};
 }
 
 template<class Predicate>
 result<certificate_collection> certificate_collection::select(Predicate matches) const
 {
-    certificate_collection selected(provider_);
+    certificate_collection selected(context_);
     for (const auto& cert : entries_) {
         auto match = matches(cert);
         if (!match) return std::unexpected(match.error());

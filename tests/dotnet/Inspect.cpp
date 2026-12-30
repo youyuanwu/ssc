@@ -14,12 +14,12 @@ static void text(std::string_view key, std::string_view value)
     std::cout << key << '=' << crypto::to_hex(std::as_bytes(std::span(value))) << '\n';
 }
 
-static void ids(std::string_view key, const certificate_collection& matches)
+static void ids(std::string_view key, const certificate_collection& matches, bool sort = true)
 {
     std::vector<std::string> values;
     for (const auto& cert : matches) values.push_back(cert.fingerprint_hex(crypto::hash_algorithm::sha256).value());
-    std::ranges::sort(values);
-    std::cout << "Find." << key << '=';
+    if (sort) std::ranges::sort(values);
+    std::cout << key << '=';
     for (std::size_t i = 0; i < values.size(); ++i) std::cout << (i ? "," : "") << values[i];
     std::cout << '\n';
 }
@@ -36,10 +36,17 @@ static void inspect(const certificate_collection& collection)
     std::cout << "SerialNumberBytes=" << crypto::to_hex(cert.serial_number_bytes().value()) << '\n';
     auto sha256 = cert.fingerprint_hex(crypto::hash_algorithm::sha256).value();
     std::cout << "SHA256=" << sha256 << '\n';
-    ids("Thumbprint", collection.find_by_thumbprint(crypto::hash_algorithm::sha256, sha256).value());
-    ids("Serial", collection.find(by_serial_number{cert.serial_number_bytes().value()}).value());
-    ids("NotBefore", collection.find(valid_at{cert.not_before().value()}).value());
-    ids("NotAfter", collection.find(valid_at{cert.not_after().value()}).value());
+    ids("Find.Thumbprint", collection.find_by_thumbprint(crypto::hash_algorithm::sha256, sha256).value());
+    ids("Find.Serial", collection.find(by_serial_number{cert.serial_number_bytes().value()}).value());
+    ids("Find.NotBefore", collection.find(valid_at{cert.not_before().value()}).value());
+    ids("Find.NotAfter", collection.find(valid_at{cert.not_after().value()}).value());
+    certificate_collection edited(provider_context::create(collection.selected_provider()).value());
+    edited.add_range(collection).value();
+    std::cout << "Collection.AddIndex=" << edited.add(cert).value() << '\n';
+    edited.remove(cert).value();
+    ids("Collection.AfterRemove", edited, false);
+    edited.remove_range(collection).value();
+    std::cout << "Collection.Remaining=" << edited.size() << '\n';
     std::cout << "NotBefore=" << cert.not_before().value().time_since_epoch().count() << '\n';
     std::cout << "NotAfter=" << cert.not_after().value().time_since_epoch().count() << '\n';
     text("Subject", cert.subject().value());

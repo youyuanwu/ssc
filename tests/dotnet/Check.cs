@@ -40,6 +40,13 @@ foreach (string path in args.Skip(1))
         expected.Add("Find.Serial", Ids(collection.Find(X509FindType.FindBySerialNumber, cert.SerialNumber, false)));
         expected.Add("Find.NotBefore", Ids(collection.Find(X509FindType.FindByTimeValid, cert.NotBefore, false)));
         expected.Add("Find.NotAfter", Ids(collection.Find(X509FindType.FindByTimeValid, cert.NotAfter, false)));
+        var edited = new X509Certificate2Collection();
+        edited.AddRange(collection);
+        expected.Add("Collection.AddIndex", edited.Add(cert).ToString());
+        edited.Remove(cert);
+        expected.Add("Collection.AfterRemove", string.Join(",", edited.Select(c => c.GetCertHashString(HashAlgorithmName.SHA256))));
+        edited.RemoveRange(collection);
+        expected.Add("Collection.Remaining", edited.Count.ToString());
     }
     finally
     {

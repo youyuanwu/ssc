@@ -38,6 +38,23 @@ struct certificate_impl {
 
 using certificate_ptr = std::shared_ptr<const certificate_impl>;
 
+struct store_impl {
+    explicit store_impl(provider_context ctx) : context(ctx) {}
+    virtual ~store_impl() = default;
+
+    virtual result<void> add(const certificate& cert) = 0;
+    virtual result<void> remove(const certificate& cert) = 0;
+    virtual result<void> copy_to(std::vector<certificate>& entries) const = 0;
+
+    provider_context context;
+
+protected:
+    static const certificate_impl& native(const certificate& cert) { return *cert.impl_; }
+    static certificate wrap(certificate_ptr impl) { return certificate(std::move(impl)); }
+};
+
+using store_ptr = std::unique_ptr<store_impl>;
+
 struct backend {
     result<bytes> (*decode_base64)(std::string_view, std::size_t);
     result<std::string> (*encode_pem)(byte_view);
@@ -49,6 +66,7 @@ struct backend {
     result<void> (*alt_names)(byte_view, subject_alternative_name&);
     result<void> (*subject_id)(byte_view, subject_key_identifier&);
     result<void> (*authority_id)(byte_view, authority_key_identifier&);
+    result<store_ptr> (*open_memory)(provider_context);
 };
 
 }
