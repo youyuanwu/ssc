@@ -17,6 +17,8 @@ import std;
 import ssc.x509.der;
 #endif
 
+#include "store.hpp"
+
 namespace ssc::x509::detail {
 
 template<class Code = certificate_errc>
@@ -191,19 +193,24 @@ private:
     owner cert_;
 };
 
-static result<certificate_ptr> load_crypt32(provider_context ctx, certificate_limits limits,
-    byte_view input, bytes*)
+static result<void> check_certificate(const CERT_INFO& info)
 {
-    windows_certificate::owner cert(CertCreateCertificateContext(X509_ASN_ENCODING,
-        reinterpret_cast<const BYTE*>(input.data()), static_cast<DWORD>(input.size())), CertFreeCertificateContext);
-    if (!cert) return win_error("CertCreateCertificateContext");
-    const auto& info = *cert->pCertInfo;
     if (info.dwVersion > CERT_V3 || (info.dwVersion < CERT_V3 && info.cExtension) ||
         (info.dwVersion == CERT_V1 && (info.IssuerUniqueId.cbData || info.SubjectUniqueId.cbData))) {
         return der::invalid("certificate version");
     }
     const auto& number = info.SerialNumber;
     if (!number.cbData || (number.pbData[number.cbData - 1] & 0x80)) return der::invalid("serial number");
+    return {};
+}
+
+static result<certificate_ptr> load_crypt32(provider_context ctx, certificate_limits limits,
+    byte_view input, bytes*)
+{
+    windows_certificate::owner cert(CertCreateCertificateContext(X509_ASN_ENCODING,
+        reinterpret_cast<const BYTE*>(input.data()), static_cast<DWORD>(input.size())), CertFreeCertificateContext);
+    if (!cert) return win_error("CertCreateCertificateContext");
+    if (auto status = check_certificate(*cert->pCertInfo); !status) return std::unexpected(status.error());
     return std::make_shared<windows_certificate>(ctx, limits, std::move(cert));
 }
 
@@ -297,17 +304,52 @@ static result<void> alt_names(byte_view input, subject_alternative_name& value)
     return {};
 }
 
-struct close_store {
-    void operator()(HCERTSTORE store) const noexcept { CertCloseStore(store, 0); }
-};
+static std::unexpected<error> store_error(std::string_view operation, DWORD native = GetLastError())
+{
+    std::error_code code = errc::provider_failure;
+    switch (native) {
+    case ERROR_ACCESS_DENIED:
+    case E_ACCESSDENIED: code = store_errc::access_denied; break;
+    case ERROR_FILE_NOT_FOUND:
+    case ERROR_PATH_NOT_FOUND:
+    case CRYPT_E_NOT_FOUND: code = store_errc::store_not_found; break;
+    case CRYPT_E_EXISTS: code = store_errc::already_exists; break;
+    }
+    return std::unexpected(error{code, operation, error_source::crypt32, native});
+}
 
-struct windows_memory_store final : store_impl {
-    using handle = std::unique_ptr<void, close_store>;
-    windows_memory_store(provider_context ctx, handle store) : store_impl(ctx), store_(std::move(store)) {}
+static bool has_key_property(PCCERT_CONTEXT cert)
+{
+    for (DWORD id = CertEnumCertificateContextProperties(cert, 0); id;
+         id = CertEnumCertificateContextProperties(cert, id)) {
+        if (id == CERT_KEY_PROV_INFO_PROP_ID || id == CERT_KEY_CONTEXT_PROP_ID ||
+            id == CERT_KEY_PROV_HANDLE_PROP_ID || id == CERT_NCRYPT_KEY_HANDLE_PROP_ID ||
+            id == CERT_HCRYPTPROV_OR_NCRYPT_KEY_HANDLE_PROP_ID) return true;
+    }
+    return false;
+}
+
+struct windows_store final : store_impl {
+    windows_store(provider_context ctx, store_handle store, std::optional<open_mode> system_mode)
+        : store_impl(ctx), store_(std::move(store)), system_mode_(system_mode) {}
 
     result<void> add(const certificate& cert) override
     {
+        if (system_mode_ == open_mode::read_only) {
+            return std::unexpected(error{store_errc::read_only, "certificate_store::add"});
+        }
         const auto& source = static_cast<const windows_certificate&>(native(cert));
+        if (system_mode_) {
+            if (has_key_property(source.get())) {
+                return std::unexpected(error{errc::not_supported, "add certificate with private key"});
+            }
+            // Do not persist context properties (including SSC's private memory-store metadata).
+            if (!CertAddEncodedCertificateToStore(store_.get(), X509_ASN_ENCODING, source.get()->pbCertEncoded,
+                source.get()->cbCertEncoded, CERT_STORE_ADD_NEW, nullptr)) {
+                return store_error("CertAddEncodedCertificateToStore");
+            }
+            return {};
+        }
         auto found = find_exact(source);
         if (!found) return std::unexpected(found.error());
         if (*found) return std::unexpected(error{store_errc::already_exists, "certificate_store::add"});
@@ -333,12 +375,15 @@ struct windows_memory_store final : store_impl {
 
     result<void> remove(const certificate& cert) override
     {
+        if (system_mode_ == open_mode::read_only) {
+            return std::unexpected(error{store_errc::read_only, "certificate_store::remove"});
+        }
         auto found = find_exact(static_cast<const windows_certificate&>(native(cert)));
         if (!found) return std::unexpected(found.error());
         if (!*found) return std::unexpected(error{store_errc::not_found, "certificate_store::remove"});
         // CertDeleteCertificateFromStore consumes the context even on failure.
         if (!CertDeleteCertificateFromStore(found->release())) {
-            return win_error("CertDeleteCertificateFromStore", errc::provider_failure);
+            return store_error("CertDeleteCertificateFromStore");
         }
         return {};
     }
@@ -351,20 +396,29 @@ struct windows_memory_store final : store_impl {
         for (;;) {
             cursor.reset(CertEnumCertificatesInStore(store_.get(), cursor.release()));
             if (!cursor) {
-                if (GetLastError() == CRYPT_E_NOT_FOUND) break;
-                return win_error("CertEnumCertificatesInStore", errc::provider_failure);
+                auto native = GetLastError();
+                if (native == CRYPT_E_NOT_FOUND || native == ERROR_NO_MORE_FILES) break;
+                return store_error("CertEnumCertificatesInStore", native);
             }
             metadata info{};
-            DWORD size = sizeof(info);
-            if (!CertGetCertificateContextProperty(cursor.get(), metadata_id, &info, &size)) {
-                return win_error("CertGetCertificateContextProperty", errc::provider_failure);
+            if (system_mode_) {
+                auto encoded = std::as_bytes(std::span(cursor->pbCertEncoded, cursor->cbCertEncoded));
+                if (auto checked = der::check(encoded, info.limits); !checked) return checked;
+                if (auto checked = check_certificate(*cursor->pCertInfo); !checked) return checked;
+            } else {
+                DWORD size = sizeof(info);
+                if (!CertGetCertificateContextProperty(cursor.get(), metadata_id, &info, &size)) {
+                    return win_error("CertGetCertificateContextProperty", errc::provider_failure);
+                }
+                if (size != sizeof(info)) return std::unexpected(error{errc::provider_failure, "memory store metadata"});
             }
-            if (size != sizeof(info)) return std::unexpected(error{errc::provider_failure, "memory store metadata"});
             windows_certificate::owner copy(CertDuplicateCertificateContext(cursor.get()), CertFreeCertificateContext);
             if (!copy) return win_error("CertDuplicateCertificateContext", errc::provider_failure);
-            ordered.emplace_back(info.order,
-                wrap(std::make_shared<windows_certificate>(context, info.limits, std::move(copy))));
+            auto cert = wrap(std::make_shared<windows_certificate>(context, info.limits, std::move(copy)));
+            if (system_mode_) entries.push_back(std::move(cert));
+            else ordered.emplace_back(info.order, std::move(cert));
         }
+        if (system_mode_) return {};
         std::ranges::sort(ordered, {}, &item::first);
         entries.reserve(ordered.size());
         for (auto& entry : ordered) entries.push_back(std::move(entry.second));
@@ -386,25 +440,52 @@ private:
                 0, CERT_FIND_EXISTING, cert.get(), match.release()));
             if (!match) {
                 if (GetLastError() == CRYPT_E_NOT_FOUND) return match;
-                return win_error("CertFindCertificateInStore", errc::provider_failure);
+                return store_error("CertFindCertificateInStore");
             }
             auto encoded = std::as_bytes(std::span(match->pbCertEncoded, match->cbCertEncoded));
             if (std::ranges::equal(encoded, cert.encoded())) return match;
         }
     }
 
-    handle store_;
+    store_handle store_;
+    std::optional<open_mode> system_mode_;
     std::uint64_t next_order_ = 0;
 };
 
 static result<store_ptr> open_memory(provider_context ctx)
 {
-    windows_memory_store::handle store(CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0, 0, nullptr));
+    store_handle store(CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0, 0, nullptr));
     if (!store) return win_error("CertOpenStore", errc::provider_failure);
-    return std::make_unique<windows_memory_store>(ctx, std::move(store));
+    return std::make_unique<windows_store>(ctx, std::move(store), std::nullopt);
+}
+
+store_ptr adopt_system_store(provider_context ctx, store_handle store, open_mode mode)
+{
+    return std::make_unique<windows_store>(ctx, std::move(store), mode);
+}
+
+static result<store_ptr> open_system(provider_context ctx, store_name name, store_location location, open_mode mode)
+{
+    const wchar_t* native_name = nullptr;
+    switch (name) {
+    case store_name::my: native_name = L"My"; break;
+    case store_name::root: native_name = L"Root"; break;
+    case store_name::certificate_authority: native_name = L"CA"; break;
+    }
+    DWORD flags = CERT_STORE_OPEN_EXISTING_FLAG | CERT_STORE_DEFER_CLOSE_UNTIL_LAST_FREE_FLAG;
+    flags |= location == store_location::current_user
+        ? CERT_SYSTEM_STORE_CURRENT_USER : CERT_SYSTEM_STORE_LOCAL_MACHINE;
+    if (mode == open_mode::read_only) flags |= CERT_STORE_READONLY_FLAG;
+    store_handle store(CertOpenStore(CERT_STORE_PROV_SYSTEM_W, X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
+        0, flags, native_name));
+    if (!store) return store_error("CertOpenStore");
+    if (!CertControlStore(store.get(), 0, CERT_STORE_CTRL_AUTO_RESYNC, nullptr)) {
+        return store_error("CertControlStore");
+    }
+    return adopt_system_store(ctx, std::move(store), mode);
 }
 
 const backend crypt32_backend{decode_base64, encode_pem, load_crypt32, decode_name,
-    constraints, usage, purposes, alt_names, subject_id, authority_id, open_memory};
+    constraints, usage, purposes, alt_names, subject_id, authority_id, open_memory, open_system};
 
 }

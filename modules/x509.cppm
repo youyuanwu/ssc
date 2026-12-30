@@ -35,5 +35,8 @@ export namespace ssc::x509 {
     using ::ssc::x509::by_serial_number;
     using ::ssc::x509::valid_at;
     using ::ssc::x509::certificate_collection;
+    using ::ssc::x509::store_name;
+    using ::ssc::x509::store_location;
+    using ::ssc::x509::open_mode;
     using ::ssc::x509::certificate_store;
 }

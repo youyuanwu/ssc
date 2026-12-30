@@ -47,8 +47,8 @@ load_certificate(const std::filesystem::path& path, ssc::provider choice)
 auto cert = load_certificate("service.pem", ssc::provider::openssl);
 ```
 
-Here `load_file` reads a public certificate only. To acquire a Windows
-machine identity with its associated key, use the native context instead:
+Here `load_file` reads a public certificate only. To enumerate certificates
+from the Windows machine's personal store, use the native context instead:
 
 ```cpp
 ssc::result<ssc::x509::certificate_store> open_machine_store()
@@ -106,7 +106,8 @@ the backend, not a named OpenSSL 3 algorithm provider.
 | --- | --- | --- |
 | Keys and cryptographic operations | OpenSSL EVP | BCrypt / NCrypt |
 | Certificate primitives, path building and CMS | OpenSSL `libcrypto` | Windows certificate, chain and message APIs |
-| Memory and directory stores | Supported | Supported |
+| Memory stores | Supported | Supported |
+| Directory stores | Planned | Planned |
 | Windows named stores and native key associations | Not exposed by this backend | Windows certificate store APIs |
 | Default trust source | OpenSSL default trust paths | Windows system trust |
 | [Optional TLS bindings](native-interop.md) | OpenSSL `libssl` | Schannel |

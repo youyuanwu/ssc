@@ -19,7 +19,8 @@ enum class store_errc {
     not_found = 1,
     already_exists = 2,
     access_denied = 3,
-    read_only = 4
+    read_only = 4,
+    store_not_found = 5
 };
 
 [[nodiscard]] std::error_code make_error_code(certificate_errc code) noexcept;
@@ -298,10 +299,18 @@ private:
     std::vector<certificate> entries_;
 };
 
+enum class store_name { my, root, certificate_authority };
+enum class store_location { current_user, local_machine };
+enum class open_mode { read_only, read_write };
+
 class certificate_store {
 public:
     [[nodiscard]] static result<certificate_store> open_memory();
     [[nodiscard]] static result<certificate_store> open_memory(const provider_context& ctx);
+    [[nodiscard]] static result<certificate_store> open(store_name name, store_location location,
+        open_mode mode = open_mode::read_only);
+    [[nodiscard]] static result<certificate_store> open(const provider_context& ctx, store_name name,
+        store_location location, open_mode mode = open_mode::read_only);
     certificate_store(certificate_store&&) noexcept;
     certificate_store& operator=(certificate_store&&) noexcept;
     ~certificate_store();

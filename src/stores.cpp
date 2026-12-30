@@ -24,6 +24,7 @@ std::error_code make_error_code(store_errc code) noexcept
             case store_errc::already_exists: return "Certificate already exists";
             case store_errc::access_denied: return "Certificate store access denied";
             case store_errc::read_only: return "Certificate store is read-only";
+            case store_errc::store_not_found: return "Certificate store not found";
             }
             return "Unknown SSC certificate store error";
         }
@@ -47,6 +48,31 @@ result<certificate_store> certificate_store::open_memory()
 result<certificate_store> certificate_store::open_memory(const provider_context& ctx)
 {
     auto store = detail::backend_for(ctx.selected_provider()).open_memory(ctx);
+    if (!store) return std::unexpected(store.error());
+    return certificate_store(std::move(*store));
+}
+
+result<certificate_store> certificate_store::open(store_name name, store_location location, open_mode mode)
+{
+    auto ctx = provider_context::create();
+    if (!ctx) return std::unexpected(ctx.error());
+    return open(*ctx, name, location, mode);
+}
+
+result<certificate_store> certificate_store::open(const provider_context& ctx, store_name name,
+    store_location location, open_mode mode)
+{
+    if ((name != store_name::my && name != store_name::root && name != store_name::certificate_authority) ||
+        (location != store_location::current_user && location != store_location::local_machine) ||
+        (mode != open_mode::read_only && mode != open_mode::read_write)) {
+        return std::unexpected(error{errc::invalid_argument, "certificate_store::open"});
+    }
+    auto open_system = detail::backend_for(ctx.selected_provider()).open_system;
+    if (!open_system) return std::unexpected(error{errc::not_supported, "certificate_store::open"});
+    if (mode == open_mode::read_write && name != store_name::my) {
+        return std::unexpected(error{store_errc::read_only, "certificate_store::open"});
+    }
+    auto store = open_system(ctx, name, location, mode);
     if (!store) return std::unexpected(store.error());
     return certificate_store(std::move(*store));
 }

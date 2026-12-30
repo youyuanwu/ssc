@@ -54,6 +54,13 @@ else()
 endif()
 add_test(NAME ssc.x509 COMMAND ssc_x509_test WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 
+if(SSC_ENABLE_CNG)
+    add_executable(ssc_windows_store_test WindowsStore.Test.cpp)
+    target_link_libraries(ssc_windows_store_test PRIVATE ssc::x509 ${ssc_ut} crypt32)
+    target_compile_definitions(ssc_windows_store_test PRIVATE SSC_ENABLE_CNG $<$<BOOL:${SSC_ENABLE_OPENSSL}>:SSC_ENABLE_OPENSSL>)
+    add_test(NAME ssc.windows_store COMMAND ssc_windows_store_test WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+endif()
+
 add_custom_target(ssc_dotnet_check
     COMMAND "${CMAKE_COMMAND}" -E env DOTNET_GENERATE_ASPNET_CERTIFICATE=false DOTNET_CLI_TELEMETRY_OPTOUT=1
         dotnet run --file dotnet/Check.cs --artifacts-path "${CMAKE_CURRENT_BINARY_DIR}/dotnet" --

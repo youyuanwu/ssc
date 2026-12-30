@@ -7,11 +7,13 @@ using System.Text;
 
 if (args.Length < 2)
 {
-    Console.Error.WriteLine("Usage: dotnet run --file Check.cs -- <ssc_dotnet_probe> <public-certificate> [...]");
+    Console.Error.WriteLine("Usage: dotnet run --file Check.cs -- <ssc_dotnet_probe> <public-certificate> [...] | --windows-stores");
     return 2;
 }
 
 Console.WriteLine($"{RuntimeInformation.FrameworkDescription} on {RuntimeInformation.OSDescription}");
+if (args.Length == 2 && args[1] == "--windows-stores") return CheckStores(args[0]);
+
 int failures = 0;
 foreach (string path in args.Skip(1))
 {
@@ -93,6 +95,45 @@ static string Preview(string? s) => s == null ? "<missing>" : s.Length > 100 ? s
 static string Text(string s) => Convert.ToHexString(Encoding.UTF8.GetBytes(s));
 static string Ids(X509Certificate2Collection matches) =>
     string.Join(",", matches.Select(c => c.GetCertHashString(HashAlgorithmName.SHA256)).Order(StringComparer.Ordinal));
+
+static int CheckStores(string executable)
+{
+    if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Windows stores require Windows.");
+    var start = new ProcessStartInfo(Path.GetFullPath(executable))
+    {
+        UseShellExecute = false, RedirectStandardOutput = true, ArgumentList = { "--windows-stores" }
+    };
+    using var probe = Process.Start(start) ?? throw new InvalidOperationException("Cannot start SSC probe");
+    var output = probe.StandardOutput.ReadToEnd();
+    probe.WaitForExit();
+    if (probe.ExitCode != 0) return 1;
+    using var lines = new StringReader(output);
+    foreach (var location in new[] { StoreLocation.CurrentUser, StoreLocation.LocalMachine })
+    foreach (var name in new[] { StoreName.Root, StoreName.CertificateAuthority })
+    {
+        using var store = new X509Store(name, location);
+        store.Open(OpenFlags.OpenExistingOnly | OpenFlags.ReadOnly);
+        var snapshot = store.Certificates;
+        try
+        {
+            var all = Ids(snapshot);
+            var digest = Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(all)));
+            int hits = snapshot.Count == 0 ? 0 : snapshot.FindByThumbprint(HashAlgorithmName.SHA256, all[..64]).Count;
+            if (lines.ReadLine() != $"{location}.{name}={snapshot.Count}:{digest}:{hits}")
+            {
+                Console.Error.WriteLine($"{location}.{name}: enumeration or thumbprint search differed");
+                return 1;
+            }
+            Console.WriteLine($"{location}.{name}: {snapshot.Count} certificates and thumbprint search matched");
+        }
+        finally
+        {
+            foreach (var cert in snapshot) cert.Dispose();
+        }
+    }
+    if (lines.ReadLine() != null) throw new InvalidDataException("Unexpected store probe output");
+    return 0;
+}
 
 static Dictionary<string, string> Describe(X509Certificate2 c)
 {

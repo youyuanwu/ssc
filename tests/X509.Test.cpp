@@ -272,6 +272,27 @@ int main()
         }
     };
 
+    "named_stores_reject_invalid_requests_without_fallback"_test = [] {
+        auto bad_name = certificate_store::open(static_cast<store_name>(-1), store_location::current_user);
+        auto bad_location = certificate_store::open(store_name::my, static_cast<store_location>(-1));
+        auto bad_mode = certificate_store::open(store_name::my, store_location::current_user, static_cast<open_mode>(-1));
+        expect(!bad_name && bad_name.error().code == errc::invalid_argument);
+        expect(!bad_location && bad_location.error().code == errc::invalid_argument);
+        expect(!bad_mode && bad_mode.error().code == errc::invalid_argument);
+        for (auto location : {store_location::current_user, store_location::local_machine}) {
+            if (provider_context::available(provider::openssl)) {
+                auto ctx = provider_context::create(provider::openssl).value();
+                auto unsupported = certificate_store::open(ctx, store_name::my, location);
+                expect(!unsupported && unsupported.error().code == errc::not_supported);
+            }
+            for (auto name : {store_name::root, store_name::certificate_authority}) {
+                auto denied = certificate_store::open(name, location, open_mode::read_write);
+                expect(!denied && denied.error().code == (provider_context::available(provider::cng)
+                    ? make_error_code(store_errc::read_only) : make_error_code(errc::not_supported)));
+            }
+        }
+    };
+
     "memory_store_uses_exact_der_and_owning_snapshots"_test = [] {
         static_assert(std::movable<certificate_store> && !std::copyable<certificate_store>);
         static_assert(std::ranges::random_access_range<const certificate_collection>);

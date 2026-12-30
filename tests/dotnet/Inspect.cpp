@@ -14,14 +14,38 @@ static void text(std::string_view key, std::string_view value)
     std::cout << key << '=' << crypto::to_hex(std::as_bytes(std::span(value))) << '\n';
 }
 
-static void ids(std::string_view key, const certificate_collection& matches, bool sort = true)
+static std::string fingerprints(const certificate_collection& matches, bool sort = true)
 {
     std::vector<std::string> values;
     for (const auto& cert : matches) values.push_back(cert.fingerprint_hex(crypto::hash_algorithm::sha256).value());
     if (sort) std::ranges::sort(values);
-    std::cout << key << '=';
-    for (std::size_t i = 0; i < values.size(); ++i) std::cout << (i ? "," : "") << values[i];
-    std::cout << '\n';
+    std::string result;
+    for (const auto& value : values) {
+        if (!result.empty()) result += ',';
+        result += value;
+    }
+    return result;
+}
+
+static void ids(std::string_view key, const certificate_collection& matches, bool sort = true)
+{
+    std::cout << key << '=' << fingerprints(matches, sort) << '\n';
+}
+
+static void inspect_stores(const provider_context& ctx)
+{
+    constexpr auto sha256 = crypto::hash_algorithm::sha256;
+    for (auto location : {store_location::current_user, store_location::local_machine}) {
+        for (auto name : {store_name::root, store_name::certificate_authority}) {
+            auto snapshot = certificate_store::open(ctx, name, location).value().certificates().value();
+            auto all = fingerprints(snapshot);
+            auto digest = crypto::hash(ctx, sha256, std::as_bytes(std::span(all))).value();
+            auto hits = snapshot.empty() ? 0 : snapshot.find_by_thumbprint(sha256, all.substr(0, 64)).value().size();
+            std::cout << (location == store_location::current_user ? "CurrentUser." : "LocalMachine.")
+                << (name == store_name::root ? "Root" : "CertificateAuthority") << '='
+                << snapshot.size() << ':' << crypto::to_hex(digest.value) << ':' << hits << '\n';
+        }
+    }
 }
 
 static void inspect(const certificate_collection& collection)
@@ -92,13 +116,18 @@ static void inspect(const certificate_collection& collection)
 int main(int argc, char** argv)
 {
     if (argc < 2) {
-        std::cerr << "Usage: ssc_dotnet_probe <public-certificate> [other-certificates...]\n";
+        std::cerr << "Usage: ssc_dotnet_probe <public-certificate> [other-certificates...] | --windows-stores\n";
         return 2;
     }
+    bool stores = argc == 2 && std::string_view(argv[1]) == "--windows-stores";
     for (auto choice : {provider::cng, provider::openssl}) {
-        if (!provider_context::available(choice)) continue;
+        if (!stores && !provider_context::available(choice)) continue;
         try {
             auto ctx = provider_context::create(choice).value();
+            if (stores) {
+                inspect_stores(ctx);
+                return 0;
+            }
             auto store = certificate_store::open_memory(ctx).value();
             for (int i = 1; i < argc; ++i) store.add(certificate_loader::load_file(ctx, argv[i]).value()).value();
             inspect(store.certificates().value());

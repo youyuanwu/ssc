@@ -47,6 +47,24 @@ to UTC and requests SHA-256 explicitly. The native [strict framing tests](../../
 intentionally reject trailing data and multiple objects even where the
 platform .NET loader accepts them.
 
+## Windows system stores
+
+Run this separate, opt-in comparison with the Windows-native provider
+enabled, after building the probe:
+
+```powershell
+dotnet run --file tests\dotnet\Check.cs -- build\windows-dev\tests\ssc_dotnet_probe.exe --windows-stores
+```
+
+SSC and .NET open existing `Root` and `CA` stores read-only for CurrentUser
+and LocalMachine. The check compares counts, a digest of the sorted SHA-256
+thumbprints (including duplicates) and the number of matches for the first
+sorted thumbprint in each nonempty store. No individual certificates or
+thumbprints are printed. The stores can change between reads, so this is
+not part of the deterministic fixture suite. The [mutation tests](../../tests/WindowsStore.Test.cpp)
+use a private Crypt32 collection backed by memory, never a real personal
+or trust store.
+
 ## Implementation references
 
 Compared against `dotnet/runtime` v11.0.1:
@@ -55,6 +73,9 @@ Compared against `dotnet/runtime` v11.0.1:
   returns a fresh certificate collection. Unlike the [.NET Windows store](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/StorePal.Windows.cs),
   SSC's memory store rejects duplicate DER rather than replacing an entry,
   and reports absent removals.
+- Like [.NET's Windows store opener](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/StorePal.Windows.Import.cs),
+  SSC uses `CERT_STORE_PROV_SYSTEM_W` and `CERT_STORE_CTRL_AUTO_RESYNC`.
+  SSC always requests existing stores and reports refresh setup failures.
 - [FindByThumbprint](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/X509Certificate2Collection.cs)
   hashes each certificate's DER with the requested algorithm. Like the
   [managed finder](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/ManagedCertificateFinder.cs),

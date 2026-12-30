@@ -67,6 +67,7 @@ struct backend {
     result<void> (*subject_id)(byte_view, subject_key_identifier&);
     result<void> (*authority_id)(byte_view, authority_key_identifier&);
     result<store_ptr> (*open_memory)(provider_context);
+    result<store_ptr> (*open_system)(provider_context, store_name, store_location, open_mode) = nullptr;
 };
 
 }

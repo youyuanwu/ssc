@@ -7,9 +7,9 @@ headers. Available components:
 | --- | --- | --- |
 | `ssc.core` | `<ssc/core.hpp>` | Results and errors, move-only secret storage, erasure, fixed-time comparison and OS random bytes |
 | `ssc.crypto` | `<ssc/crypto.hpp>` | Provider selection, one-shot and incremental SHA-256/384/512, HMAC-SHA-256 |
-| `ssc.x509` | `<ssc/x509.hpp>` | Public DER/PEM certificates, display and structured names, validity, serials, version, signature OID, SHA-2 fingerprints, raw and typed extensions, memory stores and typed searches |
+| `ssc.x509` | `<ssc/x509.hpp>` | Public DER/PEM certificates, display and structured names, validity, serials, version, signature OID, SHA-2 fingerprints, raw and typed extensions, memory and Windows system stores, typed searches |
 
-Persistent stores, private keys, chain validation, CMS and TLS are
+Directory stores, private keys, chain validation, CMS and TLS are
 [planned](docs/design/README.md), not implemented yet.
 
 ## Handle errors
@@ -99,6 +99,29 @@ Matches outlive the store. Search returns all matches in insertion order,
 including an empty collection for no matches. DNS search compares literal
 SAN entries; it does not validate a hostname or establish trust. See
 [stores and search](docs/design/stores.md) for other filters and `find_by_thumbprint`.
+
+## Open a Windows certificate store
+
+```cpp
+import std;
+import ssc.x509;
+
+namespace x509 = ssc::x509;
+
+ssc::result<x509::certificate_collection> personal_certificates()
+{
+    auto store = x509::certificate_store::open(
+        x509::store_name::my, x509::store_location::current_user);
+    if (!store) return std::unexpected(store.error());
+    return store->certificates();
+}
+```
+
+The Windows-native provider opens existing `My`, `Root` and `CA` stores at
+`current_user` or `local_machine`. Access is read-only unless you explicitly
+request `open_mode::read_write` for `My`. Snapshots follow Windows enumeration
+order and outlive the store. OpenSSL returns `ssc::errc::not_supported` rather
+than switching providers. See the [optional .NET store comparison](docs/design/interop.md#windows-system-stores).
 
 ## Windows development
 

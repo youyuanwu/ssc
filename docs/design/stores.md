@@ -5,7 +5,8 @@
 `certificate_store` owns a move-only store handle. `certificates()` returns
 an owning `certificate_collection` snapshot, not a live view. Store mutations
 only affect subsequent snapshots. Editing a snapshot never changes the store.
-Collections, memory stores and search are implemented; persistent stores are planned.
+Collections, memory stores, Windows system stores and search are implemented.
+Portable directory stores are planned.
 
 ## Standalone collections
 
@@ -58,7 +59,7 @@ The returned matches outlive the temporary store. No system store changes.
 
 ## Opening and changing a store
 
-Both providers preserve insertion order, per-certificate parsing limits and
+Both memory store providers preserve insertion order, per-certificate parsing limits and
 distinct entries even when issuer, serial number and expiry coincide.
 
 - Windows uses a private Crypt32 `CERT_STORE_PROV_MEMORY` store. It checks
@@ -80,20 +81,37 @@ Operations on a moved-from store return `invalid_state`.
 | --- | --- | --- |
 | `open_memory()` | Empty process-local store on either platform | Writable |
 | `open(name, location, mode)` | Windows native backend only: existing `my`, `root` or `certificate_authority` at `current_user` or `local_machine` | Read-only by default; allow explicit writes to `my` only |
-| `open_directory(path, mode)` | Existing directory of public PEM/DER certificates on Linux or Windows | Initially read-only; later writes limited to SSC-managed entries |
+| `open_directory(path, mode)` (planned) | Existing directory of public PEM/DER certificates on Linux or Windows | Initially read-only; later writes limited to SSC-managed entries |
 
-Planned persistent stores default to `open_mode::read_only`. An explicit `read_write`
+## Windows system stores
+
+Named stores default to `open_mode::read_only`. An explicit `read_write`
 request must succeed as requested or fail. Never create missing directories,
 guess a profile, map an unsupported name to another backend or modify system
 trust roots. Each factory accepts a [provider context](providers.md) as a
-leading argument. In a dual-provider Windows process, `native_ctx` selects
-CNG and `openssl_ctx` selects OpenSSL:
+leading argument. The default overload uses the build's default provider.
 
 ```cpp
 auto personal = x509::certificate_store::open(
     native_ctx, x509::store_name::my, x509::store_location::current_user);
-auto directory = x509::certificate_store::open_directory(openssl_ctx, cert_dir);
 ```
+
+Crypt32 opens `My`, `Root` or `CA` with `CERT_STORE_OPEN_EXISTING_FLAG` and
+automatic resynchronization. A snapshot preserves native enumeration order,
+not insertion order. SSC checks the encoded certificate against the default
+limits and duplicates the native reference; it does not read memory-store
+metadata from system stores. Enumeration and decoding failures propagate.
+An inaccessible store is not an empty store.
+
+`Root` and `CA` reject write requests with `store_errc::read_only` before
+opening the store. For `My`, explicit writes add public DER only, without
+copying native properties or replacing existing entries. A key association
+returns `errc::not_supported`. Removing a certificate does not delete its
+key container. Opening a missing store reports `store_errc::store_not_found`;
+permission failures report `store_errc::access_denied`. OpenSSL does not
+expose Windows stores, even on Windows.
+
+## Persistent store rules
 
 - Snapshots retain the store's backend. Reject attempts to add certificates
   from another backend; reload public DER explicitly when moving between them.
