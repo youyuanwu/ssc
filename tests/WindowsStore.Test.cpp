@@ -8,6 +8,7 @@
 
 import std;
 import ssc.cms;
+import ssc.cms.backend;
 import ssc.x509.backend;
 import ssc.tests.identity;
 import boost.ut;
@@ -151,6 +152,33 @@ int main()
         expect(write(reinterpret_cast<BYTE*>(legacy.data()), size) != 0) << fatal;
         auto rejected = cms::decrypt(byte_view(legacy).first(size), identities);
         expect(!rejected && rejected.error().code == errc::not_supported);
+    };
+
+    "cms_windows_writer_preserves_pss_parameters_in_signer_info"_test = [] {
+        auto ctx = provider_context::create(provider::cng).value();
+        auto signer = native_identity(ctx, native_algorithm::rsa, false, NCRYPT_ALLOW_SIGNING_FLAG);
+        auto key = signer.get_private_key().value();
+        auto data = std::as_bytes(std::span("SSC test"));
+        auto message = cms::detail::windows_sign(data, signer, key, cms::signature_mode::attached,
+            crypto::signature_scheme::rsa_pss_sha256).value();
+        std::unique_ptr<void, decltype(&CryptMsgClose)> decoded(CryptMsgOpenToDecode(
+            X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, 0, 0, 0, nullptr, nullptr), CryptMsgClose);
+        expect(decoded && CryptMsgUpdate(decoded.get(), reinterpret_cast<const BYTE*>(message.data()),
+            static_cast<DWORD>(message.size()), TRUE)) << fatal;
+        DWORD size = 0;
+        expect(CryptMsgGetParam(decoded.get(), CMSG_SIGNER_INFO_PARAM, 0, nullptr, &size) != 0) << fatal;
+        bytes storage(size);
+        expect(CryptMsgGetParam(decoded.get(), CMSG_SIGNER_INFO_PARAM, 0, storage.data(), &size) != 0) << fatal;
+        auto& algorithm = reinterpret_cast<const CMSG_SIGNER_INFO*>(storage.data())->HashEncryptionAlgorithm;
+        expect(algorithm.pszObjId != nullptr) << fatal;
+        auto params = std::as_bytes(std::span(algorithm.Parameters.pbData, algorithm.Parameters.cbData));
+        auto expected = x509_detail::windows_pss_parameters().value();
+        auto checked = cms::check_signature(ctx, message);
+        if (std::string_view(algorithm.pszObjId) != szOID_RSA_SSA_PSS || !std::ranges::equal(params, expected) ||
+            !checked || !checked->signature_valid) {
+            throw std::runtime_error(std::format("SignerInfo {} parameters {}, expected {}", algorithm.pszObjId,
+                crypto::to_hex(params), crypto::to_hex(expected)));
+        }
     };
 
     "cms_signs_with_nonexportable_ncrypt_and_compares_crypt32_signatures"_test = [] {
