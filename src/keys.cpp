@@ -1,8 +1,7 @@
 import std;
 import ssc.crypto;
 import ssc.crypto.backend;
-
-#include "public_key.hpp"
+import ssc.crypto.pem;
 
 namespace ssc::crypto {
 
@@ -29,47 +28,6 @@ std::error_code make_error_code(key_errc code) noexcept
     };
     static const category instance;
     return {static_cast<int>(code), instance};
-}
-
-static result<void> encode_lines(provider choice, byte_view der, std::span<char> output)
-{
-    switch (choice) {
-#ifdef SSC_ENABLE_CNG
-    case provider::cng: return detail::cng_encode_base64_lines(der, output);
-#endif
-#ifdef SSC_ENABLE_OPENSSL
-    case provider::openssl: return detail::openssl_encode_base64_lines(der, output);
-#endif
-    default: return std::unexpected(error{ssc::errc::not_supported, "encode_pem"});
-    }
-}
-
-template<class Buffer>
-static result<Buffer> pem_buffer(provider choice, byte_view der, std::string_view label)
-{
-    const auto header = std::string("-----BEGIN ") + std::string(label) + "-----\n";
-    const auto footer = std::string("-----END ") + std::string(label) + "-----";
-    const auto encoded = (der.size() + 2) / 3 * 4;
-    const auto body = encoded + (encoded + 63) / 64;
-    Buffer result;
-    result.resize(header.size() + body + footer.size());
-    std::span<char> output;
-    if constexpr (std::is_same_v<Buffer, secure_buffer>) {
-        output = {reinterpret_cast<char*>(result.bytes().data()), result.bytes().size()};
-    } else {
-        output = result;
-    }
-    std::ranges::copy(header, output.begin());
-    // Both encoders can write a NUL terminator where the footer will start.
-    auto status = encode_lines(choice, der, output.subspan(header.size(), body + 1));
-    if (!status) return std::unexpected(status.error());
-    std::ranges::copy(footer, output.last(footer.size()).begin());
-    return result;
-}
-
-result<std::string> detail::encode_pem(provider choice, byte_view der, const char* label)
-{
-    return pem_buffer<std::string>(choice, der, label);
 }
 
 private_key::private_key(detail::key_ptr impl) : impl_(std::move(impl)) {}
@@ -133,14 +91,14 @@ result<secure_buffer> private_key::export_unencrypted_pkcs8_pem() const
 {
     auto der = export_unencrypted_pkcs8();
     if (!der) return std::unexpected(der.error());
-    return pem_buffer<secure_buffer>(impl_->context.selected_provider(), der->bytes(), "PRIVATE KEY");
+    return detail::encode_private_pem(impl_->context.selected_provider(), der->bytes(), "PRIVATE KEY");
 }
 
 result<secure_buffer> private_key::export_encrypted_pkcs8_pem(byte_view password, int iterations) const
 {
     auto der = export_encrypted_pkcs8(password, iterations);
     if (!der) return std::unexpected(der.error());
-    return pem_buffer<secure_buffer>(impl_->context.selected_provider(), der->bytes(), "ENCRYPTED PRIVATE KEY");
+    return detail::encode_private_pem(impl_->context.selected_provider(), der->bytes(), "ENCRYPTED PRIVATE KEY");
 }
 
 result<crypto::public_key> private_key::public_key() const

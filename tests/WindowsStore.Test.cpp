@@ -6,11 +6,9 @@
 
 import std;
 import ssc.x509;
+import ssc.x509.backend;
+import ssc.tests.identity;
 import boost.ut;
-
-#include "../src/x509_backend.hpp"
-#include "../src/windows/store.hpp"
-#include "CertificateWithKey.hpp"
 
 using namespace ssc;
 using namespace ssc::x509;

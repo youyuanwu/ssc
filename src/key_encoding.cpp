@@ -1,29 +1,10 @@
 import std;
 import ssc.crypto;
 import ssc.crypto.backend;
-
-#include "base64.hpp"
-#include "der_reader.hpp"
+import ssc.crypto.pem;
+import ssc.asn1;
 
 namespace ssc::crypto {
-
-result<void> detail::decode_base64(provider choice, std::string_view text, std::span<std::byte> output,
-    std::size_t size)
-{
-    // OpenSSL before 3.5 can write the last group's padding bytes.
-    if (output.size() < size + 2) {
-        return std::unexpected(error{ssc::errc::invalid_argument, "Base64 size"});
-    }
-    switch (choice) {
-#ifdef SSC_ENABLE_CNG
-    case provider::cng: return cng_decode_base64(text, output, size);
-#endif
-#ifdef SSC_ENABLE_OPENSSL
-    case provider::openssl: return openssl_decode_base64(text, output, size);
-#endif
-    default: return std::unexpected(error{ssc::errc::not_supported, "Base64 decoder"});
-    }
-}
 
 static constexpr std::size_t max_key_der = 16 * 1024;
 static constexpr int max_iterations = 1'000'000;

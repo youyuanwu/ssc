@@ -1,8 +1,10 @@
-#pragma once
+export module ssc.tests.identity;
+import std;
+import ssc.x509;
 
 // Substitute only the subject key in a public fixture. Its original issuer
 // signature is no longer valid; use this only for key association tests.
-static ssc::x509::certificate with_subject_spki(const ssc::provider_context& ctx,
+export ssc::x509::certificate with_subject_spki(const ssc::provider_context& ctx,
     const ssc::x509::certificate& fixture, ssc::byte_view new_spki)
 {
     auto der = fixture.export_der();
@@ -13,7 +15,7 @@ static ssc::x509::certificate with_subject_spki(const ssc::provider_context& ctx
     return ssc::x509::certificate_loader::load(ctx, der).value();
 }
 
-static ssc::x509::certificate with_subject_key(const ssc::provider_context& ctx,
+export ssc::x509::certificate with_subject_key(const ssc::provider_context& ctx,
     const ssc::x509::certificate& fixture, const ssc::crypto::private_key& key)
 {
     return with_subject_spki(ctx, fixture, key.public_key().value().export_subject_public_key_info());

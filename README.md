@@ -389,8 +389,9 @@ nor the checker is needed to build, install or consume SSC.
 ## Building the implementation
 
 SSC always builds with C++23 modules. Core, crypto and X.509 import `std`
-and their public APIs internally. Private modules handle random filling,
-DER parsing and the OpenSSL, CNG and Crypt32 backends. This requires
+and their public APIs internally. [Internal modules](docs/design/modules.md#private-implementation-units)
+own the shared key types, PEM and DER codecs, file access and provider
+contracts. Only public SSC headers are installed. Building SSC requires
 CMake 3.30+, Ninja and a C++23 toolchain with `import std;` support.
 Configuration fails if that support is missing. When using `add_subdirectory`,
 enable [standard module discovery](cmake/ImportStd.cmake) before the parent's

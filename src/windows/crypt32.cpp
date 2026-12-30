@@ -9,9 +9,7 @@ module;
 module ssc.x509.backend;
 import std;
 import ssc.x509.der;
-
-#include "store.hpp"
-#include "ncrypt_key.hpp"
+import ssc.crypto.backend;
 
 namespace ssc::x509::detail {
 
@@ -494,6 +492,8 @@ private:
     std::map<std::uint64_t, certificate> identities_;
     std::uint64_t next_order_ = 0;
 };
+
+void close_store::operator()(HCERTSTORE store) const noexcept { CertCloseStore(store, 0); }
 
 static result<store_ptr> open_memory(provider_context ctx)
 {

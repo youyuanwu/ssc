@@ -5,8 +5,7 @@ module;
 
 module ssc.x509.backend;
 import std;
-
-#include "signing.hpp"
+import ssc.crypto.backend;
 
 namespace ssc::x509::detail {
 
@@ -26,7 +25,7 @@ static result<bytes> encode_der(const T* value)
     return output;
 }
 
-extern "C++" result<bytes> openssl_subject(const subject_fields& fields)
+result<bytes> openssl_subject(const subject_fields& fields)
 {
     std::unique_ptr<X509_NAME, decltype(&X509_NAME_free)> name(X509_NAME_new(), X509_NAME_free);
     if (!name) return issuance_error("X509_NAME_new");
@@ -123,7 +122,7 @@ static result<void> add_extension(X509* cert, const request_extension& ext, bool
     return add(NID_subject_key_identifier, value.get());
 }
 
-extern "C++" result<bytes> openssl_self_sign(const issuance& request)
+result<bytes> openssl_self_sign(const issuance& request)
 {
     std::unique_ptr<X509, decltype(&X509_free)> cert(X509_new(), X509_free);
     auto cursor = reinterpret_cast<const unsigned char*>(request.subject.data());

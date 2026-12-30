@@ -60,17 +60,28 @@ target_link_libraries(ssc_x509 PUBLIC ssc::crypto)
 
 include(cmake/sscModules.cmake)
 ssc_add_modules("${CMAKE_CURRENT_SOURCE_DIR}/modules")
-target_sources(ssc_core PRIVATE FILE_SET CXX_MODULES
+
+# Share internal BMIs across components and white-box tests, not with consumers.
+foreach(component IN ITEMS core crypto x509)
+    add_library(ssc_${component}_internal OBJECT)
+    set_target_properties(ssc_${component}_internal PROPERTIES CXX_SCAN_FOR_MODULES ON CXX_MODULE_STD ON)
+    target_link_libraries(ssc_${component}_internal PUBLIC ssc_${component}_api)
+    target_link_libraries(ssc_${component} PRIVATE "$<BUILD_LOCAL_INTERFACE:ssc_${component}_internal>")
+endforeach()
+target_sources(ssc_core_internal PUBLIC FILE_SET CXX_MODULES
     BASE_DIRS src FILES src/random.cppm)
-target_sources(ssc_crypto PRIVATE FILE_SET CXX_MODULES
-    BASE_DIRS src FILES src/backend.cppm)
+target_sources(ssc_crypto_internal PUBLIC FILE_SET CXX_MODULES
+    BASE_DIRS src FILES src/backend.cppm src/key_types.cppm src/pem.cppm src/der_reader.cppm)
+target_sources(ssc_x509_internal PUBLIC FILE_SET CXX_MODULES
+    BASE_DIRS src FILES src/x509_backend.cppm)
+target_link_libraries(ssc_x509_internal PUBLIC ssc_crypto_internal)
 target_sources(ssc_x509 PRIVATE FILE_SET CXX_MODULES
-    BASE_DIRS src FILES src/x509_backend.cppm src/der.cppm)
+    BASE_DIRS src FILES src/der.cppm src/certificate_file.cppm)
 
 if(SSC_ENABLE_CNG)
     target_sources(ssc_crypto PRIVATE src/windows/cng.cpp src/windows/keys.cpp)
     target_sources(ssc_x509 PRIVATE src/windows/crypt32.cpp src/windows/issuance.cpp)
-    set_property(TARGET ssc_crypto ssc_x509 APPEND PROPERTY COMPILE_DEFINITIONS SSC_ENABLE_CNG)
+    set_property(TARGET ssc_crypto ssc_crypto_internal ssc_x509_internal APPEND PROPERTY COMPILE_DEFINITIONS SSC_ENABLE_CNG)
     target_link_libraries(ssc_crypto PRIVATE bcrypt crypt32 ncrypt)
     target_link_libraries(ssc_x509 PRIVATE crypt32)
 endif()
@@ -79,7 +90,8 @@ if(SSC_ENABLE_OPENSSL)
     include(cmake/CheckOpenSSL.cmake)
     target_sources(ssc_crypto PRIVATE src/openssl/evp.cpp src/openssl/keys.cpp)
     target_sources(ssc_x509 PRIVATE src/openssl/x509.cpp src/openssl/issuance.cpp)
-    set_property(TARGET ssc_crypto ssc_x509 APPEND PROPERTY COMPILE_DEFINITIONS SSC_ENABLE_OPENSSL)
+    set_property(TARGET ssc_crypto ssc_crypto_internal ssc_x509_internal APPEND PROPERTY COMPILE_DEFINITIONS SSC_ENABLE_OPENSSL)
+    target_link_libraries(ssc_crypto_internal PRIVATE OpenSSL::Crypto)
     target_link_libraries(ssc_crypto PRIVATE OpenSSL::Crypto)
     target_link_libraries(ssc_x509 PRIVATE OpenSSL::Crypto)
 endif()

@@ -1,8 +1,7 @@
 import std;
 import ssc.x509;
 import ssc.x509.backend;
-
-#include "certificate_file.hpp"
+import ssc.x509.file;
 
 namespace ssc::x509 {
 

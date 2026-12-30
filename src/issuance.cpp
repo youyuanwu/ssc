@@ -1,8 +1,7 @@
 import std;
 import ssc.x509;
 import ssc.x509.backend;
-
-#include "private_key.hpp"
+import ssc.crypto.keys;
 
 namespace ssc::x509 {
 

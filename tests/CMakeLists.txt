@@ -32,7 +32,7 @@ if(NOT TARGET Boost::ut_module)
 endif()
 
 add_executable(ssc_core_test Core.Test.cpp)
-target_link_libraries(ssc_core_test PRIVATE ssc::core_modules ${ssc_ut})
+target_link_libraries(ssc_core_test PRIVATE ssc::core_modules ssc_core_internal ${ssc_ut})
 add_test(NAME ssc.core COMMAND ssc_core_test)
 
 add_executable(ssc_crypto_test Crypto.Test.cpp)
@@ -41,16 +41,19 @@ target_compile_definitions(ssc_crypto_test PRIVATE
     TEST_CNG=$<BOOL:${SSC_ENABLE_CNG}> TEST_OPENSSL=$<BOOL:${SSC_ENABLE_OPENSSL}>)
 add_test(NAME ssc.crypto COMMAND ssc_crypto_test)
 
+add_library(ssc_test_identity OBJECT)
+target_sources(ssc_test_identity PUBLIC FILE_SET CXX_MODULES FILES CertificateWithKey.cppm)
+target_link_libraries(ssc_test_identity PUBLIC ssc::x509_modules)
+
 add_executable(ssc_x509_test X509.Test.cpp)
 add_executable(ssc_dotnet_probe EXCLUDE_FROM_ALL dotnet/Inspect.cpp)
-target_link_libraries(ssc_x509_test PRIVATE ssc::x509_modules ${ssc_ut})
+target_link_libraries(ssc_x509_test PRIVATE ssc_test_identity ${ssc_ut})
 target_link_libraries(ssc_dotnet_probe PRIVATE ssc::x509_modules)
 add_test(NAME ssc.x509 COMMAND ssc_x509_test WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 
 if(SSC_ENABLE_CNG)
     add_executable(ssc_windows_store_test WindowsStore.Test.cpp)
-    target_link_libraries(ssc_windows_store_test PRIVATE ssc::x509_modules ${ssc_ut} crypt32)
-    target_compile_definitions(ssc_windows_store_test PRIVATE SSC_ENABLE_CNG $<$<BOOL:${SSC_ENABLE_OPENSSL}>:SSC_ENABLE_OPENSSL>)
+    target_link_libraries(ssc_windows_store_test PRIVATE ssc_test_identity ssc_x509_internal ${ssc_ut} crypt32)
     add_test(NAME ssc.windows_store COMMAND ssc_windows_store_test WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 endif()
 

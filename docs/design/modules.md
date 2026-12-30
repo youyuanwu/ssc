@@ -87,19 +87,35 @@ flags must not change exported class layout or inline behavior.
 
 ## Private implementation units
 
-Each component owns a **private** `CXX_MODULES` file set:
+Keep SSC headers in `include/ssc/` for the public API. Internal declarations
+live directly in named module interfaces under `src/`; import them rather
+than textually including private headers. The public interfaces never
+re-export internal modules.
 
-| Target | Private module | Purpose |
+| Build target | Internal module | Purpose |
 | --- | --- | --- |
-| `ssc_core` | [`ssc.core.random`](../../src/random.cppm) | Random-fill loop shared with the failure-injection test |
-| `ssc_crypto` | [`ssc.crypto.backend`](../../src/backend.cppm) | Hash state and OpenSSL/CNG factories |
-| `ssc_x509` | [`ssc.x509.backend`](../../src/x509_backend.cppm) | OpenSSL/Crypt32 certificate, name, extension and PEM codecs |
+| `ssc_core_internal` | [`ssc.core.random`](../../src/random.cppm) | Random-fill loop shared with the failure-injection test |
+| `ssc_crypto_internal` | [`ssc.asn1`](../../src/der_reader.cppm) | Bounded DER reader shared by key and certificate decoding |
+| `ssc_crypto_internal` | [`ssc.crypto.keys`](../../src/key_types.cppm) | Public and private key implementations and signature profiles |
+| `ssc_crypto_internal` | [`ssc.crypto.backend`](../../src/backend.cppm) | Hash state, provider operations and native signing bridges |
+| `ssc_crypto_internal` | [`ssc.crypto.pem`](../../src/pem.cppm) | Base64 validation and provider-backed PEM encoding and decoding |
+| `ssc_x509_internal` | [`ssc.x509.backend`](../../src/x509_backend.cppm) | Certificate, extension, issuance and store contracts |
 | `ssc_x509` | [`ssc.x509.der`](../../src/der.cppm) | Bounded DER framing and structural checks |
+| `ssc_x509` | [`ssc.x509.file`](../../src/certificate_file.cppm) | Bounded binary reads and PEM file handling |
+
+The `*_internal` object libraries provide `PUBLIC FILE_SET CXX_MODULES`
+only to build-tree targets that need to import them. Their owning components
+archive the objects via private `BUILD_LOCAL_INTERFACE` links. X.509 can
+import crypto internals without archiving those objects again. Modules used
+by just one component stay in that component's `PRIVATE` file set. The
+shared [test fixture module](../../tests/CertificateWithKey.cppm) belongs
+only to the test build.
 
 The DER and provider `.cpp` files are named module implementation units.
-Put SDK headers in their global module fragments. The crypto backend uses
-`extern "C++"` for the hash state so its definition matches the public
-header's global forward declaration.
+Put SDK headers in global module fragments. Use `extern "C++"` when
+completing types forward-declared in public headers, such as the hash
+state and key implementations. Other internal declarations and their
+definitions belong to the named module.
 
 All three implementation targets enable `CXX_MODULE_STD` and import `std`.
 Neither the private interfaces nor the CMake standard-library target are

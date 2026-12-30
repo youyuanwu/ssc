@@ -1,11 +1,19 @@
 export module ssc.x509.der;
 import std;
 import ssc.x509;
+export import ssc.asn1;
 
-export extern "C++" {
-#include "der_reader.hpp"
+export namespace ssc::x509::der {
+
+inline std::unexpected<error> invalid(std::string_view operation)
+{
+    return std::unexpected(error{certificate_errc::invalid_encoding, operation});
 }
 
-export {
-#include "der.hpp"
+using asn1::octet;
+using asn1::element;
+using asn1::reader;
+
+result<void> check(byte_view input, certificate_limits limits);
+
 }

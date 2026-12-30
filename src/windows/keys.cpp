@@ -13,8 +13,6 @@ module;
 module ssc.crypto.backend;
 import std;
 
-#include "ncrypt_key.hpp"
-
 namespace ssc::crypto::detail {
 
 using bcrypt_key = std::unique_ptr<void, decltype(&BCryptDestroyKey)>;
@@ -480,7 +478,7 @@ struct ncrypt_private_key final : private_key_impl {
     bytes public_key_blob;
 };
 
-extern "C++" result<private_key> acquire_ncrypt_key(provider_context ctx, PCCERT_CONTEXT cert,
+result<private_key> acquire_ncrypt_key(provider_context ctx, PCCERT_CONTEXT cert,
     signature_scheme scheme, unsigned bits, byte_view spki)
 {
     const bool rsa = rsa_scheme(scheme);

@@ -9,7 +9,7 @@ OpenSSL so a Windows-native build does not acquire an OpenSSL dependency.
 
 ## Single public certificate
 
-Single-certificate and directory loads share a [bounded binary stream reader](../../src/certificate_file.hpp).
+Single-certificate and directory loads share a [bounded binary stream reader](../../src/certificate_file.cppm).
 It measures the opened `std::ifstream` before allocation and rejects short
 reads or extra bytes. Directory files use `secure_buffer` because a bundle
 may also contain private material. The single-certificate loader checks for

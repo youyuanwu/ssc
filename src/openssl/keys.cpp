@@ -9,8 +9,6 @@ module;
 module ssc.crypto.backend;
 import std;
 
-#include "signing.hpp"
-
 namespace ssc::crypto::detail {
 
 static std::unexpected<error> key_failure(std::string_view operation)
@@ -196,7 +194,7 @@ struct openssl_private_key final : private_key_impl {
     evp_key key;
 };
 
-extern "C++" result<void> sign_certificate(const private_key& signer, signature_scheme scheme, X509* certificate)
+result<void> sign_certificate(const private_key& signer, signature_scheme scheme, X509* certificate)
 {
     auto retained = private_key_impl::retain(signer);
     if (!retained || retained->context.selected_provider() != provider::openssl) {

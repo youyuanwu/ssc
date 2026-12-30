@@ -1,9 +1,7 @@
 import ssc.x509;
-
+import ssc.tests.identity;
 import std;
 import boost.ut;
-
-#include "CertificateWithKey.hpp"
 
 using namespace ssc;
 using namespace ssc::x509;

@@ -1,8 +1,11 @@
-#pragma once
-
+module;
 #include <cerrno>
 
-namespace ssc::x509::detail {
+export module ssc.x509.file;
+import std;
+import ssc.x509;
+
+export namespace ssc::x509::detail {
 
 inline byte_view pem_file_content(byte_view input)
 {

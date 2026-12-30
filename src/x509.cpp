@@ -2,11 +2,9 @@ import std;
 import ssc.x509;
 import ssc.x509.der;
 import ssc.x509.backend;
-
-#include "base64.hpp"
-#include "certificate_file.hpp"
-#include "private_key.hpp"
-#include "public_key.hpp"
+import ssc.x509.file;
+import ssc.crypto.keys;
+import ssc.crypto.pem;
 
 namespace ssc::x509 {
 

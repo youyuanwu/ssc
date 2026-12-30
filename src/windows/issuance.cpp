@@ -27,7 +27,7 @@ static CRYPT_DATA_BLOB blob(byte_view data)
     return {static_cast<DWORD>(data.size()), reinterpret_cast<BYTE*>(const_cast<std::byte*>(data.data()))};
 }
 
-extern "C++" result<bytes> windows_subject(const subject_fields& fields)
+result<bytes> windows_subject(const subject_fields& fields)
 {
     std::vector<std::wstring> values(fields.size());
     std::vector<CERT_RDN_ATTR> attributes(fields.size());
@@ -98,7 +98,7 @@ static FILETIME file_time(std::chrono::sys_seconds time)
     return {static_cast<DWORD>(ticks), static_cast<DWORD>(ticks >> 32)};
 }
 
-extern "C++" result<bytes> windows_self_sign(const issuance& request)
+result<bytes> windows_self_sign(const issuance& request)
 {
     auto key = request.signer.public_key();
     if (!key) return std::unexpected(key.error());

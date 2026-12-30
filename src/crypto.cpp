@@ -1,8 +1,7 @@
 import std;
 import ssc.crypto;
 import ssc.crypto.backend;
-
-#include "public_key.hpp"
+import ssc.crypto.pem;
 
 namespace ssc {
 

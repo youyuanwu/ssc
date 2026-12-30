@@ -1,9 +1,11 @@
-#pragma once
+export module ssc.crypto.keys;
+import std;
+import ssc.crypto;
 
-namespace ssc::crypto::detail {
+export namespace ssc::crypto::detail {
 
-struct private_key_impl;
-using key_ptr = std::shared_ptr<const private_key_impl>;
+inline constexpr char rsa_oid[] = "1.2.840.113549.1.1.1";
+inline constexpr char ec_oid[] = "1.2.840.10045.2.1";
 
 inline bool rsa_scheme(signature_scheme scheme)
 {
@@ -14,6 +16,28 @@ inline bool valid_scheme(signature_scheme scheme)
 {
     return rsa_scheme(scheme) || scheme == signature_scheme::ecdsa_p256_sha256;
 }
+
+// These types complete forward declarations in the public header's global module.
+extern "C++" {
+
+struct public_key_impl {
+    public_key_impl(provider_context ctx, std::string oid, byte_view spki)
+        : context(ctx), algorithm(std::move(oid)), spki(spki) {}
+    virtual ~public_key_impl() = default;
+    virtual result<unsigned> key_size() const = 0;
+
+    static public_key wrap(std::shared_ptr<const public_key_impl> impl)
+    {
+        return public_key(std::move(impl));
+    }
+
+    provider_context context;
+    std::string algorithm;
+    byte_view spki; // Backed by the native owner retained by the derived class.
+};
+
+struct private_key_impl;
+using key_ptr = std::shared_ptr<const private_key_impl>;
 
 struct private_key_impl {
     private_key_impl(provider_context ctx, signature_scheme scheme, unsigned bits, key_export_policy policy)
@@ -40,5 +64,7 @@ struct private_key_impl {
     unsigned bits;
     key_export_policy policy;
 };
+
+}
 
 }

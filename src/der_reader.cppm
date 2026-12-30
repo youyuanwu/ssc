@@ -1,6 +1,8 @@
-#pragma once
+export module ssc.asn1;
+import std;
+import ssc.core;
 
-namespace ssc::asn1 {
+export namespace ssc::asn1 {
 
 inline unsigned octet(std::byte value) { return std::to_integer<unsigned>(value); }
 
