@@ -72,6 +72,17 @@ static bytes contents(const ASN1_STRING* value)
     return copy_bytes(ASN1_STRING_get0_data(value), ASN1_STRING_length(value));
 }
 
+static result<std::string> utf8(const ASN1_STRING* value)
+{
+    unsigned char* text = nullptr;
+    int size = ASN1_STRING_to_UTF8(&text, value);
+    if (size < 0) return failure("ASN1_STRING_to_UTF8");
+    auto release = [](unsigned char* p) { OPENSSL_free(p); };
+    std::unique_ptr<unsigned char, decltype(release)> owner(text, release);
+    if (!size) return std::string{};
+    return std::string(reinterpret_cast<const char*>(text), size);
+}
+
 static result<distinguished_name> read_name(const X509_NAME* name)
 {
     const unsigned char* encoded = nullptr;
@@ -87,7 +98,24 @@ static result<distinguished_name> read_name(const X509_NAME* name)
         }
         auto id = oid(X509_NAME_ENTRY_get_object(entry));
         if (!id) return std::unexpected(id.error());
-        rdns.back().emplace_back().oid = std::move(*id);
+        auto& attr = rdns.back().emplace_back();
+        attr.oid = std::move(*id);
+        auto value = X509_NAME_ENTRY_get_data(entry);
+        switch (ASN1_STRING_type(value)) {
+        case V_ASN1_UTF8STRING:
+        case V_ASN1_PRINTABLESTRING:
+        case V_ASN1_IA5STRING:
+        case V_ASN1_T61STRING:
+        case V_ASN1_BMPSTRING:
+        case V_ASN1_UNIVERSALSTRING:
+        case V_ASN1_NUMERICSTRING:
+        case V_ASN1_VISIBLESTRING: {
+            auto text = utf8(value);
+            if (!text) return std::unexpected(text.error());
+            attr.text = std::move(*text);
+            break;
+        }
+        }
     }
     return certificate_impl::make_name(std::as_bytes(std::span(encoded, length)), std::move(rdns));
 }
@@ -114,11 +142,47 @@ struct openssl_certificate final : certificate_impl {
         : certificate_impl(ctx, limits, openssl_backend), cert_(std::move(cert)), der_(std::move(der)) {}
 
     byte_view encoded() const noexcept override { return der_; }
+    unsigned version() const noexcept override { return static_cast<unsigned>(X509_get_version(cert_.get()) + 1); }
+    result<std::string> signature_algorithm() const override
+    {
+        const ASN1_OBJECT* id = nullptr;
+        X509_ALGOR_get0(&id, nullptr, nullptr, X509_get0_tbs_sigalg(cert_.get()));
+        return oid(id);
+    }
     result<distinguished_name> subject() const override { return read_name(X509_get_subject_name(cert_.get())); }
     result<distinguished_name> issuer() const override { return read_name(X509_get_issuer_name(cert_.get())); }
+    result<std::string> attribute(const char* id, bool for_issuer) const override
+    {
+        auto name = for_issuer ? X509_get_issuer_name(cert_.get()) : X509_get_subject_name(cert_.get());
+        int nid = OBJ_txt2nid(id);
+        if (nid == NID_undef) return failure("OBJ_txt2nid", errc::provider_failure);
+        int index = -1;
+        for (;;) {
+            int next = X509_NAME_get_index_by_NID(name, nid, index);
+            if (next == -1) break;
+            if (next < 0) return failure("X509_NAME_get_index_by_NID");
+            index = next;
+        }
+        if (index == -1) return std::string{};
+        return utf8(X509_NAME_ENTRY_get_data(X509_NAME_get_entry(name, index)));
+    }
     result<bytes> serial_number() const override { return contents(X509_get0_serialNumber(cert_.get())); }
     result<std::chrono::sys_seconds> not_before() const override { return read_time(X509_get0_notBefore(cert_.get())); }
     result<std::chrono::sys_seconds> not_after() const override { return read_time(X509_get0_notAfter(cert_.get())); }
+
+    result<std::optional<extension>> find_extension(const std::string& id) const override
+    {
+        std::unique_ptr<ASN1_OBJECT, decltype(&ASN1_OBJECT_free)> object(
+            OBJ_txt2obj(id.c_str(), 1), ASN1_OBJECT_free);
+        if (!object) return failure("OBJ_txt2obj");
+        int index = X509_get_ext_by_OBJ(cert_.get(), object.get(), -1);
+        if (index == -1) return std::optional<extension>{};
+        if (X509_get_ext_by_OBJ(cert_.get(), object.get(), index) != -1) {
+            return std::unexpected(error{errc::invalid_data, "duplicate extension"});
+        }
+        auto ext = X509_get_ext(cert_.get(), index);
+        return extension{id, X509_EXTENSION_get_critical(ext) != 0, contents(X509_EXTENSION_get_data(ext))};
+    }
 
     result<std::vector<extension>> extensions() const override
     {
@@ -140,7 +204,8 @@ private:
     bytes der_;
 };
 
-static result<certificate_ptr> load_openssl(provider_context ctx, certificate_limits limits, bytes&& der)
+static result<certificate_ptr> load_openssl(provider_context ctx, certificate_limits limits,
+    byte_view der, bytes* storage)
 {
     auto cert = decode<d2i_X509, X509_free>(der);
     if (!cert) return failure("d2i_X509");
@@ -159,14 +224,15 @@ static result<certificate_ptr> load_openssl(provider_context ctx, certificate_li
     if (!ASN1_TIME_check(X509_get0_notBefore(x)) || !ASN1_TIME_check(X509_get0_notAfter(x))) {
         return std::unexpected(error{errc::invalid_data, "certificate validity"});
     }
-    return std::make_shared<openssl_certificate>(ctx, limits, std::move(cert), std::move(der));
+    return std::make_shared<openssl_certificate>(ctx, limits, std::move(cert),
+        storage ? std::move(*storage) : bytes(der.begin(), der.end()));
 }
 
 static result<void> constraints(byte_view input, basic_constraints& value)
 {
     auto bc = decode<d2i_BASIC_CONSTRAINTS, BASIC_CONSTRAINTS_free>(input);
     if (!bc) return failure("d2i_BASIC_CONSTRAINTS");
-    value.ca = bc->ca != 0;
+    value.certificate_authority = bc->ca != 0;
     if (bc->pathlen) {
         std::uint64_t length;
         if (ASN1_INTEGER_get_uint64(&length, bc->pathlen) != 1) return failure("ASN1_INTEGER_get_uint64");
@@ -182,8 +248,30 @@ static result<void> usage(byte_view input, key_usage& value)
 {
     auto bits = decode<d2i_ASN1_BIT_STRING, ASN1_BIT_STRING_free>(input);
     if (!bits) return failure("d2i_ASN1_BIT_STRING");
-    auto bit = [&](int i) { return ASN1_BIT_STRING_get_bit(bits.get(), i) != 0; };
-    value = {bit(0), bit(1), bit(2), bit(3), bit(4), bit(5), bit(6), bit(7), bit(8)};
+    return read_usage(ASN1_STRING_get0_data(bits.get()), ASN1_STRING_length(bits.get()), value);
+}
+
+static result<void> subject_id(byte_view input, subject_key_identifier& value)
+{
+    auto id = decode<d2i_ASN1_OCTET_STRING, ASN1_OCTET_STRING_free>(input);
+    if (!id) return failure("d2i_ASN1_OCTET_STRING");
+    value.key_identifier = contents(id.get());
+    return {};
+}
+
+static result<void> authority_id(byte_view input, authority_key_identifier& value)
+{
+    auto id = decode<d2i_AUTHORITY_KEYID, AUTHORITY_KEYID_free>(input);
+    if (!id) return failure("d2i_AUTHORITY_KEYID");
+    if (id->keyid) value.key_identifier = contents(id->keyid);
+    if (id->issuer && sk_GENERAL_NAME_num(id->issuer) == 1) {
+        auto entry = sk_GENERAL_NAME_value(id->issuer, 0);
+        if (entry->type == GEN_DIRNAME) {
+            auto name = read_name(entry->d.directoryName);
+            if (!name) return std::unexpected(name.error());
+            value.named_issuer = std::move(*name);
+        }
+    }
     return {};
 }
 
@@ -242,6 +330,6 @@ static result<void> alt_names(byte_view input, subject_alternative_name& value)
 }
 
 const backend openssl_backend{decode_base64, encode_pem, load_openssl, decode_name,
-    constraints, usage, purposes, alt_names};
+    constraints, usage, purposes, alt_names, subject_id, authority_id};
 
 }

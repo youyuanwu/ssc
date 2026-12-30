@@ -64,16 +64,37 @@ static auto decode_object(LPCSTR type, byte_view input)
     return std::unique_ptr<T, decltype(&LocalFree)>(data, LocalFree);
 }
 
+static result<std::string> utf8(std::wstring_view value)
+{
+    if (value.empty()) return std::string{};
+    int length = static_cast<int>(value.size());
+    int size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value.data(), length, nullptr, 0, nullptr, nullptr);
+    if (!size) return win_error("WideCharToMultiByte");
+    std::string text(size, '\0');
+    if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value.data(), length, text.data(), size, nullptr, nullptr)) {
+        return win_error("WideCharToMultiByte");
+    }
+    return text;
+}
+
 static result<distinguished_name> decode_name(byte_view input)
 {
-    auto name = decode_object<CERT_NAME_INFO>(X509_NAME, input);
-    if (!name) return win_error("CryptDecodeObjectEx(X509_NAME)");
+    auto name = decode_object<CERT_NAME_INFO>(X509_UNICODE_NAME, input);
+    if (!name) return win_error("CryptDecodeObjectEx(X509_UNICODE_NAME)");
     std::vector<relative_distinguished_name> rdns;
     for (DWORD i = 0; i < name->cRDN; ++i) {
         const auto& set = name->rgRDN[i];
         auto& rdn = rdns.emplace_back();
         for (DWORD j = 0; j < set.cRDNAttr; ++j) {
-            rdn.emplace_back().oid = set.rgRDNAttr[j].pszObjId;
+            const auto& field = set.rgRDNAttr[j];
+            auto& attr = rdn.emplace_back();
+            attr.oid = field.pszObjId;
+            if (IS_CERT_RDN_CHAR_STRING(field.dwValueType)) {
+                auto text = utf8({reinterpret_cast<const wchar_t*>(field.Value.pbData),
+                    field.Value.cbData / sizeof(wchar_t)});
+                if (!text) return std::unexpected(text.error());
+                attr.text = std::move(*text);
+            }
         }
     }
     return certificate_impl::make_name(input, std::move(rdns));
@@ -96,6 +117,12 @@ struct windows_certificate final : certificate_impl {
         return std::as_bytes(std::span(cert_->pbCertEncoded, cert_->cbCertEncoded));
     }
 
+    unsigned version() const noexcept override { return cert_->pCertInfo->dwVersion + 1; }
+    result<std::string> signature_algorithm() const override
+    {
+        return std::string(cert_->pCertInfo->SignatureAlgorithm.pszObjId);
+    }
+
     result<distinguished_name> subject() const override
     {
         const auto& name = cert_->pCertInfo->Subject;
@@ -106,6 +133,21 @@ struct windows_certificate final : certificate_impl {
     {
         const auto& name = cert_->pCertInfo->Issuer;
         return decode_name(std::as_bytes(std::span(name.pbData, name.cbData)));
+    }
+
+    result<std::string> attribute(const char* oid, bool for_issuer) const override
+    {
+        // Request the DN attribute only; SSC has already checked alternative names.
+        auto read = [&](wchar_t* buffer, DWORD count) {
+            return CertGetNameStringW(cert_.get(), CERT_NAME_ATTR_TYPE,
+                for_issuer ? CERT_NAME_ISSUER_FLAG : 0, const_cast<char*>(oid), buffer, count);
+        };
+        DWORD size = read(nullptr, 0);
+        if (!size) return win_error("CertGetNameStringW");
+        std::wstring text(size, L'\0');
+        if (read(text.data(), size) != size) return win_error("CertGetNameStringW");
+        text.pop_back();
+        return utf8(text);
     }
 
     result<bytes> serial_number() const override
@@ -119,6 +161,18 @@ struct windows_certificate final : certificate_impl {
 
     result<std::chrono::sys_seconds> not_before() const override { return from_file_time(cert_->pCertInfo->NotBefore); }
     result<std::chrono::sys_seconds> not_after() const override { return from_file_time(cert_->pCertInfo->NotAfter); }
+
+    result<std::optional<extension>> find_extension(const std::string& id) const override
+    {
+        const auto& info = *cert_->pCertInfo;
+        auto ext = CertFindExtension(id.c_str(), info.cExtension, info.rgExtension);
+        if (!ext) return std::optional<extension>{};
+        auto remaining = info.cExtension - static_cast<DWORD>(ext - info.rgExtension) - 1;
+        if (remaining && CertFindExtension(id.c_str(), remaining, ext + 1)) {
+            return der::invalid("duplicate extension");
+        }
+        return extension{id, ext->fCritical != FALSE, copy_bytes(ext->Value.pbData, ext->Value.cbData)};
+    }
 
     result<std::vector<extension>> extensions() const override
     {
@@ -136,7 +190,8 @@ private:
     owner cert_;
 };
 
-static result<certificate_ptr> load_crypt32(provider_context ctx, certificate_limits limits, bytes&& input)
+static result<certificate_ptr> load_crypt32(provider_context ctx, certificate_limits limits,
+    byte_view input, bytes*)
 {
     windows_certificate::owner cert(CertCreateCertificateContext(X509_ASN_ENCODING,
         reinterpret_cast<const BYTE*>(input.data()), static_cast<DWORD>(input.size())), CertFreeCertificateContext);
@@ -155,7 +210,7 @@ static result<void> constraints(byte_view input, basic_constraints& value)
 {
     auto bc = decode_object<CERT_BASIC_CONSTRAINTS2_INFO>(X509_BASIC_CONSTRAINTS2, input);
     if (!bc) return win_error("CryptDecodeObjectEx(X509_BASIC_CONSTRAINTS2)");
-    value.ca = bc->fCA != FALSE;
+    value.certificate_authority = bc->fCA != FALSE;
     if (bc->fPathLenConstraint) value.path_length = bc->dwPathLenConstraint;
     return {};
 }
@@ -164,17 +219,29 @@ static result<void> usage(byte_view input, key_usage& value)
 {
     auto bits = decode_object<CRYPT_BIT_BLOB>(X509_KEY_USAGE, input);
     if (!bits) return win_error("CryptDecodeObjectEx(X509_KEY_USAGE)");
-    if (bits->cbData != 1 && bits->cbData != 2) return der::invalid("key usage");
-    auto first = bits->pbData[0];
-    value.digital_signature = first & CERT_DIGITAL_SIGNATURE_KEY_USAGE;
-    value.content_commitment = first & CERT_NON_REPUDIATION_KEY_USAGE;
-    value.key_encipherment = first & CERT_KEY_ENCIPHERMENT_KEY_USAGE;
-    value.data_encipherment = first & CERT_DATA_ENCIPHERMENT_KEY_USAGE;
-    value.key_agreement = first & CERT_KEY_AGREEMENT_KEY_USAGE;
-    value.key_cert_sign = first & CERT_KEY_CERT_SIGN_KEY_USAGE;
-    value.crl_sign = first & CERT_CRL_SIGN_KEY_USAGE;
-    value.encipher_only = first & CERT_ENCIPHER_ONLY_KEY_USAGE;
-    value.decipher_only = bits->cbData == 2 && (bits->pbData[1] & CERT_DECIPHER_ONLY_KEY_USAGE);
+    return read_usage(bits->pbData, bits->cbData, value);
+}
+
+static result<void> subject_id(byte_view input, subject_key_identifier& value)
+{
+    auto id = decode_object<CRYPT_DATA_BLOB>(X509_OCTET_STRING, input);
+    if (!id) return win_error("CryptDecodeObjectEx(X509_OCTET_STRING)");
+    value.key_identifier = copy_bytes(id->pbData, id->cbData);
+    return {};
+}
+
+static result<void> authority_id(byte_view input, authority_key_identifier& value)
+{
+    auto id = decode_object<CERT_AUTHORITY_KEY_ID2_INFO>(X509_AUTHORITY_KEY_ID2, input);
+    if (!id) return win_error("CryptDecodeObjectEx(X509_AUTHORITY_KEY_ID2)");
+    if (id->KeyId.cbData) value.key_identifier = copy_bytes(id->KeyId.pbData, id->KeyId.cbData);
+    const auto& issuer = id->AuthorityCertIssuer;
+    if (issuer.cAltEntry == 1 && issuer.rgAltEntry[0].dwAltNameChoice == CERT_ALT_NAME_DIRECTORY_NAME) {
+        const auto& blob = issuer.rgAltEntry[0].DirectoryName;
+        auto name = decode_name(std::as_bytes(std::span(blob.pbData, blob.cbData)));
+        if (!name) return std::unexpected(name.error());
+        value.named_issuer = std::move(*name);
+    }
     return {};
 }
 
@@ -230,6 +297,6 @@ static result<void> alt_names(byte_view input, subject_alternative_name& value)
 }
 
 const backend crypt32_backend{decode_base64, encode_pem, load_crypt32, decode_name,
-    constraints, usage, purposes, alt_names};
+    constraints, usage, purposes, alt_names, subject_id, authority_id};
 
 }

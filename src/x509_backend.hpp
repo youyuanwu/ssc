@@ -17,12 +17,16 @@ struct certificate_impl {
     virtual ~certificate_impl() = default;
 
     virtual byte_view encoded() const noexcept = 0;
+    virtual unsigned version() const noexcept = 0;
+    virtual result<std::string> signature_algorithm() const = 0;
     virtual result<distinguished_name> subject() const = 0;
     virtual result<distinguished_name> issuer() const = 0;
+    virtual result<std::string> attribute(const char* oid, bool for_issuer) const = 0;
     virtual result<bytes> serial_number() const = 0;
     virtual result<std::chrono::sys_seconds> not_before() const = 0;
     virtual result<std::chrono::sys_seconds> not_after() const = 0;
     virtual result<std::vector<extension>> extensions() const = 0;
+    virtual result<std::optional<extension>> find_extension(const std::string& oid) const = 0;
 
     static result<distinguished_name> make_name(byte_view encoded, std::vector<relative_distinguished_name> rdns);
 
@@ -36,12 +40,14 @@ using certificate_ptr = std::shared_ptr<const certificate_impl>;
 struct backend {
     result<bytes> (*decode_base64)(std::string_view, std::size_t);
     result<std::string> (*encode_pem)(byte_view);
-    result<certificate_ptr> (*load)(provider_context, certificate_limits, bytes&&);
+    result<certificate_ptr> (*load)(provider_context, certificate_limits, byte_view, bytes*);
     result<distinguished_name> (*name)(byte_view);
     result<void> (*constraints)(byte_view, basic_constraints&);
     result<void> (*usage)(byte_view, key_usage&);
     result<void> (*purposes)(byte_view, enhanced_key_usage&);
     result<void> (*alt_names)(byte_view, subject_alternative_name&);
+    result<void> (*subject_id)(byte_view, subject_key_identifier&);
+    result<void> (*authority_id)(byte_view, authority_key_identifier&);
 };
 
 }
@@ -64,6 +70,13 @@ inline bytes copy_bytes(const unsigned char* data, std::size_t count)
 {
     auto view = std::as_bytes(std::span(data, count));
     return bytes(view.begin(), view.end());
+}
+
+inline result<void> read_usage(const unsigned char* data, std::size_t size, key_usage& value)
+{
+    if (size != 1 && size != 2) return std::unexpected(error{errc::invalid_data, "key usage"});
+    value.flags = static_cast<key_usage_flags>(data[0] | (size == 2 ? data[1] << 8 : 0));
+    return {};
 }
 
 }

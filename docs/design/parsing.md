@@ -21,8 +21,10 @@ PEM input and fingerprints always cover the exact input DER.
 
 SSC checks the Base64 alphabet, padding placement and unused bits without
 re-encoding the input. Only `export_pem()` invokes the native PEM encoder.
-Crypt32 retains the input DER in its certificate context; the OpenSSL
-implementation keeps the original bytes alongside its `X509` handle.
+Crypt32 receives the bounded input span directly and retains its own copy
+in the certificate context. OpenSSL keeps the original bytes alongside its
+`X509` handle, taking ownership of file or PEM buffers and copying borrowed
+DER only after decoding succeeds.
 Names and extensions are read only on request. Native name decoders supply
 the RDN groups and OIDs; SSC preserves the corresponding encoded attribute
 values directly instead of re-encoding them. Typed extension access uses the

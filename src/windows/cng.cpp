@@ -14,6 +14,10 @@ module;
 #include <windows.h>
 #include <bcrypt.h>
 
+#if NTDDI_VERSION < NTDDI_WINTHRESHOLD
+#error SSC CNG requires a Windows 10 or Windows Server 2016 target or newer
+#endif
+
 #ifdef SSC_BUILD_MODULES
 module ssc.crypto.backend;
 import std;
@@ -33,15 +37,28 @@ static PUCHAR input_pointer(byte_view input)
     return reinterpret_cast<PUCHAR>(const_cast<std::byte*>(input.data()));
 }
 
+struct algorithm_info {
+    BCRYPT_ALG_HANDLE handle;
+    ULONG size;
+};
+
+static result<algorithm_info> digest_type(hash_algorithm algorithm)
+{
+    switch (algorithm) {
+    case hash_algorithm::sha256: return algorithm_info{BCRYPT_SHA256_ALG_HANDLE, 32};
+    case hash_algorithm::sha384: return algorithm_info{BCRYPT_SHA384_ALG_HANDLE, 48};
+    case hash_algorithm::sha512: return algorithm_info{BCRYPT_SHA512_ALG_HANDLE, 64};
+    default: return std::unexpected(error{errc::invalid_argument, "CNG hash algorithm"});
+    }
+}
+
 struct cng_hash final : hash_state {
-    BCRYPT_ALG_HANDLE algorithm = nullptr;
     BCRYPT_HASH_HANDLE handle = nullptr;
     ULONG digest_size = 0;
 
     ~cng_hash() override
     {
         if (handle) BCryptDestroyHash(handle);
-        if (algorithm) BCryptCloseAlgorithmProvider(algorithm, 0);
     }
 
     result<void> update(byte_view input) override
@@ -55,7 +72,7 @@ struct cng_hash final : hash_state {
         return {};
     }
 
-    result<bytes> finish() override
+    result<bytes> finish(bool) override
     {
         bytes output(digest_size);
         auto status = BCryptFinishHash(handle, reinterpret_cast<PUCHAR>(output.data()), digest_size, 0);
@@ -64,38 +81,55 @@ struct cng_hash final : hash_state {
     }
 };
 
-static result<state_ptr> create_hash(hash_algorithm algorithm, ULONG flags, byte_view key)
+static result<state_ptr> create_hash(algorithm_info algorithm, byte_view key)
 {
     if (key.size() > std::numeric_limits<ULONG>::max()) {
         return std::unexpected(error{errc::limit_exceeded, "BCryptCreateHash"});
     }
     auto state = std::make_unique<cng_hash>();
-    LPCWSTR name;
-    switch (algorithm) {
-    case hash_algorithm::sha256: name = BCRYPT_SHA256_ALGORITHM; state->digest_size = 32; break;
-    case hash_algorithm::sha384: name = BCRYPT_SHA384_ALGORITHM; state->digest_size = 48; break;
-    case hash_algorithm::sha512: name = BCRYPT_SHA512_ALGORITHM; state->digest_size = 64; break;
-    default: return std::unexpected(error{errc::invalid_argument, "hasher::create"});
-    }
-    auto status = BCryptOpenAlgorithmProvider(&state->algorithm, name, nullptr, flags);
-    if (!BCRYPT_SUCCESS(status)) return failure("BCryptOpenAlgorithmProvider", status);
-    status = BCryptCreateHash(state->algorithm, &state->handle, nullptr, 0,
-        input_pointer(key), static_cast<ULONG>(key.size()), 0);
+    state->digest_size = algorithm.size;
+    auto status = BCryptCreateHash(algorithm.handle, &state->handle, nullptr, 0,
+        input_pointer(key), static_cast<ULONG>(key.size()), BCRYPT_HASH_REUSABLE_FLAG);
     if (!BCRYPT_SUCCESS(status)) return failure("BCryptCreateHash", status);
     return state;
 }
 
 result<state_ptr> make_cng_hash(hash_algorithm algorithm)
 {
-    return create_hash(algorithm, 0, {});
+    auto info = digest_type(algorithm);
+    if (!info) return std::unexpected(info.error());
+    return create_hash(*info, {});
+}
+
+static result<bytes> one_shot(algorithm_info algorithm, byte_view key, byte_view input)
+{
+    if (input.size() > std::numeric_limits<ULONG>::max()) {
+        auto state = create_hash(algorithm, key);
+        if (!state) return std::unexpected(state.error());
+        if (auto status = (*state)->update(input); !status) return std::unexpected(status.error());
+        return (*state)->finish(false);
+    }
+    if (key.size() > std::numeric_limits<ULONG>::max()) {
+        return std::unexpected(error{errc::limit_exceeded, "BCryptHash"});
+    }
+    bytes output(algorithm.size);
+    auto status = BCryptHash(algorithm.handle, input_pointer(key), static_cast<ULONG>(key.size()),
+        input_pointer(input), static_cast<ULONG>(input.size()),
+        reinterpret_cast<PUCHAR>(output.data()), algorithm.size);
+    if (!BCRYPT_SUCCESS(status)) return failure("BCryptHash", status);
+    return output;
+}
+
+result<bytes> cng_digest(hash_algorithm algorithm, byte_view input)
+{
+    auto info = digest_type(algorithm);
+    if (!info) return std::unexpected(info.error());
+    return one_shot(*info, {}, input);
 }
 
 result<bytes> cng_hmac_sha256(byte_view key, byte_view input)
 {
-    auto state = create_hash(hash_algorithm::sha256, BCRYPT_ALG_HANDLE_HMAC_FLAG, key);
-    if (!state) return std::unexpected(state.error());
-    if (auto status = (*state)->update(input); !status) return std::unexpected(status.error());
-    return (*state)->finish();
+    return one_shot({BCRYPT_HMAC_SHA256_ALG_HANDLE, 32}, key, input);
 }
 
 }

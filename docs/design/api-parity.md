@@ -24,7 +24,8 @@ passing tests and the tested providers. Split a row if provider support differs.
 | `ExportCertificatePems`, `ExportPkcs7Pem` | Bundle exchange | [Public collection codecs](encoding.md) | Planned |
 | `X509Store`, `StoreName`, `StoreLocation`, `OpenFlags` | `CertStore`, `InstallCertificate`, `UninstallCertificate` | [Memory, named Windows and directory stores](stores.md) | Planned |
 | `X509Certificate2Collection.Find`, `FindByThumbprint` | `X509FindValue`, `Thumbprint`, `X509FindSubjectAltName` | [Typed filters and algorithm-aware fingerprints](identity.md) | Planned |
-| `X500DistinguishedName`, `X509Extension` | Subject and SAN handling | [Structured names, raw extensions, SAN, KU, EKU, basic constraints](extensions.md) | Supported: [OpenSSL and Windows Crypt32](../../tests/X509.Test.cpp) |
+| `X500DistinguishedName`, `X509Extension` | Subject and SAN handling | [Structured names, raw OID lookup, SAN, KU, EKU, SKI, AKI, basic constraints](extensions.md) | Supported: [OpenSSL and Windows Crypt32](../../tests/X509.Test.cpp) |
+| `GetNameInfo`, `SerialNumberBytes`, `GetCertHashString` | Display and certificate identifiers | [Simple, DNS, email and URL names, padded serials, explicit SHA-2 hex](x509.md) | Supported: [Windows .NET comparison](interop.md) |
 | `X500DistinguishedNameBuilder`, `SubjectAlternativeNameBuilder` | Certificate issuance | [Name and extension construction](extensions.md) | Planned |
 | `CertificateRequest.CreateSelfSigned` | `CertificateManager`, `CreateSelfSignedCertificate` | [Explicit self-signed profiles](issuance.md) | Planned |
 | `CertificateRequest.Create`, `LoadSigningRequest` | Test chains and renewals | [CSR verification and issuer signing](issuance.md) | Planned |

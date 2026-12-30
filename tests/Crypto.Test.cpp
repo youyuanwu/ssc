@@ -77,6 +77,28 @@ int main()
         }
     };
 
+    "finish_and_reset_reuses_the_selected_algorithm"_test = [] {
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = provider_context::create(choice).value();
+            for (auto algorithm : {hash_algorithm::sha256, hash_algorithm::sha384, hash_algorithm::sha512}) {
+                auto stream = hasher::create(ctx, algorithm).value();
+                for (std::string_view message : {"abc", "", "", "different"}) {
+                    auto input = as_bytes(message);
+                    expect(stream.update(input.first(input.size() / 2)).has_value());
+                    expect(stream.update(input.subspan(input.size() / 2)).has_value());
+                    auto value = stream.finish_and_reset();
+                    auto expected = hash(ctx, algorithm, input);
+                    expect(value && expected && *value == *expected);
+                }
+                auto final = stream.finish();
+                expect(final && *final == hash(ctx, algorithm, {}).value());
+                auto consumed = stream.finish_and_reset();
+                expect(!consumed && consumed.error().code == errc::invalid_state);
+            }
+        }
+    };
+
     "streaming_hash_is_single_use"_test = [] {
         using namespace std::string_view_literals;
         const auto input = as_bytes("a\0bc"sv);

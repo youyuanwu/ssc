@@ -39,9 +39,10 @@ before invoking the two-input loader.
 Use complete-consumption DER decoding for single DER objects. Bound nesting
 and allocation before processing lengths. A general ASN.1 toolkit is deferred.
 
-Expose serial numbers as unsigned big-endian bytes, preserving original DER
-separately. Account for INTEGER sign padding and provider-specific byte order
-at the boundary. Keep text conversion outside binary CMS operations.
+Expose serial numbers in big-endian order, with the original DER INTEGER
+sign padding in `serial_number_bytes()` and `serial_number()` (hex). Use
+`normalized_serial_number()` for unsigned magnitude comparisons. Never
+truncate to a machine integer. Keep text conversion outside binary CMS operations.
 
 ## PFX limits and selection
 

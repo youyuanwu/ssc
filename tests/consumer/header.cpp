@@ -16,5 +16,5 @@ bool mixed_round_trip()
     if (!extensions) return false;
     auto san = extensions->get<ssc::x509::subject_alternative_name>();
     return result && expected && *result == *expected && san && *san &&
-        (*san)->dns_names.size() == 1 && (*san)->dns_names.front() == "example.test";
+        (*san)->value.dns_names.size() == 1 && (*san)->value.dns_names.front() == "example.test";
 }

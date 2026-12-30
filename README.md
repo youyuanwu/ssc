@@ -7,7 +7,7 @@ headers. Available components:
 | --- | --- | --- |
 | `ssc.core` | `<ssc/core.hpp>` | Results and errors, move-only secret storage, erasure, fixed-time comparison and OS random bytes |
 | `ssc.crypto` | `<ssc/crypto.hpp>` | Provider selection, one-shot and incremental SHA-256/384/512, HMAC-SHA-256 |
-| `ssc.x509` | `<ssc/x509.hpp>` | Single public DER/PEM certificates, structured names, validity, serials, SHA-2 fingerprints, raw and typed extensions |
+| `ssc.x509` | `<ssc/x509.hpp>` | Public DER/PEM certificates, display and structured names, validity, serials, version, signature OID, SHA-2 fingerprints, raw and typed extensions |
 
 Certificate stores, private keys, chain validation, CMS and TLS are
 [planned](docs/design/README.md), not implemented yet.
@@ -26,23 +26,30 @@ int main()
     if (!cert) return 1;
     auto fingerprint = cert->fingerprint(ssc::crypto::hash_algorithm::sha256);
     if (!fingerprint) return 2;
-    auto extensions = cert->extensions();
-    if (!extensions) return 3;
-    auto san = extensions->get<ssc::x509::subject_alternative_name>();
-    if (!san) return 4;  // Malformed or duplicate extension.
-    if (!*san) return 5; // Absent extension.
-    return (*san)->dns_names.empty() ? 6 : 0;
+    auto san = cert->get_extension<ssc::x509::subject_alternative_name>();
+    if (!san) return 3;  // Malformed or duplicate extension.
+    if (!*san) return 4; // Absent extension.
+    return (*san)->value.dns_names.empty() ? 5 : 0;
 }
 ```
 
 Copies share an immutable native certificate. Metadata, extensions and PEM
-export return owning `ssc::result<T>` values on demand. Loading does not
+export return owning `ssc::result<T>` values on demand. Use `find_extension(oid)`
+or `get_extension<T>()` for one extension and `extensions()` for a snapshot
+of all entries. Loading does not
 check trust, verify signatures, install a certificate or import a key.
 See [certificate limits and ownership](docs/design/x509.md).
 
+`subject()` and `issuer()` return display strings; use `subject_name()` and
+`issuer_name()` for structured X.500 names. `serial_number()` returns
+uppercase hex, `serial_number_bytes()` includes the ASN.1 sign byte, and
+`normalized_serial_number()` returns the unsigned magnitude. `raw_data()`
+borrows DER from the certificate; `export_der()` makes an owning copy.
+
 ## Windows development
 
-Use an x64 Visual Studio developer shell with MSVC, CMake 3.30+ and Ninja
+The Windows-native backend requires Windows 10 or Windows Server 2016 or
+newer. Use an x64 Visual Studio developer shell with MSVC, CMake 3.30+ and Ninja
 1.11+. `windows-dev` enables CNG and system OpenSSL (3 or newer). Use
 `windows-cng` for a build without OpenSSL or `windows-openssl` for OpenSSL
 only. Ensure the OpenSSL runtime DLL is visible to the loader.
@@ -65,6 +72,18 @@ even if the library itself uses headers. Only test builds fetch the pinned
 dependency when neither `Boost::ut_module` nor `Boost::ut` is supplied.
 For offline builds point `FETCHCONTENT_SOURCE_DIR_UT` at a local checkout.
 Without a preset, tests are off by default.
+
+## Check against .NET
+
+With tests enabled and the .NET 11 SDK installed, run the optional
+[comparison target](docs/design/interop.md) from an x64 developer shell:
+
+```powershell
+cmake --build build\windows-dev --target ssc_dotnet_check --parallel 2
+```
+
+It compares the public fixtures with each enabled provider. Neither .NET
+nor the checker is needed to build, install or consume SSC.
 
 ## Building the implementation
 
@@ -121,4 +140,5 @@ omit module interfaces entirely. See [consumer tests](tests/consumer).
 Pass `ssc::provider::openssl` or `ssc::provider::cng` to request a specific
 backend. Unsupported selections return `ssc::errc::not_supported`; native
 algorithm resources are acquired when starting an operation. No fallback
-occurs. `hasher::finish()` consumes the stream.
+occurs. `hasher::finish()` consumes the stream. `finish_and_reset()` returns
+the digest and starts a new message with the same provider and algorithm.

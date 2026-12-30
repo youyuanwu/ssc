@@ -42,13 +42,25 @@ target_compile_definitions(ssc_crypto_test PRIVATE
 add_test(NAME ssc.crypto COMMAND ssc_crypto_test)
 
 add_executable(ssc_x509_test X509.Test.cpp)
+add_executable(ssc_dotnet_probe EXCLUDE_FROM_ALL dotnet/Inspect.cpp)
 if(SSC_BUILD_MODULES)
     target_compile_definitions(ssc_x509_test PRIVATE SSC_BUILD_MODULES)
     target_link_libraries(ssc_x509_test PRIVATE ssc::x509_modules ${ssc_ut})
+    target_compile_definitions(ssc_dotnet_probe PRIVATE SSC_BUILD_MODULES)
+    target_link_libraries(ssc_dotnet_probe PRIVATE ssc::x509_modules)
 else()
     target_link_libraries(ssc_x509_test PRIVATE ssc::x509 ${ssc_ut})
+    target_link_libraries(ssc_dotnet_probe PRIVATE ssc::x509)
 endif()
 add_test(NAME ssc.x509 COMMAND ssc_x509_test WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
+add_custom_target(ssc_dotnet_check
+    COMMAND "${CMAKE_COMMAND}" -E env DOTNET_GENERATE_ASPNET_CERTIFICATE=false DOTNET_CLI_TELEMETRY_OPTOUT=1
+        dotnet run --file dotnet/Check.cs --artifacts-path "${CMAKE_CURRENT_BINARY_DIR}/dotnet" --
+        "$<TARGET_FILE:ssc_dotnet_probe>" certificate.pem dotnet.pem authority.pem bmp-name.pem
+    DEPENDS ssc_dotnet_probe
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    VERBATIM)
 
 if(SSC_BUILD_MODULES)
     add_executable(ssc_mixed_test Mixed.Test.cpp consumer/header.cpp consumer/module.cpp)

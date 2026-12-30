@@ -1,0 +1,113 @@
+#:property TargetFramework=net11.0
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+
+if (args.Length < 2)
+{
+    Console.Error.WriteLine("Usage: dotnet run --file Check.cs -- <ssc_dotnet_probe> <public-certificate> [...]");
+    return 2;
+}
+
+Console.WriteLine($"{RuntimeInformation.FrameworkDescription} on {RuntimeInformation.OSDescription}");
+int failures = 0;
+foreach (string path in args.Skip(1))
+{
+    using var cert = X509CertificateLoader.LoadCertificateFromFile(path);
+    var expected = Describe(cert);
+    var start = new ProcessStartInfo(Path.GetFullPath(args[0]))
+    {
+        UseShellExecute = false, RedirectStandardOutput = true, ArgumentList = { path }
+    };
+    using var probe = Process.Start(start) ?? throw new InvalidOperationException("Cannot start SSC probe");
+    var providers = new Dictionary<string, Dictionary<string, string>>();
+    Dictionary<string, string>? actual = null;
+    while (probe.StandardOutput.ReadLine() is string line)
+    {
+        var parts = line.Split('=', 2);
+        if (parts.Length != 2) throw new InvalidDataException($"Invalid probe line: {line}");
+        if (parts[0] == "provider")
+        {
+            actual = new();
+            providers.Add(parts[1], actual);
+        }
+        else if (actual != null) actual.Add(parts[0], parts[1]);
+        else throw new InvalidDataException("Missing provider label");
+    }
+    probe.WaitForExit();
+    if (probe.ExitCode != 0 || providers.Count == 0)
+    {
+        Console.Error.WriteLine($"{path}: SSC probe failed (exit {probe.ExitCode})");
+        return 1;
+    }
+    foreach (var (provider, fields) in providers)
+    {
+        int before = failures;
+        foreach (var key in expected.Keys.Union(fields.Keys))
+        {
+            var reference = expected.GetValueOrDefault(key);
+            var observed = fields.GetValueOrDefault(key);
+            if (reference == observed) continue;
+            Console.Error.WriteLine($"{path} ({provider}) {key}: .NET={Preview(reference)}, SSC={Preview(observed)}");
+            failures++;
+        }
+        if (before == failures) Console.WriteLine($"{path} ({provider}): {expected.Count} fields matched");
+    }
+}
+return failures == 0 ? 0 : 1;
+
+static string Preview(string? s) => s == null ? "<missing>" : s.Length > 100 ? s[..100] + "..." : s;
+static string Text(string s) => Convert.ToHexString(Encoding.UTF8.GetBytes(s));
+
+static Dictionary<string, string> Describe(X509Certificate2 c)
+{
+    var fields = new Dictionary<string, string>
+    {
+        ["DER"] = Convert.ToHexString(c.RawDataMemory.Span),
+        ["PEM"] = Text(c.ExportCertificatePem()),
+        ["Version"] = c.Version.ToString(),
+        ["SignatureAlgorithm"] = c.SignatureAlgorithm.Value!,
+        ["SerialNumber"] = c.SerialNumber,
+        ["SerialNumberBytes"] = Convert.ToHexString(c.SerialNumberBytes.Span),
+        ["SHA256"] = c.GetCertHashString(HashAlgorithmName.SHA256),
+        ["NotBefore"] = new DateTimeOffset(c.NotBefore).ToUnixTimeSeconds().ToString(),
+        ["NotAfter"] = new DateTimeOffset(c.NotAfter).ToUnixTimeSeconds().ToString(),
+        ["Subject"] = Text(c.Subject),
+        ["Issuer"] = Text(c.Issuer)
+    };
+    foreach (var type in new[] { X509NameType.SimpleName, X509NameType.DnsName, X509NameType.EmailName, X509NameType.UrlName })
+        fields.Add(type.ToString(), Text(c.GetNameInfo(type, false)));
+    foreach (var ext in c.Extensions)
+        fields.Add($"Extension.{ext.Oid!.Value}", $"{(ext.Critical ? 1 : 0)}:{Convert.ToHexString(ext.RawData)}");
+    if (c.Extensions["2.5.29.19"] is X509BasicConstraintsExtension bc)
+    {
+        fields.Add("CA", bc.CertificateAuthority ? "1" : "0");
+        if (bc.HasPathLengthConstraint) fields.Add("PathLength", bc.PathLengthConstraint.ToString());
+    }
+    if (c.Extensions["2.5.29.15"] is X509KeyUsageExtension ku)
+        fields.Add("KeyUsage", ((int)ku.KeyUsages).ToString());
+    if (c.Extensions["2.5.29.37"] is X509EnhancedKeyUsageExtension eku)
+    {
+        int index = 0;
+        foreach (Oid oid in eku.EnhancedKeyUsages) fields.Add($"EKU.{index++}", oid.Value!);
+    }
+    if (c.Extensions["2.5.29.17"] is X509SubjectAlternativeNameExtension san)
+    {
+        int dns = 0, ip = 0;
+        foreach (var name in san.EnumerateDnsNames()) fields.Add($"DNS.{dns++}", Text(name));
+        foreach (var address in san.EnumerateIPAddresses())
+            fields.Add($"IP.{ip++}", Convert.ToHexString(address.GetAddressBytes()));
+    }
+    if (c.Extensions["2.5.29.14"] is X509SubjectKeyIdentifierExtension ski)
+        fields.Add("SKI", ski.SubjectKeyIdentifier!);
+    if (c.Extensions["2.5.29.35"] is X509AuthorityKeyIdentifierExtension aki)
+    {
+        if (aki.KeyIdentifier is {} key) fields.Add("AKI", Convert.ToHexString(key.Span));
+        if (aki.SerialNumber is {} serial) fields.Add("AKI.Serial", Convert.ToHexString(serial.Span));
+        if (aki.RawIssuer is {} issuer) fields.Add("AKI.Issuer", Convert.ToHexString(issuer.Span));
+        if (aki.NamedIssuer is {} name) fields.Add("AKI.Name", Text(name.Name));
+    }
+    return fields;
+}

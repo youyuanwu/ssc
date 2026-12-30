@@ -71,21 +71,20 @@ result<certificate> certificate_loader::load(const provider_context& ctx, byte_v
     }
     if (input.empty()) return invalid("empty certificate");
     if (input.front() == std::byte{0x30}) {
-        if (input.size() > limits.max_der_bytes) return std::unexpected(error{errc::limit_exceeded, "DER size"});
-        return load_der(ctx, bytes(input.begin(), input.end()), limits);
+        return load_der(ctx, input, limits);
     }
     auto decoded = decode_pem(detail::backend_for(ctx.selected_provider()),
         {reinterpret_cast<const char*>(input.data()), input.size()}, limits.max_der_bytes);
     if (!decoded) return std::unexpected(decoded.error());
-    return load_der(ctx, std::move(*decoded), limits);
+    return load_der(ctx, *decoded, limits, &*decoded);
 }
 
-result<certificate> certificate_loader::load_der(const provider_context& ctx, bytes input,
-    certificate_limits limits)
+result<certificate> certificate_loader::load_der(const provider_context& ctx, byte_view input,
+    certificate_limits limits, bytes* storage)
 {
     auto checked = der::check(input, limits);
     if (!checked) return std::unexpected(checked.error());
-    auto impl = detail::backend_for(ctx.selected_provider()).load(ctx, limits, std::move(input));
+    auto impl = detail::backend_for(ctx.selected_provider()).load(ctx, limits, input, storage);
     if (!impl) return std::unexpected(impl.error());
     return certificate(std::move(*impl));
 }
@@ -119,7 +118,7 @@ result<certificate> certificate_loader::load_file(const provider_context& ctx,
         }
         input.insert(input.end(), chunk.begin(), chunk.begin() + stream.gcount());
     } while (!stream.eof());
-    if (!input.empty() && input.front() == std::byte{0x30}) return load_der(ctx, std::move(input), limits);
+    if (!input.empty() && input.front() == std::byte{0x30}) return load_der(ctx, input, limits, &input);
     return load(ctx, input, limits);
 }
 
@@ -132,11 +131,67 @@ result<certificate> certificate_loader::load_file(const std::filesystem::path& p
 }
 
 provider certificate::selected_provider() const noexcept { return impl_->context.selected_provider(); }
-result<distinguished_name> certificate::subject() const { return impl_->subject(); }
-result<distinguished_name> certificate::issuer() const { return impl_->issuer(); }
-result<bytes> certificate::serial_number() const { return impl_->serial_number(); }
+unsigned certificate::version() const noexcept { return impl_->version(); }
+result<std::string> certificate::signature_algorithm() const { return impl_->signature_algorithm(); }
+result<distinguished_name> certificate::subject_name() const { return impl_->subject(); }
+result<distinguished_name> certificate::issuer_name() const { return impl_->issuer(); }
+result<std::string> certificate::subject() const { return subject_name().transform(&distinguished_name::format); }
+result<std::string> certificate::issuer() const { return issuer_name().transform(&distinguished_name::format); }
+result<bytes> certificate::normalized_serial_number() const { return impl_->serial_number(); }
+
+result<bytes> certificate::serial_number_bytes() const
+{
+    auto serial = normalized_serial_number();
+    if (!serial) return std::unexpected(serial.error());
+    if (!serial->empty() && (der::octet(serial->front()) & 0x80)) serial->insert(serial->begin(), std::byte{});
+    return serial;
+}
+
+result<std::string> certificate::serial_number() const
+{
+    return serial_number_bytes().transform(crypto::to_hex);
+}
+
+result<std::string> certificate::get_name_info(name_type type, bool for_issuer) const
+{
+    if (type != name_type::simple_name && type != name_type::dns_name &&
+        type != name_type::email_name && type != name_type::url_name) {
+        return std::unexpected(error{errc::invalid_argument, "get_name_info"});
+    }
+    if (type != name_type::simple_name) {
+        auto alt = decoder().get<subject_alternative_name>(
+            find_extension(for_issuer ? "2.5.29.18" : subject_alternative_name::oid));
+        if (!alt) return std::unexpected(alt.error());
+        if (*alt) {
+            auto& names = (**alt).value;
+            auto& values = type == name_type::dns_name ? names.dns_names :
+                type == name_type::email_name ? names.emails : names.uris;
+            if (!values.empty()) return std::move(values.front());
+        }
+        if (type == name_type::url_name) return std::string{};
+    }
+    if (type == name_type::email_name) return impl_->attribute("1.2.840.113549.1.9.1", for_issuer);
+    if (type == name_type::dns_name) return impl_->attribute("2.5.4.3", for_issuer);
+    for (auto oid : {"2.5.4.3", "2.5.4.11", "2.5.4.10", "1.2.840.113549.1.9.1"}) {
+        auto value = impl_->attribute(oid, for_issuer);
+        if (!value || !value->empty()) return value;
+    }
+    return std::string{};
+}
+
 result<std::chrono::sys_seconds> certificate::not_before() const { return impl_->not_before(); }
 result<std::chrono::sys_seconds> certificate::not_after() const { return impl_->not_after(); }
+
+extension_collection::decoder certificate::decoder() const noexcept
+{
+    return {impl_->limits, &impl_->api};
+}
+
+result<std::optional<extension>> certificate::find_extension(std::string_view oid) const
+{
+    if (!extension_collection::valid_oid(oid)) return std::unexpected(error{errc::invalid_argument, "extension OID"});
+    return impl_->find_extension(std::string(oid));
+}
 
 result<extension_collection> certificate::extensions() const
 {
@@ -144,8 +199,7 @@ result<extension_collection> certificate::extensions() const
     if (!entries) return std::unexpected(entries.error());
     extension_collection collection;
     collection.entries_ = std::move(*entries);
-    collection.limits_ = impl_->limits;
-    collection.backend_ = &impl_->api;
+    collection.decoder_ = decoder();
     return collection;
 }
 
@@ -160,6 +214,18 @@ bytes certificate::export_der() const
     return bytes(data.begin(), data.end());
 }
 
-result<std::string> certificate::export_pem() const { return impl_->api.encode_pem(impl_->encoded()); }
+result<std::string> certificate::fingerprint_hex(crypto::hash_algorithm algorithm) const
+{
+    return fingerprint(algorithm).transform([](const crypto::digest& digest) { return crypto::to_hex(digest.value); });
+}
+
+byte_view certificate::raw_data() const & noexcept { return impl_->encoded(); }
+
+result<std::string> certificate::export_pem() const
+{
+    auto pem = impl_->api.encode_pem(impl_->encoded());
+    if (pem && pem->ends_with('\n')) pem->pop_back();
+    return pem;
+}
 
 }

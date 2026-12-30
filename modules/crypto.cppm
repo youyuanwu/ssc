@@ -11,6 +11,7 @@ export namespace ssc {
     namespace crypto {
         using ::ssc::crypto::hash_algorithm;
         using ::ssc::crypto::digest;
+        using ::ssc::crypto::to_hex;
         using ::ssc::crypto::hasher;
         using ::ssc::crypto::hash;
         using ::ssc::crypto::hmac_sha256;

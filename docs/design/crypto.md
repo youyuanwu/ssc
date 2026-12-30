@@ -14,7 +14,7 @@ cryptographic constructions as general-purpose primitives.
 | Operation | API sketch | Result on success |
 | --- | --- | --- |
 | Digest | `crypto::hash(algorithm, data)` | Algorithm-tagged digest |
-| Incremental digest | `hasher::create(algorithm)`, `update(chunk)`, `finish()` | Same digest as one-shot hashing |
+| Incremental digest | `hasher::create(algorithm)`, `update(chunk)`, `finish()` or `finish_and_reset()` | Same digest as one-shot hashing |
 | Message authentication | `crypto::hmac_sha256(key, data)` | MAC bytes; compare via `ssc::fixed_time_equals` |
 | Key generation | `private_key::generate_rsa(bits)`, `private_key::generate_ec(curve)` | Opaque, ephemeral key |
 | Public key extraction | `key.public_key()` | Public key without private material |
@@ -23,7 +23,17 @@ cryptographic constructions as general-purpose primitives.
 
 Names in the table are relative to `ssc` or `ssc::crypto`. Fallible operations
 use [core results](core.md). `finish()` consumes the hash state; reject further
-updates. Hash and sign byte sequences exactly, including embedded nulls.
+updates. `finish_and_reset()` returns the current digest and starts an empty
+message using the same provider and algorithm. `crypto::to_hex()` emits
+uppercase hex without separators. Hash and sign byte sequences exactly,
+including embedded nulls.
+
+The Windows backend uses CNG algorithm pseudo-handles and `BCryptHash`
+for one-shot SHA-2 and HMAC. Messages larger than `ULONG_MAX` use chunked
+`BCryptHashData`. Streaming hashes are reusable: `BCryptFinishHash` resets
+the native object. OpenSSL uses `EVP_Q_digest` and `EVP_Q_mac` for one-shot
+operations and reinitializes the existing `EVP_MD_CTX` after finalization
+when reset is requested. Failed updates or finalization invalidate a stream.
 
 Start with SHA-256/384/512 and HMAC-SHA-256. Keep SHA-1 available only for
 legacy certificate identifiers, not as a signing default. Specify complete

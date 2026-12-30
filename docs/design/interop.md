@@ -10,6 +10,61 @@ Run the [provider parity cases](provider-parity.md) on each applicable
 configuration. Keep the [module profile](modules.md) checks separate from
 cryptographic conformance: a header build does not validate BMI compatibility.
 
+## .NET 11 certificate checker
+
+Configure SSC with `SSC_BUILD_TESTS=ON`. The optional target runs
+[Check.cs](../../tests/dotnet/Check.cs) with the .NET 11 SDK and builds a
+[native probe](../../tests/dotnet/Inspect.cpp) linked only to SSC. From
+the SSC root in a Visual Studio developer shell:
+
+```powershell
+cmake --build build\windows-dev --target ssc_dotnet_check --parallel 2
+```
+
+The checker reads the public OpenSSL, .NET, authority and BMPString fixtures and
+compares every enabled provider with `X509CertificateLoader`. It checks
+DER and PEM, SHA-256, padded serials, versions, signature OIDs, display
+names, UTC instants, raw extensions, criticality and typed extension
+fields. Any missing, unexpected or differing field fails the command.
+Text fields are compared as UTF-8 hex so separators and line endings survive
+the line-oriented probe protocol. Display names can vary by OS and locale;
+the reference CI job runs on Windows with both providers.
+
+To compare another public certificate after building the probe:
+
+```powershell
+dotnet run --file tests\dotnet\Check.cs -- build\windows-dev\tests\ssc_dotnet_probe.exe server.pem
+```
+
+Use single public certificates only. No keys, system stores or trust
+decisions are involved. The checker normalizes .NET local validity dates
+to UTC and requests SHA-256 explicitly. The native [strict framing tests](../../tests/X509.Test.cpp)
+intentionally reject trailing data and multiple objects even where the
+platform .NET loader accepts them.
+
+## Implementation references
+
+Compared against `dotnet/runtime` v11.0.1:
+
+- [Windows one-shot hashing](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/HashProviderDispenser.Windows.cs#L120)
+  uses pseudo-handles when available. [Incremental CNG](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/HashProviderCng.cs#L38)
+  uses cached algorithm handles and reusable hash objects. SSC can use
+  pseudo-handles for both because it requires modern Windows.
+- [Unix hashing](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/native/libs/System.Security.Cryptography.Native/pal_evp.c#L85)
+  reinitializes the digest context. Its one-shot helper creates a temporary
+  context; SSC uses OpenSSL 3's `EVP_Q_digest` directly.
+- [Windows certificate loading](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/X509CertificateLoader.Windows.cs#L13)
+  pins a span for `CryptQueryObject`. SSC instead checks single-object framing
+  and passes the DER span to `CertCreateCertificateContext`, which owns its
+  copy. Like the [.NET OpenSSL reader](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslX509CertificateReader.cs#L530),
+  SSC can retrieve an individual extension without materializing the collection.
+- [Windows names](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/CertificatePal.Windows.cs#L399)
+  use `CertGetNameString`. [Unix names](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/native/libs/System.Security.Cryptography.Native/openssl.c#L449)
+  use OpenSSL name entries, native UTF-8 conversion and alternative names.
+  SSC checks for duplicate or malformed alternative names before querying
+  individual DN attributes. Shared display formatting preserves multi-valued
+  RDN order across providers.
+
 ## Test configurations
 
 | Job | Configuration | Required evidence |

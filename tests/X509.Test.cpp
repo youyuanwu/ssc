@@ -42,7 +42,12 @@ int main()
             }();
             expect(copy.selected_provider() == choice);
             expect(std::ranges::equal(copy.export_der(), der));
-            expect(std::ranges::equal(copy.serial_number().value(),
+            expect(std::ranges::equal(copy.raw_data(), der));
+            expect(copy.version() == 3 && copy.signature_algorithm().value() == "1.2.840.10045.4.3.2");
+            expect(copy.serial_number().value() == "00F123456789ABCDEF0123456789");
+            expect(std::ranges::equal(copy.serial_number_bytes().value(),
+                as_bytes("\x00\xf1\x23\x45\x67\x89\xab\xcd\xef\x01\x23\x45\x67\x89"sv)));
+            expect(std::ranges::equal(copy.normalized_serial_number().value(),
                 as_bytes("\xf1\x23\x45\x67\x89\xab\xcd\xef\x01\x23\x45\x67\x89"sv)));
             expect(copy.not_before().value() == sys_days{year{2025}/January/1});
             expect(copy.not_after().value() == sys_days{year{2051}/January/1});
@@ -52,6 +57,9 @@ int main()
                 "\xb1\x8c\xb2\x10\x8d\xc0\xc2\xfb\x1f\x33\x97\xd5\x7d\xd3\xce\x36"
                 "\xf2\x7e\xa5\x52\xd7\x2f\xf5\x94\x55\x1d\x76\x97\xa7\x25\x8d\xd7"sv)));
             auto pem = copy.export_pem().value();
+            expect(pem.ends_with("-----END CERTIFICATE-----"));
+            expect(copy.fingerprint_hex(crypto::hash_algorithm::sha256).value() ==
+                "B18CB2108DC0C2FB1F3397D57DD3CE36F27EA552D72FF594551D7697A7258DD7");
             expect(std::ranges::equal(certificate_loader::load(ctx, as_bytes(pem)).value().export_der(), der));
             std::string crlf;
             for (auto c : pem) {
@@ -67,14 +75,61 @@ int main()
             if (!provider_context::available(choice)) continue;
             auto ctx = provider_context::create(choice).value();
             auto cert = certificate_loader::load_file(ctx, "dotnet.pem").value();
-            expect(cert.issuer().value().rdns().at(0).at(0).text == "SSC test issuer");
-            expect(cert.subject().value().rdns().at(0).at(0).text == "leaf.example.test");
+            expect(cert.issuer().value() == "CN=SSC test issuer");
+            expect(cert.subject().value() == "CN=leaf.example.test");
+            expect(cert.serial_number().value() == "010203");
+            expect(cert.get_name_info(name_type::dns_name).value() == "leaf.example.test");
+            expect(cert.get_name_info(name_type::email_name).value().empty());
             auto entries = cert.extensions().value();
             expect(entries.size() == 0);
+            expect(!cert.get_extension<basic_constraints>().value());
             expect(!entries.get<basic_constraints>().value());
             auto pem = cert.export_pem().value();
             auto reloaded = certificate_loader::load(ctx, as_bytes(pem)).value();
             expect(std::ranges::equal(reloaded.export_der(), cert.export_der()));
+        }
+    };
+
+    "native_name_conversion_preserves_bmp_der"_test = [] {
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = provider_context::create(choice).value();
+            auto cert = certificate_loader::load_file(ctx, "bmp-name.pem").value();
+            auto name = cert.subject_name().value();
+            const auto& cn = name.rdns().at(0).at(0);
+            expect(cn.text == "A\xc3\xa9");
+            expect(std::ranges::equal(cn.encoded_value, as_bytes("\x1e\x04\x00\x41\x00\xe9"sv)));
+            expect(cert.get_name_info(name_type::simple_name).value() == "A\xc3\xa9");
+            expect(cert.get_name_info(name_type::dns_name, true).value() == "A\xc3\xa9");
+            expect(cert.subject().value() == "CN=A\xc3\xa9");
+        }
+    };
+
+    "direct_extension_lookup_is_owning_and_strict"_test = [] {
+        auto der = certificate_loader::load_file("certificate.pem").value().export_der();
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = provider_context::create(choice).value();
+            auto cert = certificate_loader::load(ctx, der).value();
+            auto unknown = cert.find_extension("1.2.3.4").value().value();
+            expect(unknown.critical && std::ranges::equal(unknown.value, as_bytes("\x04\x02\xca\xfe"sv)));
+            expect(!cert.find_extension("1.2.3.5").value());
+            auto invalid = cert.find_extension("2.05.29.17");
+            expect(!invalid && invalid.error().code == errc::invalid_argument);
+            auto basic = certificate_loader::load(ctx, der).value().get_extension<basic_constraints>().value().value();
+            expect(basic.critical && basic.value.certificate_authority && basic.value.path_length == 0);
+            auto raw = cert.extensions().value().find(basic_constraints::oid).value().value();
+            expect(std::ranges::equal(raw.value, basic.raw_data));
+
+            auto duplicate = certificate_loader::load(ctx, changed(der, "\x06\x03\x55\x1d\x25"sv, 4, 0x11)).value();
+            auto repeated = duplicate.get_extension<subject_alternative_name>();
+            expect(!repeated && repeated.error().code == errc::invalid_data);
+            auto dns = duplicate.get_name_info(name_type::dns_name);
+            expect(!dns && dns.error().code == errc::invalid_data);
+            auto malformed = certificate_loader::load(ctx, changed(der, "example.test"sv, 1, 0)).value();
+            expect(malformed.find_extension(subject_alternative_name::oid).value().has_value());
+            expect(!malformed.get_extension<subject_alternative_name>());
+            expect(!malformed.get_name_info(name_type::dns_name));
         }
     };
 
@@ -84,31 +139,65 @@ int main()
             auto [subject, issuer, entries] = [choice] {
                 auto ctx = provider_context::create(choice).value();
                 auto cert = certificate_loader::load_file(ctx, "certificate.pem").value();
-                return std::tuple{cert.subject().value(), cert.issuer().value(), cert.extensions().value()};
+                expect(cert.get_name_info(name_type::simple_name).value() == "SSC, Test");
+                expect(cert.get_name_info(name_type::dns_name).value() == "example.test");
+                expect(cert.get_name_info(name_type::dns_name, true).value() == "SSC, Test");
+                expect(cert.get_name_info(name_type::email_name).value() == "user@example.test");
+                expect(cert.get_name_info(name_type::url_name).value() == "https://example.test");
+                return std::tuple{cert.subject_name().value(), cert.issuer_name().value(), cert.extensions().value()};
             }();
             auto name = distinguished_name::from_der(subject.encoded()).value();
             expect(std::ranges::equal(name.encoded(), issuer.encoded()));
             const auto& rdns = subject.rdns();
+            expect(subject.format() == "OU=Two + CN=\"SSC, Test\", OU=One, O=SSC, C=US");
             expect(rdns.size() == 4 && rdns[3].size() == 2) << fatal;
             expect(rdns[2][0].text == "One" && rdns[3][0].text == "Two");
             expect(rdns[3][1].oid == "2.5.4.3" && rdns[3][1].text == "SSC, Test");
             expect(std::ranges::equal(rdns[3][1].encoded_value, as_bytes("\x0c\x09SSC, Test"sv)));
             expect(name.rdns().at(3).at(1).text == "SSC, Test");
             auto basic = entries.get<basic_constraints>().value().value();
-            expect(basic.ca && basic.path_length == 0);
+            expect(basic.critical && basic.value.certificate_authority && basic.value.path_length == 0);
+            auto raw = entries.find(basic_constraints::oid).value().value();
+            expect(raw.critical && std::ranges::equal(raw.value, basic.raw_data));
+            expect(!entries.find("1.2.3.5").value());
+            auto invalid_oid = entries.find("2..5");
+            expect(!invalid_oid && invalid_oid.error().code == errc::invalid_argument);
             auto usage = entries.get<key_usage>().value().value();
-            expect(usage.digital_signature && usage.key_cert_sign && usage.crl_sign && !usage.key_agreement);
+            expect(usage.value.has(key_usage_flags::digital_signature | key_usage_flags::key_cert_sign |
+                key_usage_flags::crl_sign) && !usage.value.has(key_usage_flags::key_agreement));
             auto eku = entries.get<enhanced_key_usage>().value().value();
-            expect(eku.purposes == std::vector<std::string>{"1.3.6.1.5.5.7.3.1", "1.3.6.1.5.5.7.3.2"});
-            auto san = entries.get<subject_alternative_name>().value().value();
+            expect(eku.value.purposes == std::vector<std::string>{"1.3.6.1.5.5.7.3.1", "1.3.6.1.5.5.7.3.2"});
+            auto names = entries.get<subject_alternative_name>().value().value();
+            const auto& san = names.value;
             expect(san.dns_names == std::vector<std::string>{"example.test"});
             expect(san.uris == std::vector<std::string>{"https://example.test"});
             expect(san.emails == std::vector<std::string>{"user@example.test"});
             expect(san.ip_addresses.size() == 2 && san.ip_addresses[0].size() == 4 &&
                 san.ip_addresses[1].size() == 16);
-            auto unknown = std::ranges::find(entries, "1.2.3.4", &extension::oid);
-            expect(unknown != entries.end() && unknown->critical &&
+            auto unknown = entries.find("1.2.3.4").value();
+            expect(unknown && unknown->critical &&
                 std::ranges::equal(unknown->value, as_bytes("\x04\x02\xca\xfe"sv)));
+        }
+    };
+
+    "authority_identifier_retains_issuer_and_serial_padding"_test = [] {
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = provider_context::create(choice).value();
+            auto cert = certificate_loader::load_file(ctx, "authority.pem").value();
+            auto entries = cert.extensions().value();
+            auto ski = entries.get<subject_key_identifier>().value().value();
+            auto aki = entries.get<authority_key_identifier>().value().value();
+            expect(!ski.critical && !aki.critical);
+            expect(std::ranges::equal(aki.value.key_identifier.value(), ski.value.key_identifier));
+            expect(aki.value.named_issuer.value().format() == cert.issuer().value());
+            expect(aki.value.raw_issuer.value().at(0) == std::byte{0xa1});
+            expect(crypto::to_hex(aki.value.serial_number.value()) == "0080FE");
+            auto basic = entries.get<basic_constraints>().value().value();
+            expect(basic.value.certificate_authority && !basic.value.path_length);
+            auto usage = entries.get<key_usage>().value().value();
+            expect(usage.value.has(key_usage_flags::key_agreement | key_usage_flags::decipher_only));
+            expect(!usage.value.has(key_usage_flags::encipher_only));
         }
     };
 
@@ -125,7 +214,7 @@ int main()
             if (!provider_context::available(choice)) continue;
             auto ctx = provider_context::create(choice).value();
             auto changed_cert = certificate_loader::load(ctx, utf8).value();
-            auto issuer = changed_cert.issuer().value();
+            auto issuer = changed_cert.issuer_name().value();
             const auto& attr = issuer.rdns().at(3).at(1);
             expect(attr.text == "\xc3\xa9" "C, Test");
             expect(std::ranges::equal(attr.encoded_value, as_bytes("\x0c\x09\xc3\xa9" "C, Test"sv)));
@@ -156,6 +245,7 @@ int main()
             auto constraints = bad_flag.get<basic_constraints>();
             expect(!constraints && constraints.error().code == errc::invalid_data);
             auto duplicate = load(changed(der, "\x06\x03\x55\x1d\x25"sv, 4, 0x11));
+            expect(!duplicate.find(subject_alternative_name::oid));
             expect(std::ranges::count(duplicate, "2.5.29.17", &extension::oid) == 2);
             auto repeated = duplicate.get<subject_alternative_name>();
             expect(!repeated && repeated.error().code == errc::invalid_data);

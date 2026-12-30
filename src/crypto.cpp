@@ -42,6 +42,19 @@ result<provider_context> provider_context::create(provider choice) noexcept
 
 namespace crypto {
 
+std::string to_hex(byte_view data)
+{
+    constexpr std::string_view digits = "0123456789ABCDEF";
+    std::string text;
+    text.reserve(data.size() * 2);
+    for (auto b : data) {
+        auto value = std::to_integer<unsigned>(b);
+        text += digits[value >> 4];
+        text += digits[value & 15];
+    }
+    return text;
+}
+
 static result<detail::state_ptr> make_state(provider choice, hash_algorithm algorithm)
 {
     switch (choice) {
@@ -85,14 +98,18 @@ result<void> hasher::update(byte_view input)
     return status;
 }
 
-result<digest> hasher::finish()
+result<digest> hasher::complete(bool reset)
 {
-    if (!state_) return std::unexpected(error{errc::invalid_state, "hasher::finish"});
-    auto state = std::move(state_);
-    auto value = state->finish();
+    if (!state_) return std::unexpected(error{errc::invalid_state,
+        reset ? "hasher::finish_and_reset" : "hasher::finish"});
+    auto value = state_->finish(reset);
+    if (!value || !reset) state_.reset();
     if (!value) return std::unexpected(value.error());
     return digest{algorithm_, std::move(*value)};
 }
+
+result<digest> hasher::finish() { return complete(false); }
+result<digest> hasher::finish_and_reset() { return complete(true); }
 
 result<digest> hash(hash_algorithm algorithm, byte_view input)
 {
@@ -103,10 +120,16 @@ result<digest> hash(hash_algorithm algorithm, byte_view input)
 
 result<digest> hash(const provider_context& ctx, hash_algorithm algorithm, byte_view input)
 {
-    auto stream = hasher::create(ctx, algorithm);
-    if (!stream) return std::unexpected(stream.error());
-    if (auto status = stream->update(input); !status) return std::unexpected(status.error());
-    return stream->finish();
+    auto tag = [algorithm](bytes value) { return digest{algorithm, std::move(value)}; };
+    switch (ctx.selected_provider()) {
+#ifdef SSC_ENABLE_CNG
+    case provider::cng: return detail::cng_digest(algorithm, input).transform(tag);
+#endif
+#ifdef SSC_ENABLE_OPENSSL
+    case provider::openssl: return detail::openssl_digest(algorithm, input).transform(tag);
+#endif
+    default: return std::unexpected(error{errc::not_supported, "hash"});
+    }
 }
 
 result<bytes> hmac_sha256(byte_view key, byte_view input)

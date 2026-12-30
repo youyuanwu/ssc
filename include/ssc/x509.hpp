@@ -29,9 +29,12 @@ struct name_attribute {
 
 using relative_distinguished_name = std::vector<name_attribute>;
 
+enum class name_type { simple_name, dns_name, email_name, url_name };
+
 class distinguished_name {
 public:
     [[nodiscard]] static result<distinguished_name> from_der(byte_view der);
+    [[nodiscard]] std::string format() const;
     [[nodiscard]] byte_view encoded() const noexcept { return encoded_; }
     [[nodiscard]] const auto& rdns() const noexcept { return rdns_; }
 
@@ -47,23 +50,47 @@ struct extension {
     bytes value;
 };
 
+template<class T>
+struct typed_extension {
+    static constexpr std::string_view oid = T::oid;
+    T value;
+    bool critical;
+    bytes raw_data;
+};
+
 struct basic_constraints {
     static constexpr std::string_view oid = "2.5.29.19";
-    bool ca = false;
+    bool certificate_authority = false;
     std::optional<std::uint32_t> path_length;
 };
 
+enum class key_usage_flags : std::uint16_t {
+    none = 0,
+    digital_signature = 0x80,
+    non_repudiation = 0x40,
+    key_encipherment = 0x20,
+    data_encipherment = 0x10,
+    key_agreement = 0x08,
+    key_cert_sign = 0x04,
+    crl_sign = 0x02,
+    encipher_only = 0x01,
+    decipher_only = 0x8000
+};
+
+constexpr key_usage_flags operator|(key_usage_flags a, key_usage_flags b) noexcept
+{
+    return static_cast<key_usage_flags>(std::to_underlying(a) | std::to_underlying(b));
+}
+
+constexpr key_usage_flags operator&(key_usage_flags a, key_usage_flags b) noexcept
+{
+    return static_cast<key_usage_flags>(std::to_underlying(a) & std::to_underlying(b));
+}
+
 struct key_usage {
     static constexpr std::string_view oid = "2.5.29.15";
-    bool digital_signature;
-    bool content_commitment;
-    bool key_encipherment;
-    bool data_encipherment;
-    bool key_agreement;
-    bool key_cert_sign;
-    bool crl_sign;
-    bool encipher_only;
-    bool decipher_only;
+    key_usage_flags flags = key_usage_flags::none;
+    [[nodiscard]] bool has(key_usage_flags mask) const noexcept { return (flags & mask) == mask; }
 };
 
 struct enhanced_key_usage {
@@ -80,57 +107,96 @@ struct subject_alternative_name {
     std::vector<bytes> other_names;
 };
 
+struct subject_key_identifier {
+    static constexpr std::string_view oid = "2.5.29.14";
+    bytes key_identifier;
+};
+
+struct authority_key_identifier {
+    static constexpr std::string_view oid = "2.5.29.35";
+    std::optional<bytes> key_identifier;
+    std::optional<distinguished_name> named_issuer;
+    std::optional<bytes> raw_issuer;
+    std::optional<bytes> serial_number;
+};
+
 class extension_collection {
 public:
     [[nodiscard]] auto begin() const noexcept { return entries_.begin(); }
     [[nodiscard]] auto end() const noexcept { return entries_.end(); }
     [[nodiscard]] std::size_t size() const noexcept { return entries_.size(); }
+    [[nodiscard]] result<std::optional<extension>> find(std::string_view oid) const;
 
     template<class T>
-    [[nodiscard]] result<std::optional<T>> get() const
+    [[nodiscard]] result<std::optional<typed_extension<T>>> get() const
     {
-        const extension* found = nullptr;
-        for (const auto& entry : entries_) {
-            if (entry.oid != T::oid) continue;
-            if (found) return std::unexpected(error{errc::invalid_data, "duplicate extension"});
-            found = &entry;
-        }
-        if (!found) return std::optional<T>{};
-        auto checked = check_value(found->value);
-        if (!checked) return std::unexpected(checked.error());
-        T value{};
-        auto status = decode(found->value, value);
-        if (!status) return std::unexpected(status.error());
-        return std::optional<T>{std::move(value)};
+        return decoder_.get<T>(find(T::oid));
     }
 
 private:
     friend class certificate;
-    result<void> check_value(byte_view der) const;
-    certificate_limits limits_;
-    const detail::backend* backend_ = nullptr;
-    result<void> decode(byte_view der, basic_constraints& value) const;
-    result<void> decode(byte_view der, key_usage& value) const;
-    result<void> decode(byte_view der, enhanced_key_usage& value) const;
-    result<void> decode(byte_view der, subject_alternative_name& value) const;
+    static bool valid_oid(std::string_view oid);
+    struct decoder {
+        certificate_limits limits;
+        const detail::backend* backend = nullptr;
+
+        template<class T>
+        result<std::optional<typed_extension<T>>> get(result<std::optional<extension>> found) const
+        {
+            if (!found) return std::unexpected(found.error());
+            if (!*found) return std::optional<typed_extension<T>>{};
+            auto& entry = **found;
+            auto checked = check_value(entry.value);
+            if (!checked) return std::unexpected(checked.error());
+            T value{};
+            auto status = decode(entry.value, value);
+            if (!status) return std::unexpected(status.error());
+            return typed_extension<T>{std::move(value), entry.critical, std::move(entry.value)};
+        }
+
+        result<void> check_value(byte_view der) const;
+        result<void> decode(byte_view der, basic_constraints& value) const;
+        result<void> decode(byte_view der, key_usage& value) const;
+        result<void> decode(byte_view der, enhanced_key_usage& value) const;
+        result<void> decode(byte_view der, subject_alternative_name& value) const;
+        result<void> decode(byte_view der, subject_key_identifier& value) const;
+        result<void> decode(byte_view der, authority_key_identifier& value) const;
+    } decoder_;
     std::vector<extension> entries_;
 };
 
 class certificate {
 public:
     [[nodiscard]] provider selected_provider() const noexcept;
-    [[nodiscard]] result<distinguished_name> subject() const;
-    [[nodiscard]] result<distinguished_name> issuer() const;
-    [[nodiscard]] result<bytes> serial_number() const;
+    [[nodiscard]] unsigned version() const noexcept;
+    [[nodiscard]] result<std::string> signature_algorithm() const;
+    [[nodiscard]] result<std::string> subject() const;
+    [[nodiscard]] result<std::string> issuer() const;
+    [[nodiscard]] result<distinguished_name> subject_name() const;
+    [[nodiscard]] result<distinguished_name> issuer_name() const;
+    [[nodiscard]] result<std::string> get_name_info(name_type type, bool for_issuer = false) const;
+    [[nodiscard]] result<std::string> serial_number() const;
+    [[nodiscard]] result<bytes> serial_number_bytes() const;
+    [[nodiscard]] result<bytes> normalized_serial_number() const;
     [[nodiscard]] result<std::chrono::sys_seconds> not_before() const;
     [[nodiscard]] result<std::chrono::sys_seconds> not_after() const;
     [[nodiscard]] result<extension_collection> extensions() const;
+    [[nodiscard]] result<std::optional<extension>> find_extension(std::string_view oid) const;
+    template<class T>
+    [[nodiscard]] result<std::optional<typed_extension<T>>> get_extension() const
+    {
+        return decoder().get<T>(find_extension(T::oid));
+    }
     [[nodiscard]] result<crypto::digest> fingerprint(crypto::hash_algorithm algorithm) const;
+    [[nodiscard]] result<std::string> fingerprint_hex(crypto::hash_algorithm algorithm) const;
+    [[nodiscard]] byte_view raw_data() const & noexcept;
+    byte_view raw_data() const && = delete;
     [[nodiscard]] bytes export_der() const;
     [[nodiscard]] result<std::string> export_pem() const;
 
 private:
     friend class certificate_loader;
+    extension_collection::decoder decoder() const noexcept;
     explicit certificate(std::shared_ptr<const detail::certificate_impl> impl) : impl_(std::move(impl)) {}
     std::shared_ptr<const detail::certificate_impl> impl_;
 };
@@ -146,7 +212,8 @@ public:
         const std::filesystem::path& path, certificate_limits limits = {});
 
 private:
-    static result<certificate> load_der(const provider_context& ctx, bytes input, certificate_limits limits);
+    static result<certificate> load_der(const provider_context& ctx, byte_view input,
+        certificate_limits limits, bytes* storage = nullptr);
 };
 
 }

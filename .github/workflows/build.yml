@@ -18,6 +18,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v5
+        if: matrix.preset == 'windows-dev'
+        with:
+          dotnet-version: '11.0.x'
       - name: Install Clang module dependencies
         if: runner.os == 'Linux'
         run: |
@@ -40,6 +44,9 @@ jobs:
           cmake --preset ${{ matrix.preset }} -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DSSC_BUILD_MODULES=${{ matrix.modules }}
           cmake --build $dir --parallel 2
           ctest --test-dir $dir --output-on-failure --no-tests=error
+          if ('${{ matrix.preset }}' -eq 'windows-dev') {
+              cmake --build $dir --target ssc_dotnet_check --parallel 2
+          }
           cmake --install $dir --prefix $prefix
           cmake -G Ninja -S tests/consumer -B build/consumer "-DCMAKE_PREFIX_PATH=$prefix" -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DUSE_MODULES=${{ matrix.modules }}
           cmake --build build/consumer --parallel 2

@@ -62,8 +62,11 @@ ssc::result<ssc::x509::certificate_store> open_machine_store()
 
 ## Build and defaults
 
-The proposed CMake options `SSC_ENABLE_OPENSSL` and `SSC_ENABLE_CNG` control
+The CMake options `SSC_ENABLE_OPENSSL` and `SSC_ENABLE_CNG` control
 which implementations are linked. They do not change the public API.
+`SSC_ENABLE_CNG` requires Windows 10 or Windows Server 2016 or newer for
+[CNG pseudo-handles](https://learn.microsoft.com/en-us/windows/win32/seccng/cng-algorithm-pseudo-handles)
+and `BCryptHash`. There is no legacy algorithm-handle fallback.
 
 | Platform | OpenSSL | CNG | Default for calls without a context |
 | --- | --- | --- | --- |

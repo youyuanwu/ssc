@@ -6,8 +6,13 @@
 
 **Available now:** `encoded()` and `rdns()` preserve the name DER and RDN
 groups. Each attribute has an `oid`, an `encoded_value` including its tag,
-and optional `text` for UTF8String, PrintableString and IA5String. Other
-encodings remain available as DER. Builders and formatting are planned.
+and optional UTF-8 `text` converted by the native provider, including for
+BMPString and UTF8String. Non-string values remain available as DER.
+`format()` reverses the RDN sequence
+for display, groups attributes with ` + ` and quotes values containing
+separators. Unrecognized value encodings use `#` followed by DER hex.
+The display format is not a canonical identity or a general RFC 4514 codec.
+Builders are planned.
 
 `distinguished_name::from_der` preserves the encoded name and exposes the
 ordered sequence of relative distinguished names (RDNs). An RDN can contain
@@ -19,41 +24,47 @@ commas.
 units, country codes and explicit OID/value pairs. Like
 [X500DistinguishedNameBuilder](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.x509certificates.x500distinguishednamebuilder?view=net-11.0),
 accept additions in display order and reverse the RDN sequence for DER.
-`add_rdn` groups attributes in one RDN. Escape display values per RFC 4514.
+`add_rdn` groups attributes in one RDN.
 Keep [store](stores.md) encoded-name equality separate from display formatting
 and provider path validation.
 
 ## Extension collection
 
 **Available now:** raw iteration and typed reads of `basic_constraints`,
-`key_usage`, `enhanced_key_usage` and `subject_alternative_name`. IP values
+`key_usage`, `enhanced_key_usage`, `subject_alternative_name`,
+`subject_key_identifier` and `authority_key_identifier`. IP values
 are network-order bytes. Other GeneralName forms retain their full tagged
 encoding in `other_names`. The remaining typed decoders and validation
 policies below are planned.
 
-`certificate::extensions()` returns an owning snapshot on demand.
+`certificate::find_extension(oid)` and `certificate::get_extension<T>()`
+look up one extension directly in the native certificate, without copying
+the other extensions. `certificate::extensions()` returns an owning snapshot
+on demand for iteration or repeated lookups.
 Each `extension` owns an OID, critical flag and the DER bytes inside the
 extension's OCTET STRING. Use numeric dotted OIDs for interchange; friendly
 names are optional display data. Retain unrecognized extensions for inspection.
 
 ```cpp
-auto extensions = cert.extensions();
-if (!extensions) return std::unexpected(extensions.error());
-auto san = extensions->get<ssc::x509::subject_alternative_name>();
+auto san = cert.get_extension<ssc::x509::subject_alternative_name>();
 ```
 
-`get<T>()` returns `ssc::result<std::optional<T>>`: absence is an empty
-optional; a malformed value or duplicate OID is an error. Raw iteration must
+On a snapshot, `find("2.5.29.17")` returns an owning raw extension if present. `get<T>()`
+returns `ssc::result<std::optional<typed_extension<T>>>`; the wrapper exposes
+`oid`, `critical`, `raw_data` and the decoded `value`. Absence is an empty
+optional. Direct and snapshot lookup require canonical numeric dotted OIDs
+and reject duplicates. Typed access also rejects
+malformed values. Raw iteration must
 not silently discard duplicates. Validation rejects unhandled critical
 extensions even if the application never asks to decode them.
 
 | Proposed type | Fields and use |
 | --- | --- |
-| `basic_constraints` | CA flag and optional path length; distinguish zero from absent |
-| `key_usage` | Signature, key agreement, encipherment, certificate and CRL signing bits |
+| `basic_constraints` | `certificate_authority` and optional `path_length`; distinguish zero from absent |
+| `key_usage` | `flags` uses .NET `X509KeyUsageFlags` bit values. `has(a \| b)` requires both flags. |
 | `enhanced_key_usage` | Purpose OIDs, including server/client authentication and code signing |
 | `subject_alternative_name` | DNS, IP, URI and email entries; preserve other GeneralName forms |
-| `subject_key_identifier`, `authority_key_identifier` | Key identifiers and optional authority issuer/serial |
+| `subject_key_identifier`, `authority_key_identifier` | `key_identifier` bytes; AKI also supports `raw_issuer`, a single directory `named_issuer` and padded `serial_number` bytes |
 | `authority_information_access` | Access method OIDs and locations for issuer discovery or OCSP |
 | `crl_distribution_points` | Distribution point names, reasons and issuers |
 | `certificate_policies` | Policy OIDs and encoded qualifiers |

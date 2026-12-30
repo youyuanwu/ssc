@@ -35,34 +35,55 @@ struct evp_hash final : hash_state {
         return {};
     }
 
-    result<bytes> finish() override
+    result<bytes> finish(bool reset) override
     {
         bytes output(EVP_MAX_MD_SIZE);
         unsigned int size = 0;
         if (EVP_DigestFinal_ex(ctx.get(), reinterpret_cast<unsigned char*>(output.data()), &size) != 1) {
             return failure("EVP_DigestFinal_ex");
         }
+        if (reset && EVP_DigestInit_ex2(ctx.get(), nullptr, nullptr) != 1) {
+            return failure("EVP_DigestInit_ex2");
+        }
         output.resize(size);
         return output;
     }
 };
 
+static const EVP_MD* digest_type(hash_algorithm algorithm)
+{
+    switch (algorithm) {
+    case hash_algorithm::sha256: return EVP_sha256();
+    case hash_algorithm::sha384: return EVP_sha384();
+    case hash_algorithm::sha512: return EVP_sha512();
+    default: return nullptr;
+    }
+}
+
 result<state_ptr> make_openssl_hash(hash_algorithm algorithm)
 {
-    const EVP_MD* md;
-    switch (algorithm) {
-    case hash_algorithm::sha256: md = EVP_sha256(); break;
-    case hash_algorithm::sha384: md = EVP_sha384(); break;
-    case hash_algorithm::sha512: md = EVP_sha512(); break;
-    default: return std::unexpected(error{errc::invalid_argument, "hasher::create"});
-    }
-
+    auto md = digest_type(algorithm);
+    if (!md) return std::unexpected(error{errc::invalid_argument, "hasher::create"});
     auto state = std::make_unique<evp_hash>();
     if (!state->ctx) return failure("EVP_MD_CTX_new");
     if (EVP_DigestInit_ex2(state->ctx.get(), md, nullptr) != 1) {
         return failure("EVP_DigestInit_ex2");
     }
     return state;
+}
+
+result<bytes> openssl_digest(hash_algorithm algorithm, byte_view input)
+{
+    auto md = digest_type(algorithm);
+    if (!md) return std::unexpected(error{errc::invalid_argument, "hash"});
+    bytes output(EVP_MAX_MD_SIZE);
+    std::size_t size = 0;
+    if (EVP_Q_digest(nullptr, EVP_MD_get0_name(md), nullptr, input.data(), input.size(),
+        reinterpret_cast<unsigned char*>(output.data()), &size) != 1) {
+        return failure("EVP_Q_digest");
+    }
+    output.resize(size);
+    return output;
 }
 
 result<bytes> openssl_hmac_sha256(byte_view key, byte_view input)

@@ -2,6 +2,7 @@
 
 #include <ssc/core.hpp>
 #include <memory>
+#include <string>
 
 namespace ssc {
 
@@ -29,6 +30,8 @@ struct digest {
     bool operator==(const digest&) const = default;
 };
 
+[[nodiscard]] std::string to_hex(byte_view data);
+
 namespace detail { struct hash_state; }
 
 class hasher {
@@ -41,9 +44,11 @@ public:
 
     [[nodiscard]] result<void> update(byte_view input);
     [[nodiscard]] result<digest> finish();
+    [[nodiscard]] result<digest> finish_and_reset();
 
 private:
     hasher(hash_algorithm algorithm, std::unique_ptr<detail::hash_state> state);
+    result<digest> complete(bool reset);
     hash_algorithm algorithm_;
     std::unique_ptr<detail::hash_state> state_;
 };
