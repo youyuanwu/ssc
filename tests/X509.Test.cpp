@@ -217,6 +217,7 @@ int main()
                 der = changed(std::move(der), "\x03\x02\x03\x86"sv, 3, flags);
                 return certificate_loader::load(ctx, der).value().copy_with_private_key(key);
             };
+
             auto agreement = usage(0x08);
             expect(!agreement && agreement.error().code == crypto::key_errc::incompatible_key);
             expect(usage(0x88).has_value());
@@ -229,6 +230,67 @@ int main()
             auto moved = std::move(key);
             auto invalid = cert.copy_with_private_key(key);
             expect(!invalid && invalid.error().code == errc::invalid_state);
+        }
+    };
+
+    "certificate_key_references_preserve_export_policy"_test = [] {
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = provider_context::create(choice).value();
+            auto key = crypto::private_key::generate_ec(ctx, crypto::ec_curve::nist_p256,
+                crypto::key_export_policy::exportable).value();
+            auto plain = with_subject_key(ctx, certificate_loader::load_file(ctx, "dotnet.pem").value(), key);
+            auto store = certificate_store::open_memory(ctx).value();
+            store.add(plain.copy_with_private_key(key).value()).value();
+            auto snapshot = store.certificates().value();
+            auto der = snapshot.at(0).get_private_key().value().export_unencrypted_pkcs8().value();
+            auto imported = crypto::private_key::import_unencrypted_der(ctx,
+                crypto::private_key_format::pkcs8, der.bytes()).value();
+            auto attached = plain.copy_with_private_key(imported).value();
+            auto denied = attached.get_private_key().value().export_unencrypted_pkcs8();
+            expect(!denied && denied.error().code == crypto::key_errc::key_not_exportable);
+        }
+    };
+
+    "combined_pem_requires_one_certificate_and_one_matching_key_in_either_order"_test = [] {
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = provider_context::create(choice).value();
+            auto signer = crypto::private_key::generate_ec(ctx, crypto::ec_curve::nist_p256,
+                crypto::key_export_policy::exportable).value();
+            auto fixture = certificate_loader::load_file(ctx, "dotnet.pem").value();
+            auto cert = with_subject_key(ctx, fixture, signer);
+            auto public_pem = cert.export_pem().value();
+            auto private_pem = signer.export_unencrypted_pkcs8_pem().value();
+            std::string_view key(reinterpret_cast<const char*>(private_pem.bytes().data()), private_pem.bytes().size());
+            auto load = [&](std::initializer_list<std::string_view> parts, certificate_limits limits = {}) {
+                std::size_t size = 0;
+                for (auto part : parts) size += part.size();
+                secure_buffer input(size);
+                auto dest = input.bytes().begin();
+                for (auto part : parts) dest = std::ranges::copy(as_bytes(part), dest).out;
+                return certificate_loader::load_combined_pem(ctx,
+                    {reinterpret_cast<const char*>(input.bytes().data()), size}, limits);
+            };
+            certificate_limits limits;
+            limits.max_input_bytes = public_pem.size() + 1 + key.size();
+            auto identity = load({public_pem, "\n", key}, limits).value();
+            expect(identity.has_private_key() && identity.selected_provider() == choice);
+            expect(std::ranges::equal(identity.raw_data(), cert.raw_data()));
+            auto exported = identity.get_private_key().value().export_unencrypted_pkcs8_pem();
+            expect(!exported && exported.error().code == crypto::key_errc::key_not_exportable);
+            expect(load({key, "\r\n\r\n", public_pem, "\r\n"}).value().has_private_key());
+            --limits.max_input_bytes;
+            auto large = load({public_pem, "\n", key}, limits);
+            expect(!large && large.error().code == errc::limit_exceeded);
+            expect(!load({public_pem}));
+            expect(!load({key, "\n", key}));
+            expect(!load({public_pem, "\n", public_pem}));
+            expect(!load({public_pem, "\n", key, "\n", key}));
+            expect(!load({key, "\n", public_pem, "\n", public_pem}));
+            expect(!load({public_pem, "\n-----BEGIN ENCRYPTED PRIVATE KEY-----\nAQID\n-----END ENCRYPTED PRIVATE KEY-----"}));
+            auto mismatch = load({fixture.export_pem().value(), "\n", key});
+            expect(!mismatch && mismatch.error().code == crypto::key_errc::key_mismatch);
         }
     };
 

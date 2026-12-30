@@ -63,12 +63,12 @@ Never retry a failed chain or key operation with a different backend.
    (default `/var/lib/sfcerts`). Distinguish an explicit file from a directory.
    Preserve configured `.crt`/`.pem` discovery and `.prv` or combined PEM
    key conventions. `LinuxCryptUtil::WritePrivateKey` uses
-   `PEM_write_PrivateKey` without a cipher. For a combined file, isolate
-   the certificate and single key blocks and call the [explicit PEM
-   overload](encoding.md) matching the label. Do not teach public-only
-   loaders to search for keys. Retain the legacy writer until its explicit
-   export policy and file permissions are verified. Keep CoreFX user-profile
-   paths out of SSC defaults.
+   `PEM_write_PrivateKey` without a cipher. Use `load_combined_pem` for a
+   single certificate and key in one file or `load_pem` for separate inputs.
+   Do not teach public-only loaders to search for keys. For legacy writers,
+   `export_unencrypted_pkcs8_pem()` produces the `PRIVATE KEY` block, not
+   the file. The adapter still owns permissions and publication. Keep CoreFX
+   user-profile paths out of SSC defaults.
 
    **Sidecar compatibility:** In the baseline, `ReadPrivateKey` and
    `ReadPrivateKeyPaths` compute `CertPathToPrivKeyPath(x509FilePath)` but

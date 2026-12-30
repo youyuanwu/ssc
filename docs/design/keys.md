@@ -6,9 +6,9 @@ Use `ssc.crypto` for key operations and `ssc.x509` for certificate association.
 An opaque `private_key` is a move-only capability. It can retain a reference
 to a provider-owned object without ever exposing the private bytes.
 The implemented [signature profiles](crypto.md#signature-profiles) support
-ephemeral generation, public key derivation, signing, verification and
-certificate association. Persistence, private export and external signing
-below are planned.
+ephemeral generation, [plain key interchange](encoding.md#unencrypted-private-keys),
+public key derivation, signing, verification and certificate association.
+Persistence, encrypted export and external signing below are planned.
 
 ## Attaching an existing key
 
@@ -63,9 +63,13 @@ operation errors when acquiring or using a key. Releasing a reference or
 removing a certificate does not destroy a persisted key. Never prompt for
 credentials during unattended operations. Reject unsupported guarantees.
 
-For legacy OpenSF writers only, `export_unencrypted_pkcs8()` explicitly
-requests plain PKCS#8 in a `secure_buffer`. It requires an exportable key
-and provider permission. Never select it because a password is absent,
+For legacy OpenSF writers, `export_unencrypted_pkcs8()` requests plain
+PKCS#8 DER and `export_unencrypted_pkcs8_pem()` requests PEM. Both return
+a `secure_buffer`. Pass `key_export_policy::exportable`
+as the final argument to generation or import to allow it. Otherwise export
+returns `key_errc::key_not_exportable`. The policy travels with the native
+handle through certificate association and store snapshots. It does not
+override provider permissions. Never select it because a password is absent,
 encryption failed or a TLS backend rejected a key. Importing a plain key
 does not grant export permission. Test denial on a non-exportable key and
 round-trip an explicitly exportable disposable key with the legacy reader.

@@ -29,17 +29,6 @@ static std::unexpected<error> win_error(std::string_view operation, Code code = 
     return std::unexpected(error{code, operation, error_source::crypt32, native});
 }
 
-static result<bytes> decode_base64(std::string_view text, std::size_t size)
-{
-    bytes output(size);
-    DWORD count = static_cast<DWORD>(size);
-    if (!CryptStringToBinaryA(text.data(), static_cast<DWORD>(text.size()),
-        CRYPT_STRING_BASE64 | CRYPT_STRING_STRICT, reinterpret_cast<BYTE*>(output.data()),
-        &count, nullptr, nullptr)) return win_error("CryptStringToBinaryA");
-    if (count != size) return der::invalid("PEM base64");
-    return output;
-}
-
 template<class T>
 static auto decode_object(LPCSTR type, byte_view input)
 {
@@ -528,7 +517,7 @@ static result<store_ptr> open_system(provider_context ctx, store_name name, stor
     return adopt_system_store(ctx, std::move(store), mode);
 }
 
-const backend crypt32_backend{decode_base64, encode_pkcs7, load_crypt32, decode_name,
+const backend crypt32_backend{encode_pkcs7, load_crypt32, decode_name,
     constraints, usage, purposes, alt_names, subject_id, authority_id, open_memory, open_system};
 
 }

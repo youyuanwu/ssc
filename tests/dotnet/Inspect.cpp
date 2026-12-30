@@ -140,8 +140,13 @@ static void inspect(const certificate_collection& collection)
     }
 }
 
+static std::string_view pem_text(const secure_buffer& input)
+{
+    return {reinterpret_cast<const char*>(input.bytes().data()), input.bytes().size()};
+}
+
 static void check_signature(const provider_context& ctx, crypto::signature_scheme scheme,
-    std::string_view pem, byte_view signature)
+    std::string_view pem, byte_view signature, const std::array<secure_buffer, 3>& keys)
 {
     using namespace std::string_view_literals;
     auto message = std::as_bytes(std::span("SSC\0signatures"sv));
@@ -149,6 +154,20 @@ static void check_signature(const provider_context& ctx, crypto::signature_schem
     auto key = cert.public_key().value();
     if (!key.verify(scheme, message, signature).value() || key.verify(scheme, {}, signature).value()) {
         throw std::runtime_error("Unexpected verification result for .NET signature");
+    }
+    for (std::size_t i = 0; i < keys.size(); ++i) {
+        auto input = pem_text(keys[i]);
+        auto imported = i == 2 ? certificate_loader::load_combined_pem(ctx, input).value()
+                               : certificate_loader::load_pem(ctx, pem, input).value();
+        if (!std::ranges::equal(imported.raw_data(), cert.raw_data())) {
+            throw std::runtime_error("Unexpected PEM certificate");
+        }
+        auto recovered = imported.get_private_key().value();
+        auto denied = recovered.export_unencrypted_pkcs8();
+        if (denied || denied.error().code != crypto::key_errc::key_not_exportable ||
+            !key.verify(scheme, message, recovered.sign(scheme, message).value()).value()) {
+            throw std::runtime_error("Unexpected .NET key import result");
+        }
     }
     auto identity = [&] {
         auto signer = scheme == crypto::signature_scheme::rsa_pss_sha256
@@ -160,6 +179,10 @@ static void check_signature(const provider_context& ctx, crypto::signature_schem
         std::string issued;
         if (!std::getline(std::cin, issued, '\0')) throw std::runtime_error("Expected a .NET-issued certificate");
         auto leaf = certificate_loader::load(ctx, std::as_bytes(std::span(issued))).value();
+        auto mismatch = certificate_loader::load_pem(ctx, issued, pem_text(keys.front()));
+        if (mismatch || mismatch.error().code != crypto::key_errc::key_mismatch) {
+            throw std::runtime_error("Expected rejection of the issuer key for the subject");
+        }
         auto attached = leaf.copy_with_private_key(signer).value();
         if (leaf.has_private_key() || !attached.has_private_key() || !std::ranges::equal(leaf.raw_data(), attached.raw_data())) {
             throw std::runtime_error("Incorrect key association");
@@ -181,12 +204,22 @@ int main(int argc, char** argv)
     bool signatures = argc == 4 && std::string_view(argv[1]) == "--signature";
     std::string pem, pkcs7;
     bytes signature;
+    std::array<secure_buffer, 3> keys;
     if (signatures) {
         std::string_view hex = argv[3];
         if ((std::string_view(argv[2]) != "rsa" && std::string_view(argv[2]) != "ec") ||
             hex.empty() || hex.size() % 2 || !std::getline(std::cin, pem, '\0')) {
             std::cerr << "Expected --signature rsa|ec HEX and a certificate on stdin\n";
             return 2;
+        }
+        for (auto& input : keys) {
+            input.resize(32769);
+            if (!std::cin.getline(reinterpret_cast<char*>(input.bytes().data()), 32769, '\0') ||
+                std::cin.eof() || std::cin.gcount() <= 1) {
+                std::cerr << "Expected a disposable .NET test key\n";
+                return 2;
+            }
+            input.resize(static_cast<std::size_t>(std::cin.gcount() - 1));
         }
         while (!hex.empty()) {
             unsigned value;
@@ -213,7 +246,7 @@ int main(int argc, char** argv)
             }
             if (signatures) {
                 check_signature(ctx, std::string_view(argv[2]) == "rsa" ? crypto::signature_scheme::rsa_pss_sha256
-                    : crypto::signature_scheme::ecdsa_p256_sha256, pem, signature);
+                    : crypto::signature_scheme::ecdsa_p256_sha256, pem, signature, keys);
                 continue;
             }
             auto store = certificate_store::open_memory(ctx).value();

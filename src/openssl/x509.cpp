@@ -26,16 +26,6 @@ static std::unexpected<error> failure(std::string_view operation,
     return std::unexpected(error{code, operation, error_source::openssl, ERR_peek_last_error()});
 }
 
-static result<bytes> decode_base64(std::string_view text, std::size_t size)
-{
-    bytes output(text.size() / 4 * 3);
-    auto count = EVP_DecodeBlock(reinterpret_cast<unsigned char*>(output.data()),
-        reinterpret_cast<const unsigned char*>(text.data()), static_cast<int>(text.size()));
-    if (count != static_cast<int>(output.size())) return failure("EVP_DecodeBlock");
-    output.resize(size);
-    return output;
-}
-
 template<auto Decode, auto Free>
 static auto decode(byte_view input)
 {
@@ -397,7 +387,7 @@ static result<store_ptr> open_memory(provider_context ctx)
     return std::make_unique<openssl_memory_store>(ctx);
 }
 
-const backend openssl_backend{decode_base64, encode_pkcs7, load_openssl, decode_name,
+const backend openssl_backend{encode_pkcs7, load_openssl, decode_name,
     constraints, usage, purposes, alt_names, subject_id, authority_id, open_memory};
 
 }

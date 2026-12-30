@@ -10,6 +10,7 @@ import ssc.x509.backend;
 #include <algorithm>
 #endif
 
+#include "base64.hpp"
 #include "certificate_file.hpp"
 #include "private_key.hpp"
 #include "public_key.hpp"
@@ -38,31 +39,19 @@ std::error_code make_error_code(certificate_errc code) noexcept
 
 static constexpr std::string_view begin_pem = "-----BEGIN CERTIFICATE-----";
 static constexpr std::string_view end_pem = "-----END CERTIFICATE-----";
-static constexpr std::string_view whitespace = " \t\r\n";
+using crypto::detail::whitespace;
+using crypto::detail::decoded_size;
 
-static std::optional<std::size_t> decoded_size(std::string_view body, bool allow_whitespace = false)
+static result<bytes> decode_certificate_base64(provider choice, std::string_view body, std::size_t size)
 {
-    constexpr std::string_view alphabet =
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    std::size_t count = 0;
-    unsigned padding = 0;
-    std::size_t last = 0;
-    for (char c : body) {
-        if (allow_whitespace && whitespace.contains(c)) continue;
-        ++count;
-        if (c == '=') {
-            if (++padding > 2) return std::nullopt;
-        } else {
-            last = alphabet.find(c);
-            if (padding || last == alphabet.npos) return std::nullopt;
-        }
-    }
-    // Native Base64 decoders may ignore nonzero unused bits in the last digit.
-    if (count % 4 || (last & ((1u << (padding * 2)) - 1))) return std::nullopt;
-    return count / 4 * 3 - padding;
+    bytes output(size + 2);
+    auto status = crypto::detail::decode_base64(choice, body, output, size);
+    if (!status) return std::unexpected(status.error());
+    output.resize(size);
+    return output;
 }
 
-static result<bytes> decode_pem(const detail::backend& api, std::string_view text, std::size_t maximum,
+static result<bytes> decode_pem(provider choice, std::string_view text, std::size_t maximum,
     std::string_view begin = begin_pem, std::string_view end = end_pem)
 {
     auto line = [&] {
@@ -74,17 +63,19 @@ static result<bytes> decode_pem(const detail::backend& api, std::string_view tex
     };
     while (text.starts_with('\n') || text.starts_with("\r\n")) line();
     if (line() != begin) return invalid("PEM header");
-    std::string body;
+    const auto content = text;
     while (!text.empty()) {
+        const auto offset = content.size() - text.size();
         auto part = line();
         if (part == end) {
             if (text.find_first_not_of(whitespace) != text.npos) return invalid("PEM ending");
+            auto body = content.substr(0, offset);
             auto size = decoded_size(body);
             if (!size || !*size) return invalid("PEM base64");
             if (*size > maximum) return std::unexpected(error{errc::limit_exceeded, "DER size"});
-            return api.decode_base64(body, *size);
+            return decode_certificate_base64(choice, body, *size);
         }
-        body += part;
+        if (part.find_first_of(whitespace) != part.npos) return invalid("PEM base64");
     }
     return invalid("PEM footer");
 }
@@ -120,7 +111,7 @@ result<certificate> certificate_loader::load(const provider_context& ctx, byte_v
     if (input.front() == std::byte{0x30}) {
         return load_der(ctx, input, limits);
     }
-    auto decoded = decode_pem(detail::backend_for(ctx.selected_provider()),
+    auto decoded = decode_pem(ctx.selected_provider(),
         {reinterpret_cast<const char*>(input.data()), input.size()}, limits.max_der_bytes);
     if (!decoded) return std::unexpected(decoded.error());
     return load_der(ctx, *decoded, limits, &*decoded);
@@ -167,6 +158,52 @@ result<certificate> certificate_loader::load_file(const std::filesystem::path& p
     return load_file(*ctx, path, limits);
 }
 
+result<certificate> certificate_loader::load_pem(std::string_view cert_pem, std::string_view key_pem,
+    certificate_limits limits)
+{
+    auto ctx = provider_context::create();
+    if (!ctx) return std::unexpected(ctx.error());
+    return load_pem(*ctx, cert_pem, key_pem, limits);
+}
+
+result<certificate> certificate_loader::load_pem(const provider_context& ctx, std::string_view cert_pem,
+    std::string_view key_pem, certificate_limits limits)
+{
+    auto input = std::as_bytes(std::span(cert_pem));
+    if (!input.empty() && input.front() == std::byte{0x30}) return invalid("expected certificate PEM");
+    auto cert = load(ctx, input, limits);
+    if (!cert) return std::unexpected(cert.error());
+    auto key = crypto::private_key::import_from_pem(ctx, key_pem);
+    if (!key) return std::unexpected(key.error());
+    return cert->copy_with_private_key(*key);
+}
+
+result<certificate> certificate_loader::load_combined_pem(std::string_view pem, certificate_limits limits)
+{
+    auto ctx = provider_context::create();
+    if (!ctx) return std::unexpected(ctx.error());
+    return load_combined_pem(*ctx, pem, limits);
+}
+
+result<certificate> certificate_loader::load_combined_pem(const provider_context& ctx, std::string_view pem,
+    certificate_limits limits)
+{
+    if (!valid_limits(limits)) return std::unexpected(error{errc::invalid_argument, "certificate limits"});
+    if (pem.size() > limits.max_input_bytes) return std::unexpected(error{errc::limit_exceeded, "combined PEM"});
+    constexpr std::string_view begin = "-----BEGIN ";
+    pem = crypto::detail::trim_pem(pem);
+    if (!pem.starts_with(begin)) return invalid("combined PEM header");
+    auto second = pem.find(begin, begin.size());
+    if (second == pem.npos || pem[second - 1] != '\n' || pem.find(begin, second + begin.size()) != pem.npos) {
+        return invalid("expected two PEM blocks");
+    }
+    auto cert = crypto::detail::trim_pem(pem.substr(0, second));
+    auto key = pem.substr(second);
+    if (key.starts_with(begin_pem)) std::swap(cert, key);
+    if (!cert.starts_with(begin_pem) || key.starts_with(begin_pem)) return invalid("expected one certificate");
+    return load_pem(ctx, cert, key, limits);
+}
+
 result<certificate_collection> certificate_loader::load_pem_bundle(byte_view input, certificate_collection_limits limits)
 {
     auto ctx = provider_context::create();
@@ -201,7 +238,6 @@ result<certificate_collection> certificate_loader::load_pem_bundle(const provide
     certificate_collection certificates(ctx);
     if (input.empty()) return certificates;
     std::string_view text(reinterpret_cast<const char*>(input.data()), input.size());
-    const auto& api = detail::backend_for(ctx.selected_provider());
     std::size_t offset = 0;
     while (true) {
         auto start = text.find(begin_pem, offset);
@@ -217,7 +253,7 @@ result<certificate_collection> certificate_loader::load_pem_bundle(const provide
         if (!valid_pem_suffix(text.substr(after))) continue;
         auto encoded = text.substr(offset, end - offset);
         offset = after;
-        auto size = decoded_size(encoded, true);
+        auto size = decoded_size(encoded);
         if (!size) continue; // Not a PEM block recognized by ImportFromPem.
         if (!*size) return invalid("empty certificate");
         if (after - start > limits.per_certificate.max_input_bytes ||
@@ -226,10 +262,7 @@ result<certificate_collection> certificate_loader::load_pem_bundle(const provide
             return std::unexpected(error{errc::limit_exceeded, "PEM certificate collection"});
         }
         remaining_der -= *size;
-        std::string body;
-        body.reserve(encoded.size());
-        for (char c : encoded) if (!whitespace.contains(c)) body += c;
-        auto decoded = api.decode_base64(body, *size);
+        auto decoded = decode_certificate_base64(ctx.selected_provider(), encoded, *size);
         if (!decoded) return std::unexpected(decoded.error());
         auto cert = load_der(ctx, *decoded, limits.per_certificate, &*decoded);
         if (!cert) return std::unexpected(cert.error());
@@ -322,7 +355,7 @@ result<certificate_collection> certificate_loader::load_pkcs7(const provider_con
     bytes decoded;
     if (input.front() != std::byte{0x30}) {
         std::string_view text(reinterpret_cast<const char*>(input.data()), input.size());
-        auto der = decode_pem(detail::backend_for(ctx.selected_provider()), text, limits.max_input_bytes,
+        auto der = decode_pem(ctx.selected_provider(), text, limits.max_input_bytes,
             "-----BEGIN PKCS7-----", "-----END PKCS7-----");
         if (!der) return std::unexpected(der.error());
         decoded = std::move(*der);

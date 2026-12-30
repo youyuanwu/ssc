@@ -25,7 +25,7 @@ namespace crypto {
 enum class errc { invalid_hash_algorithm = 1 };
 enum class key_errc {
     invalid_key_size = 1, unsupported_curve, invalid_signature_scheme, incompatible_key,
-    key_not_found, key_already_present, key_mismatch
+    key_not_found, key_already_present, key_mismatch, invalid_key_encoding, key_not_exportable
 };
 
 [[nodiscard]] std::error_code make_error_code(errc code) noexcept;
@@ -34,6 +34,8 @@ enum class key_errc {
 enum class hash_algorithm { sha256, sha384, sha512 };
 enum class ec_curve { nist_p256 };
 enum class signature_scheme { rsa_pss_sha256, ecdsa_p256_sha256 };
+enum class private_key_format { pkcs8, rsa_pkcs1, ec_sec1 };
+enum class key_export_policy { non_exportable, exportable };
 
 struct digest {
     hash_algorithm algorithm;
@@ -63,21 +65,36 @@ private:
 
 class private_key {
 public:
-    [[nodiscard]] static result<private_key> generate_rsa(unsigned bits);
-    [[nodiscard]] static result<private_key> generate_rsa(const provider_context& ctx, unsigned bits);
-    [[nodiscard]] static result<private_key> generate_ec(ec_curve curve);
-    [[nodiscard]] static result<private_key> generate_ec(const provider_context& ctx, ec_curve curve);
+    [[nodiscard]] static result<private_key> generate_rsa(unsigned bits,
+        key_export_policy policy = key_export_policy::non_exportable);
+    [[nodiscard]] static result<private_key> generate_rsa(const provider_context& ctx, unsigned bits,
+        key_export_policy policy = key_export_policy::non_exportable);
+    [[nodiscard]] static result<private_key> generate_ec(ec_curve curve,
+        key_export_policy policy = key_export_policy::non_exportable);
+    [[nodiscard]] static result<private_key> generate_ec(const provider_context& ctx, ec_curve curve,
+        key_export_policy policy = key_export_policy::non_exportable);
+    [[nodiscard]] static result<private_key> import_unencrypted_der(private_key_format format, byte_view input,
+        key_export_policy policy = key_export_policy::non_exportable);
+    [[nodiscard]] static result<private_key> import_unencrypted_der(const provider_context& ctx,
+        private_key_format format, byte_view input, key_export_policy policy = key_export_policy::non_exportable);
+    [[nodiscard]] static result<private_key> import_from_pem(std::string_view pem,
+        key_export_policy policy = key_export_policy::non_exportable);
+    [[nodiscard]] static result<private_key> import_from_pem(const provider_context& ctx, std::string_view pem,
+        key_export_policy policy = key_export_policy::non_exportable);
     private_key(private_key&&) noexcept;
     private_key& operator=(private_key&&) noexcept;
     ~private_key();
 
     [[nodiscard]] result<crypto::public_key> public_key() const;
+    [[nodiscard]] result<secure_buffer> export_unencrypted_pkcs8() const;
+    [[nodiscard]] result<secure_buffer> export_unencrypted_pkcs8_pem() const;
     [[nodiscard]] result<bytes> sign(signature_scheme scheme, byte_view data) const;
 
 private:
     friend struct detail::private_key_impl;
     explicit private_key(std::shared_ptr<const detail::private_key_impl> impl);
-    static result<private_key> generate(const provider_context& ctx, signature_scheme scheme, unsigned bits);
+    static result<private_key> generate(const provider_context& ctx, signature_scheme scheme, unsigned bits,
+        key_export_policy policy);
     std::shared_ptr<const detail::private_key_impl> impl_;
 };
 

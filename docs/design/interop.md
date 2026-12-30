@@ -30,8 +30,13 @@ the recovered key. SSC verifies that signature using the public certificate.
 SSC attaches the matching subject key, drops the original key wrapper and
 signs through `get_private_key()`. .NET verifies with the issued certificate.
 Both directions sign a binary message with an embedded
-NUL and reject a different message. Only public data crosses the process
-boundary. The [signature profiles](crypto.md#signature-profiles) explicitly
+NUL and reject a different message. For the key interchange check, .NET
+sends only its disposable test keys over the local child's redirected stdin
+as PKCS#8 with embedded whitespace, RSA PKCS#1 or EC SEC1 PEM, and combined
+certificate/key PEM. .NET `CreateFromPem` and SSC `load_combined_pem` read the
+same combined input, certificate first for RSA and key first for EC. SSC checks
+association, signing and denial of private re-export. Do not use production
+keys or log the pipe contents. The [signature profiles](crypto.md#signature-profiles) explicitly
 select RSA-PSS and DER ECDSA rather than platform defaults.
 
 The checker then reads the public fixtures and compares every enabled provider

@@ -22,18 +22,38 @@ static std::unexpected<error> key_failure(std::string_view operation)
     return std::unexpected(error{ssc::errc::provider_failure, operation, error_source::openssl, ERR_peek_last_error()});
 }
 
-result<std::string> openssl_encode_pem(byte_view der, const char* label)
+using base64_context = std::unique_ptr<EVP_ENCODE_CTX, decltype(&EVP_ENCODE_CTX_free)>;
+
+result<void> openssl_decode_base64(std::string_view text, std::span<std::byte> output, std::size_t size)
 {
-    std::unique_ptr<BIO, decltype(&BIO_free)> bio(BIO_new(BIO_s_mem()), BIO_free);
-    if (!bio || PEM_write_bio(bio.get(), label, "",
-        reinterpret_cast<const unsigned char*>(der.data()), static_cast<long>(der.size())) <= 0) {
-        return key_failure("PEM_write_bio");
+    base64_context ctx(EVP_ENCODE_CTX_new(), EVP_ENCODE_CTX_free);
+    if (!ctx) return key_failure("EVP_ENCODE_CTX_new");
+    EVP_DecodeInit(ctx.get());
+    auto data = reinterpret_cast<unsigned char*>(output.data());
+    int written = 0, tail = 0;
+    if (EVP_DecodeUpdate(ctx.get(), data, &written, reinterpret_cast<const unsigned char*>(text.data()),
+        static_cast<int>(text.size())) < 0) return key_failure("EVP_DecodeUpdate");
+    if (EVP_DecodeFinal(ctx.get(), data + written, &tail) != 1) return key_failure("EVP_DecodeFinal");
+    if (static_cast<std::size_t>(written + tail) != size) {
+        return std::unexpected(error{ssc::errc::provider_failure, "EVP_DecodeUpdate size"});
     }
-    char* text = nullptr;
-    auto length = BIO_get_mem_data(bio.get(), &text);
-    if (length <= 0) return key_failure("BIO_get_mem_data");
-    if (text[length - 1] == '\n') --length;
-    return std::string(text, length);
+    return {};
+}
+
+result<void> openssl_encode_base64_lines(byte_view der, std::span<char> output)
+{
+    base64_context ctx(EVP_ENCODE_CTX_new(), EVP_ENCODE_CTX_free);
+    if (!ctx) return key_failure("EVP_ENCODE_CTX_new");
+    EVP_EncodeInit(ctx.get());
+    auto data = reinterpret_cast<unsigned char*>(output.data());
+    int written = 0, tail = 0;
+    if (EVP_EncodeUpdate(ctx.get(), data, &written, reinterpret_cast<const unsigned char*>(der.data()),
+        static_cast<int>(der.size())) != 1) return key_failure("EVP_EncodeUpdate");
+    EVP_EncodeFinal(ctx.get(), data + written, &tail);
+    if (static_cast<std::size_t>(written + tail) + 1 != output.size()) {
+        return std::unexpected(error{ssc::errc::provider_failure, "EVP_EncodeUpdate size"});
+    }
+    return {};
 }
 
 using evp_key = std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)>;
@@ -67,8 +87,8 @@ static result<evp_key> import_public_key(byte_view spki)
 }
 
 struct openssl_private_key final : private_key_impl {
-    openssl_private_key(provider_context ctx, signature_scheme scheme, unsigned bits, evp_key handle)
-        : private_key_impl(ctx, scheme, bits), key(std::move(handle)) {}
+    openssl_private_key(provider_context ctx, signature_scheme scheme, unsigned bits, key_export_policy policy, evp_key handle)
+        : private_key_impl(ctx, scheme, bits, policy), key(std::move(handle)) {}
 
     result<bytes> export_spki() const override
     {
@@ -77,6 +97,19 @@ struct openssl_private_key final : private_key_impl {
         bytes der(size);
         auto cursor = reinterpret_cast<unsigned char*>(der.data());
         if (i2d_PUBKEY(key.get(), &cursor) != size) return key_failure("i2d_PUBKEY");
+        return der;
+    }
+
+    result<secure_buffer> export_pkcs8() const override
+    {
+        std::unique_ptr<PKCS8_PRIV_KEY_INFO, decltype(&PKCS8_PRIV_KEY_INFO_free)> info(
+            EVP_PKEY2PKCS8(key.get()), PKCS8_PRIV_KEY_INFO_free);
+        if (!info) return key_failure("EVP_PKEY2PKCS8");
+        int size = i2d_PKCS8_PRIV_KEY_INFO(info.get(), nullptr);
+        if (size <= 0) return key_failure("i2d_PKCS8_PRIV_KEY_INFO");
+        secure_buffer der(size);
+        auto cursor = reinterpret_cast<unsigned char*>(der.bytes().data());
+        if (i2d_PKCS8_PRIV_KEY_INFO(info.get(), &cursor) != size) return key_failure("i2d_PKCS8_PRIV_KEY_INFO");
         return der;
     }
 
@@ -106,13 +139,46 @@ struct openssl_private_key final : private_key_impl {
     evp_key key;
 };
 
-result<key_ptr> generate_openssl_key(provider_context ctx, signature_scheme scheme, unsigned bits)
+result<key_ptr> generate_openssl_key(provider_context ctx, signature_scheme scheme, unsigned bits,
+    key_export_policy policy)
 {
     evp_key key(scheme == signature_scheme::rsa_pss_sha256
         ? EVP_PKEY_Q_keygen(nullptr, nullptr, "RSA", static_cast<std::size_t>(bits))
         : EVP_PKEY_Q_keygen(nullptr, nullptr, "EC", "prime256v1"), EVP_PKEY_free);
     if (!key) return key_failure("EVP_PKEY_Q_keygen");
-    return std::make_shared<openssl_private_key>(ctx, scheme, bits, std::move(key));
+    return std::make_shared<openssl_private_key>(ctx, scheme, bits, policy, std::move(key));
+}
+
+result<key_ptr> import_openssl_key(provider_context ctx, const key_input& input, key_export_policy policy)
+{
+    auto cursor = reinterpret_cast<const unsigned char*>(input.encoded.data());
+    auto end = cursor + input.encoded.size();
+    int type = input.scheme == signature_scheme::rsa_pss_sha256 ? EVP_PKEY_RSA : EVP_PKEY_EC;
+    auto size = static_cast<long>(input.encoded.size());
+    auto invalid = [](std::string_view operation) {
+        return std::unexpected(error{key_errc::invalid_key_encoding, operation, error_source::openssl, ERR_peek_last_error()});
+    };
+    evp_key key(nullptr, EVP_PKEY_free);
+    if (input.format == private_key_format::pkcs8) {
+        std::unique_ptr<PKCS8_PRIV_KEY_INFO, decltype(&PKCS8_PRIV_KEY_INFO_free)> info(
+            d2i_PKCS8_PRIV_KEY_INFO(nullptr, &cursor, size), PKCS8_PRIV_KEY_INFO_free);
+        if (!info || cursor != end) return invalid("d2i_PKCS8_PRIV_KEY_INFO");
+        key.reset(EVP_PKCS82PKEY(info.get()));
+        if (!key) return invalid("EVP_PKCS82PKEY");
+    } else {
+        key.reset(d2i_PrivateKey(type, nullptr, &cursor, size));
+        if (!key || cursor != end) return invalid("d2i_PrivateKey");
+    }
+    if (EVP_PKEY_get_base_id(key.get()) != type || EVP_PKEY_get_bits(key.get()) != static_cast<int>(input.bits)) {
+        return std::unexpected(error{key_errc::incompatible_key, "private key algorithm or size"});
+    }
+    evp_operation check(EVP_PKEY_CTX_new_from_pkey(nullptr, key.get(), nullptr), EVP_PKEY_CTX_free);
+    if (!check) return key_failure("EVP_PKEY_CTX_new_from_pkey");
+    int valid = EVP_PKEY_pairwise_check(check.get());
+    if (valid < 0) return key_failure("EVP_PKEY_pairwise_check");
+    if (!valid) return std::unexpected(error{key_errc::invalid_key_encoding, "EVP_PKEY_pairwise_check",
+        error_source::openssl, ERR_peek_last_error()});
+    return std::make_shared<openssl_private_key>(ctx, input.scheme, input.bits, policy, std::move(key));
 }
 
 result<bool> openssl_verify(signature_scheme scheme, byte_view spki, byte_view digest, byte_view signature)

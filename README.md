@@ -6,10 +6,10 @@ headers. Available components:
 | Module | Header | Functionality |
 | --- | --- | --- |
 | `ssc.core` | `<ssc/core.hpp>` | Results and errors, move-only secret storage, erasure, fixed-time comparison and OS random bytes |
-| `ssc.crypto` | `<ssc/crypto.hpp>` | Provider selection, one-shot and incremental SHA-256/384/512, HMAC-SHA-256, ephemeral RSA and EC keys, signatures, public key inspection, SPKI export and fingerprints |
+| `ssc.crypto` | `<ssc/crypto.hpp>` | Provider selection, one-shot and incremental SHA-256/384/512, HMAC-SHA-256, ephemeral RSA and EC keys, unencrypted key interchange, signatures, public key inspection, SPKI export and fingerprints |
 | `ssc.x509` | `<ssc/x509.hpp>` | Public DER/PEM certificates, private key association, names, validity, serials, version, signature OID, SHA-2 fingerprints, raw and typed extensions, PEM and PKCS#7 collections, memory, directory and Windows system stores, typed searches |
 
-Private key import and persistence, chain validation, CMS and TLS are
+Encrypted private keys, key persistence, PFX, chain validation, CMS and TLS are
 [planned](docs/design/README.md), not implemented yet.
 See [intentional differences from .NET and OpenSF](docs/design/api-parity.md#intentional-differences)
 for certificate identity, lookup, store mutation and signing semantics.
@@ -115,6 +115,39 @@ as the first argument. Private keys are move-only and ephemeral. Their public
 keys do not retain the private handle. Supply the original message, not a
 digest. Check the **contained boolean** after checking `result`: `false`
 means the signature did not verify. See [signature profiles](docs/design/crypto.md#signature-profiles).
+
+## Load an existing PEM identity
+
+Use `certificate_loader::load_pem` for separate blocks or
+`certificate_loader::load_combined_pem` for one certificate and one
+unencrypted key in either order. SSC verifies that the key matches,
+keeps it ephemeral and disables private export by default.
+
+```cpp
+import std;
+import ssc.x509;
+
+ssc::result<ssc::x509::certificate> load_identity(
+    std::string_view cert_pem, const ssc::secure_string& key_pem)
+{
+    return ssc::x509::certificate_loader::load_pem(cert_pem, key_pem.view());
+}
+
+ssc::result<ssc::x509::certificate> load_identity(const ssc::secure_string& combined)
+{
+    return ssc::x509::certificate_loader::load_combined_pem(combined.view());
+}
+```
+
+For a key alone use `private_key::import_from_pem(text)` or
+`private_key::import_unencrypted_der(format, bytes)` in `ssc::crypto`.
+Both accept PKCS#8, RSA PKCS#1 and EC SEC1. The caller owns the input and
+must protect it. SSC never prompts for a password or tries another format.
+For legacy writers, `export_unencrypted_pkcs8()` returns DER and
+`export_unencrypted_pkcs8_pem()` returns `PRIVATE KEY` PEM. Both return a
+wipe-on-destruction `secure_buffer` and require `key_export_policy::exportable`
+at generation or import. Do not log the output or copy it to ordinary strings.
+See [key formats and limits](docs/design/encoding.md#unencrypted-private-keys).
 
 ## Attach a matching private key
 

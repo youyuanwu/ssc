@@ -18,13 +18,15 @@ element limits before native X.509 decoding.
 The selected backend decodes Base64 separately so the same checks apply to
 PEM input and fingerprints always cover the exact input DER.
 
-- [OpenSSL](../../src/openssl/x509.cpp) uses `EVP_DecodeBlock`, `d2i_X509`,
+- [OpenSSL](../../src/openssl/x509.cpp) uses [EVP_DecodeUpdate and EVP_DecodeFinal](../../src/openssl/keys.cpp), `d2i_X509`,
   native name and time accessors, and typed extension decoders.
-- [Windows](../../src/windows/crypt32.cpp) uses `CryptStringToBinaryA`,
+- [Windows](../../src/windows/crypt32.cpp) uses [CryptStringToBinaryA](../../src/windows/keys.cpp),
   `CertCreateCertificateContext`, `CERT_INFO` and `CryptDecodeObjectEx`.
 
 SSC checks the Base64 alphabet, padding placement and unused bits without
-re-encoding the input. Only `export_pem()` invokes the native PEM encoder.
+re-encoding the input. Native decoders consume whitespace directly from
+the original PEM slice. SSC retains the decoded size check and allows
+space for padding bytes written by older OpenSSL decoders.
 Crypt32 receives the bounded input span directly and retains its own copy
 in the certificate context. OpenSSL keeps the original bytes alongside its
 `X509` handle, taking ownership of file or PEM buffers and copying borrowed

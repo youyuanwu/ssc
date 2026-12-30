@@ -59,7 +59,7 @@ if(WIN32)
     target_link_libraries(ssc_core PRIVATE bcrypt)
 endif()
 
-target_sources(ssc_crypto PRIVATE src/crypto.cpp src/keys.cpp)
+target_sources(ssc_crypto PRIVATE src/crypto.cpp src/keys.cpp src/key_encoding.cpp)
 target_link_libraries(ssc_crypto PUBLIC ssc::core)
 target_sources(ssc_x509 PRIVATE src/x509.cpp src/der.cpp src/extensions.cpp src/stores.cpp)
 target_link_libraries(ssc_x509 PUBLIC ssc::crypto)

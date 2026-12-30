@@ -6,6 +6,7 @@ import ssc.crypto.backend;
 #include "backend.hpp"
 #include <algorithm>
 #include <array>
+#include <type_traits>
 #include <utility>
 #endif
 
@@ -27,6 +28,8 @@ std::error_code make_error_code(key_errc code) noexcept
             case key_errc::key_not_found: return "Certificate has no private key";
             case key_errc::key_already_present: return "Certificate already has a private key";
             case key_errc::key_mismatch: return "Private key does not match the certificate";
+            case key_errc::invalid_key_encoding: return "Invalid private key encoding";
+            case key_errc::key_not_exportable: return "Private key export is not permitted";
             }
             return "Unknown SSC key error";
         }
@@ -35,17 +38,45 @@ std::error_code make_error_code(key_errc code) noexcept
     return {static_cast<int>(code), instance};
 }
 
-result<std::string> detail::encode_pem(provider choice, byte_view der, const char* label)
+static result<void> encode_lines(provider choice, byte_view der, std::span<char> output)
 {
     switch (choice) {
 #ifdef SSC_ENABLE_CNG
-    case provider::cng: return cng_encode_pem(der, label);
+    case provider::cng: return detail::cng_encode_base64_lines(der, output);
 #endif
 #ifdef SSC_ENABLE_OPENSSL
-    case provider::openssl: return openssl_encode_pem(der, label);
+    case provider::openssl: return detail::openssl_encode_base64_lines(der, output);
 #endif
     default: return std::unexpected(error{ssc::errc::not_supported, "encode_pem"});
     }
+}
+
+template<class Buffer>
+static result<Buffer> pem_buffer(provider choice, byte_view der, std::string_view label)
+{
+    const auto header = std::string("-----BEGIN ") + std::string(label) + "-----\n";
+    const auto footer = std::string("-----END ") + std::string(label) + "-----";
+    const auto encoded = (der.size() + 2) / 3 * 4;
+    const auto body = encoded + (encoded + 63) / 64;
+    Buffer result;
+    result.resize(header.size() + body + footer.size());
+    std::span<char> output;
+    if constexpr (std::is_same_v<Buffer, secure_buffer>) {
+        output = {reinterpret_cast<char*>(result.bytes().data()), result.bytes().size()};
+    } else {
+        output = result;
+    }
+    std::ranges::copy(header, output.begin());
+    // Both encoders can write a NUL terminator where the footer will start.
+    auto status = encode_lines(choice, der, output.subspan(header.size(), body + 1));
+    if (!status) return std::unexpected(status.error());
+    std::ranges::copy(footer, output.last(footer.size()).begin());
+    return result;
+}
+
+result<std::string> detail::encode_pem(provider choice, byte_view der, const char* label)
+{
+    return pem_buffer<std::string>(choice, der, label);
 }
 
 private_key::private_key(detail::key_ptr impl) : impl_(std::move(impl)) {}
@@ -53,44 +84,63 @@ private_key::private_key(private_key&&) noexcept = default;
 private_key& private_key::operator=(private_key&&) noexcept = default;
 private_key::~private_key() = default;
 
-result<private_key> private_key::generate(const provider_context& ctx, signature_scheme scheme, unsigned bits)
+result<private_key> private_key::generate(const provider_context& ctx, signature_scheme scheme, unsigned bits,
+    key_export_policy policy)
 {
+    if (!detail::valid_policy(policy)) return std::unexpected(error{ssc::errc::invalid_argument, "key export policy"});
     auto wrap = [](detail::key_ptr key) { return private_key(std::move(key)); };
     switch (ctx.selected_provider()) {
 #ifdef SSC_ENABLE_CNG
-    case provider::cng: return detail::generate_cng_key(ctx, scheme, bits).transform(wrap);
+    case provider::cng: return detail::generate_cng_key(ctx, scheme, bits, policy).transform(wrap);
 #endif
 #ifdef SSC_ENABLE_OPENSSL
-    case provider::openssl: return detail::generate_openssl_key(ctx, scheme, bits).transform(wrap);
+    case provider::openssl: return detail::generate_openssl_key(ctx, scheme, bits, policy).transform(wrap);
 #endif
     default: return std::unexpected(error{ssc::errc::not_supported, "private_key::generate"});
     }
 }
 
-result<private_key> private_key::generate_rsa(unsigned bits)
+result<private_key> private_key::generate_rsa(unsigned bits, key_export_policy policy)
 {
-    return provider_context::create().and_then([bits](auto ctx) { return generate_rsa(ctx, bits); });
+    return provider_context::create().and_then([=](auto ctx) { return generate_rsa(ctx, bits, policy); });
 }
 
-result<private_key> private_key::generate_rsa(const provider_context& ctx, unsigned bits)
+result<private_key> private_key::generate_rsa(const provider_context& ctx, unsigned bits, key_export_policy policy)
 {
-    if (bits != 2048 && bits != 3072 && bits != 4096) {
+    if (!detail::supported_rsa_bits(bits)) {
         return std::unexpected(error{key_errc::invalid_key_size, "private_key::generate_rsa"});
     }
-    return generate(ctx, signature_scheme::rsa_pss_sha256, bits);
+    return generate(ctx, signature_scheme::rsa_pss_sha256, bits, policy);
 }
 
-result<private_key> private_key::generate_ec(ec_curve curve)
+result<private_key> private_key::generate_ec(ec_curve curve, key_export_policy policy)
 {
-    return provider_context::create().and_then([curve](auto ctx) { return generate_ec(ctx, curve); });
+    return provider_context::create().and_then([=](auto ctx) { return generate_ec(ctx, curve, policy); });
 }
 
-result<private_key> private_key::generate_ec(const provider_context& ctx, ec_curve curve)
+result<private_key> private_key::generate_ec(const provider_context& ctx, ec_curve curve, key_export_policy policy)
 {
     if (curve != ec_curve::nist_p256) {
         return std::unexpected(error{key_errc::unsupported_curve, "private_key::generate_ec"});
     }
-    return generate(ctx, signature_scheme::ecdsa_p256_sha256, 256);
+    return generate(ctx, signature_scheme::ecdsa_p256_sha256, 256, policy);
+}
+
+result<secure_buffer> private_key::export_unencrypted_pkcs8() const
+{
+    constexpr auto operation = "private_key::export_unencrypted_pkcs8";
+    if (!impl_) return std::unexpected(error{ssc::errc::invalid_state, operation});
+    if (impl_->policy != key_export_policy::exportable) {
+        return std::unexpected(error{key_errc::key_not_exportable, operation});
+    }
+    return impl_->export_pkcs8();
+}
+
+result<secure_buffer> private_key::export_unencrypted_pkcs8_pem() const
+{
+    auto der = export_unencrypted_pkcs8();
+    if (!der) return std::unexpected(der.error());
+    return pem_buffer<secure_buffer>(impl_->context.selected_provider(), der->bytes(), "PRIVATE KEY");
 }
 
 result<crypto::public_key> private_key::public_key() const

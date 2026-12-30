@@ -257,6 +257,13 @@ public:
         certificate_limits limits = {});
     [[nodiscard]] static result<certificate> load_file(const provider_context& ctx,
         const std::filesystem::path& path, certificate_limits limits = {});
+    [[nodiscard]] static result<certificate> load_pem(std::string_view cert_pem, std::string_view key_pem,
+        certificate_limits limits = {});
+    [[nodiscard]] static result<certificate> load_pem(const provider_context& ctx, std::string_view cert_pem,
+        std::string_view key_pem, certificate_limits limits = {});
+    [[nodiscard]] static result<certificate> load_combined_pem(std::string_view pem, certificate_limits limits = {});
+    [[nodiscard]] static result<certificate> load_combined_pem(const provider_context& ctx, std::string_view pem,
+        certificate_limits limits = {});
     [[nodiscard]] static result<certificate_collection> load_pem_bundle(byte_view input,
         certificate_collection_limits limits = {});
     [[nodiscard]] static result<certificate_collection> load_pem_bundle(const provider_context& ctx,

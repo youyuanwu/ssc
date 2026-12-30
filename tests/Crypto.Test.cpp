@@ -79,6 +79,8 @@ int main()
                 auto key = [&] {
                     auto original = generate().value();
                     auto signer = std::move(original);
+                    expect(failed_with(signer.export_unencrypted_pkcs8(), key_errc::key_not_exportable));
+                    expect(failed_with(signer.export_unencrypted_pkcs8_pem(), key_errc::key_not_exportable));
                     expect(failed_with(original.sign(scheme, message), ssc::errc::invalid_state));
                     expect(failed_with(original.public_key(), ssc::errc::invalid_state));
                     expect(failed_with(signer.sign(other, message), key_errc::incompatible_key));
@@ -103,6 +105,73 @@ int main()
                 expect(!key.verify(scheme, message, signature).value());
             }
         }
+    };
+
+    "pkcs8_is_explicit_and_round_trips_across_providers"_test = [] {
+        using enum signature_scheme;
+        constexpr auto pkcs8 = private_key_format::pkcs8;
+        constexpr auto allow = key_export_policy::exportable;
+        for (auto source : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(source)) continue;
+            auto ctx = provider_context::create(source).value();
+            for (auto scheme : {rsa_pss_sha256, ecdsa_p256_sha256}) {
+                auto original = scheme == rsa_pss_sha256 ? private_key::generate_rsa(ctx, 2048, allow).value()
+                    : private_key::generate_ec(ctx, ec_curve::nist_p256, allow).value();
+                auto pub = original.public_key().value();
+                auto encoded = original.export_unencrypted_pkcs8().value();
+                auto pem = original.export_unencrypted_pkcs8_pem().value();
+                std::string_view text(reinterpret_cast<const char*>(pem.bytes().data()), pem.bytes().size());
+                expect(text.starts_with("-----BEGIN PRIVATE KEY-----\n") && text.ends_with("\n-----END PRIVATE KEY-----"));
+                auto lines = text.substr(text.find('\n') + 1);
+                while (!lines.starts_with("-----END")) {
+                    auto end = lines.find('\n');
+                    expect(end > 0 && end <= 64) << fatal;
+                    lines.remove_prefix(end + 1);
+                    expect(end == 64 || lines.starts_with("-----END"));
+                }
+                for (auto target : {provider::cng, provider::openssl}) {
+                    if (!provider_context::available(target)) continue;
+                    auto dst = provider_context::create(target).value();
+                    auto from_pem = private_key::import_from_pem(dst, text).value();
+                    expect(std::ranges::equal(from_pem.public_key().value().export_subject_public_key_info(),
+                        pub.export_subject_public_key_info()));
+                    expect(failed_with(from_pem.export_unencrypted_pkcs8_pem(), key_errc::key_not_exportable));
+                    auto restored = private_key::import_unencrypted_der(dst, pkcs8, encoded.bytes()).value();
+                    expect(failed_with(restored.export_unencrypted_pkcs8(), key_errc::key_not_exportable));
+                    auto key = restored.public_key().value();
+                    expect(key.selected_provider() == target);
+                    expect(std::ranges::equal(key.export_subject_public_key_info(), pub.export_subject_public_key_info()));
+                    auto message = as_bytes("PKCS#8 interchange");
+                    auto sig = restored.sign(scheme, message).value();
+                    expect(pub.verify(scheme, message, sig).value());
+                    auto copy = private_key::import_unencrypted_der(dst, pkcs8, encoded.bytes(), allow).value();
+                    expect(copy.export_unencrypted_pkcs8().has_value());
+                }
+                auto other = scheme == rsa_pss_sha256 ? private_key_format::rsa_pkcs1 : private_key_format::ec_sec1;
+                expect(failed_with(private_key::import_unencrypted_der(ctx, other, encoded.bytes()),
+                    key_errc::invalid_key_encoding));
+                auto size = encoded.bytes().size();
+                expect(failed_with(private_key::import_unencrypted_der(ctx, pkcs8, encoded.bytes().first(size - 1)),
+                    key_errc::invalid_key_encoding));
+                encoded.resize(size + 1);
+                expect(failed_with(private_key::import_unencrypted_der(ctx, pkcs8, encoded.bytes()),
+                    key_errc::invalid_key_encoding));
+            }
+        }
+    };
+
+    "key_import_rejects_invalid_framing_and_excess_input"_test = [] {
+        for (auto text : {"-----BEGIN PRIVATE KEY-----\nAQID\n-----END PRIVATE KEY-----",
+                          "-----BEGIN ENCRYPTED PRIVATE KEY-----\nAQID\n-----END ENCRYPTED PRIVATE KEY-----",
+                          "-----BEGIN RSA PRIVATE KEY-----\nAQID\n-----END EC PRIVATE KEY-----",
+                          "-----BEGIN EC PRIVATE KEY-----\nAB==\n-----END EC PRIVATE KEY-----"}) {
+            expect(failed_with(private_key::import_from_pem(text), key_errc::invalid_key_encoding));
+        }
+        expect(failed_with(private_key::import_unencrypted_der(private_key_format::pkcs8, bytes(16385)),
+            ssc::errc::limit_exceeded));
+        expect(failed_with(private_key::import_from_pem(std::string(32769, ' ')), ssc::errc::limit_exceeded));
+        expect(failed_with(private_key::generate_ec(ec_curve::nist_p256, static_cast<key_export_policy>(99)),
+            ssc::errc::invalid_argument));
     };
 
     "signing_profiles_are_explicit_and_ecdsa_requires_der"_test = [] {

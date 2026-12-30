@@ -167,7 +167,19 @@ static void CheckSignatures(string executable, bool rsa)
     var generator = signer is RSA issuer
         ? X509SignatureGenerator.CreateForRSA(issuer, RSASignaturePadding.Pss)
         : X509SignatureGenerator.CreateForECDsa((ECDsa)signer);
-    probe.StandardInput.Write(cert.ExportCertificatePem() + '\0');
+    var certPem = cert.ExportCertificatePem();
+    var keyPem = signer.ExportPkcs8PrivateKeyPem();
+    var legacy = signer is RSA keyForPem
+        ? keyForPem.ExportRSAPrivateKeyPem()
+        : ((ECDsa)signer).ExportECPrivateKeyPem();
+    var combined = rsa ? certPem + "\n" + legacy : legacy + "\n" + certPem;
+    using var fromCombined = X509Certificate2.CreateFromPem(combined, combined);
+    if (!fromCombined.HasPrivateKey || !fromCombined.RawDataMemory.Span.SequenceEqual(cert.RawDataMemory.Span))
+        throw new InvalidDataException("Unexpected .NET combined PEM result");
+    probe.StandardInput.Write(certPem + '\0');
+    probe.StandardInput.Write(keyPem.Insert(keyPem.IndexOf('\n') + 5, " \t\r\n") + '\0');
+    probe.StandardInput.Write(legacy + '\0');
+    probe.StandardInput.Write(combined + '\0');
     probe.StandardInput.Flush();
     int count = 0;
     while (probe.StandardOutput.ReadLine() is string line)
@@ -188,7 +200,7 @@ static void CheckSignatures(string executable, bool rsa)
             ? key.VerifyData(message, signed, hash, RSASignaturePadding.Pss)
             : ((ECDsa)verifier).VerifyData(message, signed, hash, der);
         if (!Verify(data) || Verify([])) throw new InvalidDataException("Invalid SSC signature result");
-        Console.WriteLine($"{profile} ({fields[0]}): key associated, signatures verified both ways");
+        Console.WriteLine($"{profile} ({fields[0]}): PKCS#8, legacy and combined PEM imported, signatures verified both ways");
         count++;
     }
     probe.WaitForExit();

@@ -8,27 +8,6 @@ import ssc.x509;
 
 namespace ssc::x509::der {
 
-std::optional<element> reader::take()
-{
-    if (rest_.size() < 2) return {};
-    auto tag = octet(rest_[0]);
-    if (!tag || (tag & 31) == 31) return {};
-    std::size_t offset = 2;
-    std::size_t length = octet(rest_[1]);
-    if (length >= 128) {
-        auto count = length & 127;
-        if (!count || count > sizeof(length) || count > rest_.size() - offset ||
-            rest_[offset] == std::byte{}) return {};
-        length = 0;
-        while (count--) length = (length << 8) | octet(rest_[offset++]);
-        if (length < 128) return {};
-    }
-    if (length > rest_.size() - offset) return {};
-    element item{tag, rest_.first(offset + length), rest_.subspan(offset, length)};
-    rest_ = rest_.subspan(item.encoded.size());
-    return item;
-}
-
 static result<void> walk(reader stream, std::size_t depth, std::size_t& remaining, bool single)
 {
     while (!stream.empty()) {
