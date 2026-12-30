@@ -24,6 +24,7 @@ struct envelope {
 };
 
 result<envelope> decode(byte_view encoded);
+result<void> check_identifier_size(const x509::certificate&);
 result<crypto::public_key> check_recipient(const x509::certificate&);
 result<bytes> recipient_ski(const x509::certificate&);
 using decrypt_recipient = std::function<result<secure_buffer>(const crypto::private_key&, std::size_t)>;
@@ -32,5 +33,20 @@ result<secure_buffer> openssl_decrypt(byte_view encoded, const envelope&, const 
 result<secure_buffer> windows_decrypt(const envelope&, const x509::certificate_collection&);
 result<bytes> openssl_encrypt(byte_view data, const x509::certificate_collection&, recipient_identifier);
 result<bytes> windows_encrypt(byte_view data, const x509::certificate_collection&, recipient_identifier);
+
+struct signed_data {
+    byte_view certificate;
+    byte_view issuer;
+    byte_view serial;
+    crypto::signature_scheme scheme;
+    byte_view signature;
+    std::optional<byte_view> content;
+};
+
+result<signed_data> decode_signed(byte_view encoded);
+result<bytes> openssl_sign(byte_view, const x509::certificate&, const crypto::private_key&,
+    signature_mode, crypto::signature_scheme);
+result<bytes> windows_sign(byte_view, const x509::certificate&, const crypto::private_key&,
+    signature_mode, crypto::signature_scheme);
 
 }

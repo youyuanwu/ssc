@@ -78,7 +78,10 @@ target_sources(ssc_x509 PRIVATE
     src/x509/store.cpp
     src/x509/directory_store.cpp)
 target_link_libraries(ssc_x509 PUBLIC ssc::crypto)
-target_sources(ssc_cms PRIVATE src/cms/enveloped.cpp src/cms/decode.cpp src/cms/recipients.cpp)
+target_sources(ssc_cms PRIVATE
+    src/cms/enveloped.cpp src/cms/decode.cpp src/cms/recipients.cpp
+    src/cms/signed.cpp src/cms/decode_signed.cpp
+    PRIVATE FILE_SET CXX_MODULES BASE_DIRS src FILES src/cms/cms_der.cppm)
 target_link_libraries(ssc_cms PUBLIC ssc::x509)
 
 include(cmake/sscModules.cmake)
@@ -127,7 +130,7 @@ if(SSC_ENABLE_CNG)
         src/windows/crypt32_certificate.cpp src/windows/crypt32_issuance.cpp src/windows/crypt32_store.cpp
         PRIVATE FILE_SET CXX_MODULES FILES
         src/windows/crypt32_names.cppm src/windows/crypt32_certificate.cppm src/windows/crypt32_extensions.cppm)
-    target_sources(ssc_cms PRIVATE src/windows/crypt32_cms.cpp)
+    target_sources(ssc_cms PRIVATE src/windows/crypt32_cms.cpp src/windows/crypt32_signed.cpp)
     target_link_libraries(ssc_cms PRIVATE crypt32)
     set_property(TARGET ssc_crypto ssc_x509_internal ssc_cms APPEND PROPERTY COMPILE_DEFINITIONS SSC_ENABLE_CNG)
     target_link_libraries(ssc_crypto PRIVATE bcrypt crypt32 ncrypt)

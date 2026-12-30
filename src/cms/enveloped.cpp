@@ -1,7 +1,6 @@
 import std;
 import ssc.cms;
 import ssc.cms.backend;
-import ssc.x509.backend;
 
 namespace ssc::cms {
 
@@ -15,6 +14,7 @@ std::error_code make_error_code(errc code) noexcept
             case errc::invalid_envelope: return "Invalid CMS envelope";
             case errc::recipient_not_found: return "No matching CMS recipient with a private key";
             case errc::decryption_failed: return "CMS decryption failed";
+            case errc::invalid_signed_data: return "Invalid CMS signed data";
             }
             return "Unknown SSC CMS error";
         }
@@ -49,13 +49,7 @@ result<bytes> encrypt(byte_view data, const x509::certificate_collection& recipi
     for (const auto& cert : recipients) {
         if (auto status = detail::check_recipient(cert); !status) return std::unexpected(status.error());
         if (id == recipient_identifier::issuer_and_serial_number) {
-            auto issuer = x509::detail::backend::native(cert).encoded_name(true);
-            if (!issuer) return std::unexpected(issuer.error());
-            auto serial = cert.serial_number_bytes();
-            if (!serial) return std::unexpected(serial.error());
-            if (issuer->size() > detail::max_identifier || serial->size() > detail::max_identifier) {
-                return std::unexpected(error{ssc::errc::limit_exceeded, "CMS issuer and serial"});
-            }
+            if (auto status = detail::check_identifier_size(cert); !status) return std::unexpected(status.error());
         }
     }
     auto encoded = encode(data, recipients, id);

@@ -35,6 +35,13 @@ an NCrypt usage denial and multi-block reads across providers.
 The [CMS tests](../../tests/Cms.Test.cpp) and [Windows store tests](../../tests/WindowsStore.Test.cpp)
 also compare the native calls used by OpenSF without linking its runtime.
 
+The `SignedCms` exchange covers attached and detached binary data, RSA-PSS,
+default RSA PKCS#1 and P-256 ECDSA with SHA-256. Each side verifies the
+other's signature and compares the embedded signer certificate and content.
+SSC rejects .NET messages with a missing certificate or multiple signers.
+These checks intentionally use signature-only verification, not a trust
+store. See [OpenSF signing differences](opensf.md#encrypted-and-signed-data).
+
 The signature checks generate disposable RSA-2048 and P-256 keys in .NET and
 each enabled SSC provider. .NET uses `CopyWithPrivateKey` and signs through
 the recovered key. SSC verifies that signature using the public certificate.

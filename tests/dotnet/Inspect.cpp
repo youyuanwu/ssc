@@ -144,6 +144,39 @@ static std::string_view pem_text(const secure_buffer& input)
     return {reinterpret_cast<const char*>(input.bytes().data()), input.bytes().size()};
 }
 
+static bytes decode_hex(std::string_view hex);
+
+static void check_signed_cms(const provider_context& ctx, crypto::signature_scheme scheme,
+    const certificate& expected, const certificate& signer)
+{
+    using namespace std::string_view_literals;
+    auto data = std::as_bytes(std::span("SSC\0signed\r\nbinary\n"sv));
+    for (auto mode : {cms::signature_mode::attached, cms::signature_mode::detached}) {
+        std::string hex;
+        if (!std::getline(std::cin, hex, '\0')) throw std::runtime_error("Expected .NET SignedData");
+        auto message = decode_hex(hex);
+        auto attached = mode == cms::signature_mode::attached;
+        auto result = (attached ? cms::check_signature(ctx, message) :
+            cms::check_detached_signature(ctx, message, data)).value();
+        if (!result.signature_valid || result.scheme != scheme ||
+            !std::ranges::equal(result.signer.raw_data(), expected.raw_data()) ||
+            !std::ranges::equal(result.content, attached ? data : byte_view{})) {
+            throw std::runtime_error("Unexpected .NET SignedData verification result");
+        }
+        std::cout << crypto::to_hex(cms::sign(data, signer, mode, scheme).value()) << std::endl;
+    }
+    if (scheme == crypto::signature_scheme::rsa_pss_sha256) {
+        for (auto reason : {"missing certificate", "multiple signers"}) {
+            std::string hex;
+            if (!std::getline(std::cin, hex, '\0')) throw std::runtime_error("Expected unsupported .NET SignedData");
+            auto result = cms::check_signature(ctx, decode_hex(hex));
+            if (result || result.error().code != cms::errc::invalid_signed_data) {
+                throw std::runtime_error(std::format("Expected SignedData rejection: {}", reason));
+            }
+        }
+    }
+}
+
 static void check_signature(const provider_context& ctx, crypto::signature_scheme scheme,
     std::string_view pem, byte_view signature, const std::array<secure_buffer, 4>& keys)
 {
@@ -208,6 +241,7 @@ static void check_signature(const provider_context& ctx, crypto::signature_schem
     using namespace std::chrono;
     auto self = request.create_self_signed(sys_days{year{2025}/January/1}, sys_days{year{2026}/January/1}).value();
     std::cout << crypto::to_hex(self.raw_data()) << std::endl;
+    check_signed_cms(ctx, scheme, cert, self);
 }
 
 static bytes decode_hex(std::string_view hex)

@@ -111,6 +111,40 @@ result<secure_buffer> openssl_decrypt(byte_view encoded, const envelope& message
     });
 }
 
+static result<bytes> finish(CMS_ContentInfo* message, byte_view data, unsigned flags)
+{
+    const void* input = data.empty() ? static_cast<const void*>("") : data.data();
+    std::unique_ptr<BIO, decltype(&BIO_free)> source(BIO_new_mem_buf(input, static_cast<int>(data.size())), BIO_free);
+    if (!source || CMS_final(message, source.get(), nullptr, flags) != 1) return failure("CMS_final");
+    int size = i2d_CMS_ContentInfo(message, nullptr);
+    if (size <= 0) return failure("i2d_CMS_ContentInfo");
+    if (static_cast<std::size_t>(size) > max_envelope) {
+        return std::unexpected(error{ssc::errc::limit_exceeded, "CMS message"});
+    }
+    bytes encoded(size);
+    auto out = reinterpret_cast<unsigned char*>(encoded.data());
+    if (i2d_CMS_ContentInfo(message, &out) != size) return failure("i2d_CMS_ContentInfo");
+    return encoded;
+}
+
+result<bytes> openssl_sign(byte_view data, const x509::certificate& signer, const crypto::private_key& key,
+    signature_mode mode, crypto::signature_scheme scheme)
+{
+    auto cert = x509::detail::openssl_handle(signer);
+    auto native = crypto::detail::openssl_handle(key);
+    if (!cert || !native) return std::unexpected(error{ssc::errc::provider_mismatch, "CMS signer"});
+    const auto flags = CMS_BINARY | (mode == signature_mode::detached ? CMS_DETACHED : 0);
+    std::unique_ptr<CMS_ContentInfo, decltype(&CMS_ContentInfo_free)> message(
+        CMS_sign(nullptr, nullptr, nullptr, nullptr, flags | CMS_PARTIAL), CMS_ContentInfo_free);
+    if (!message) return failure("CMS_sign");
+    auto info = CMS_add1_signer(message.get(), cert, native, EVP_sha256(), CMS_NOATTR | CMS_KEY_PARAM);
+    if (!info) return failure("CMS_add1_signer");
+    auto op = CMS_SignerInfo_get0_pkey_ctx(info);
+    if (!op) return failure("CMS_SignerInfo_get0_pkey_ctx");
+    if (auto status = crypto::detail::configure_padding(op, scheme); !status) return std::unexpected(status.error());
+    return finish(message.get(), data, flags);
+}
+
 result<bytes> openssl_encrypt(byte_view data, const x509::certificate_collection& recipients, recipient_identifier id)
 {
     std::unique_ptr<CMS_ContentInfo, decltype(&CMS_ContentInfo_free)> message(
@@ -130,18 +164,7 @@ result<bytes> openssl_encrypt(byte_view data, const x509::certificate_collection
             EVP_PKEY_CTX_set_rsa_oaep_md(key, EVP_sha256()) <= 0 ||
             EVP_PKEY_CTX_set_rsa_mgf1_md(key, EVP_sha256()) <= 0) return failure("CMS RSA-OAEP parameters");
     }
-    const void* input = data.empty() ? static_cast<const void*>("") : data.data();
-    std::unique_ptr<BIO, decltype(&BIO_free)> source(BIO_new_mem_buf(input, static_cast<int>(data.size())), BIO_free);
-    if (!source || CMS_final(message.get(), source.get(), nullptr, CMS_BINARY) != 1) return failure("CMS_final");
-    int size = i2d_CMS_ContentInfo(message.get(), nullptr);
-    if (size <= 0) return failure("i2d_CMS_ContentInfo");
-    if (static_cast<std::size_t>(size) > max_envelope) {
-        return std::unexpected(error{ssc::errc::limit_exceeded, "CMS envelope"});
-    }
-    bytes encoded(size);
-    auto out = reinterpret_cast<unsigned char*>(encoded.data());
-    if (i2d_CMS_ContentInfo(message.get(), &out) != size) return failure("i2d_CMS_ContentInfo");
-    return encoded;
+    return finish(message.get(), data, CMS_BINARY);
 }
 
 }

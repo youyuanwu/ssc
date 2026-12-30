@@ -6,6 +6,18 @@ import ssc.x509.backend;
 
 namespace ssc::cms::detail {
 
+result<void> check_identifier_size(const x509::certificate& cert)
+{
+    auto issuer = x509::detail::backend::native(cert).encoded_name(true);
+    if (!issuer) return std::unexpected(issuer.error());
+    auto serial = cert.serial_number_bytes();
+    if (!serial) return std::unexpected(serial.error());
+    if (issuer->size() > max_identifier || serial->size() > max_identifier) {
+        return std::unexpected(error{ssc::errc::limit_exceeded, "CMS issuer and serial"});
+    }
+    return {};
+}
+
 result<crypto::public_key> check_recipient(const x509::certificate& cert)
 {
     auto key = cert.public_key();

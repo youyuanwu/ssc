@@ -152,6 +152,53 @@ int main()
         expect(!rejected && rejected.error().code == errc::not_supported);
     };
 
+    "cms_signs_with_nonexportable_ncrypt_and_compares_crypt32_signatures"_test = [] {
+        auto ctx = provider_context::create(provider::cng).value();
+        auto cert = native_identity(ctx, native_algorithm::rsa, false, NCRYPT_ALLOW_SIGNING_FLAG);
+        const std::wstring text = L"SSC test";
+        auto data = std::as_bytes(std::span(text));
+        auto key = cert.get_private_key().value();
+        auto request = certificate_request::create("CN=SSC native signer", key, crypto::signature_scheme::rsa_pss_sha256).value();
+        using namespace std::chrono;
+        auto signer = request.create_self_signed(sys_days{year{2025}/January/1}, sys_days{year{2030}/January/1}).value();
+        auto message = cms::sign(data, signer, cms::signature_mode::attached, crypto::signature_scheme::rsa_pss_sha256).value();
+        expect(cms::check_signature(ctx, message).value().signature_valid);
+        CRYPT_VERIFY_MESSAGE_PARA reader{};
+        reader.cbSize = sizeof(reader);
+        reader.dwMsgAndCertEncodingType = X509_ASN_ENCODING | PKCS_7_ASN_ENCODING;
+        bytes recovered(data.size());
+        DWORD size = static_cast<DWORD>(recovered.size());
+        expect(CryptVerifyMessageSignature(&reader, 0, reinterpret_cast<const BYTE*>(message.data()),
+            static_cast<DWORD>(message.size()), reinterpret_cast<BYTE*>(recovered.data()), &size, nullptr) != 0) << fatal;
+        expect(std::ranges::equal(recovered, data));
+
+        auto target = native::windows_handle(cert);
+        CRYPT_SIGN_MESSAGE_PARA writer{};
+        writer.cbSize = sizeof(writer);
+        writer.dwMsgEncodingType = reader.dwMsgAndCertEncodingType;
+        writer.pSigningCert = target;
+        writer.cMsgCert = 1;
+        writer.rgpMsgCert = &target;
+        writer.dwFlags = CRYPT_MESSAGE_SILENT_KEYSET_FLAG;
+        const auto* input = reinterpret_cast<const BYTE*>(data.data());
+        DWORD length = static_cast<DWORD>(data.size());
+        char sha1[] = szOID_RSA_SHA1RSA;
+        char sha256[] = szOID_NIST_sha256;
+        for (auto algorithm : {sha1, sha256}) {
+            writer.HashAlgorithm.pszObjId = algorithm;
+            auto write = [&](BYTE* out) { return CryptSignMessage(&writer, FALSE, 1, &input, &length, out, &size); };
+            expect(write(nullptr) != 0) << fatal;
+            bytes encoded(size);
+            expect(write(reinterpret_cast<BYTE*>(encoded.data())) != 0) << fatal;
+            auto result = cms::check_signature(ctx, byte_view(encoded).first(size));
+            if (algorithm == sha1) {
+                expect(!result && result.error().code == errc::not_supported);
+            } else {
+                expect(result && result->signature_valid && std::ranges::equal(result->content, data));
+            }
+        }
+    };
+
     "cms_uses_only_decrypt_enabled_ncrypt_keys"_test = [] {
         auto ctx = provider_context::create(provider::cng).value();
         for (DWORD usage : {NCRYPT_ALLOW_DECRYPT_FLAG, NCRYPT_ALLOW_SIGNING_FLAG}) {

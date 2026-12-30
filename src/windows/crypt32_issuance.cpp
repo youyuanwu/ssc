@@ -98,6 +98,15 @@ static FILETIME file_time(std::chrono::sys_seconds time)
     return {static_cast<DWORD>(ticks), static_cast<DWORD>(ticks >> 32)};
 }
 
+result<bytes> windows_pss_parameters()
+{
+    char sha256[] = szOID_NIST_sha256;
+    char mgf1[] = szOID_RSA_MGF1;
+    CRYPT_ALGORITHM_IDENTIFIER hash{sha256, {}};
+    CRYPT_RSA_SSA_PSS_PARAMETERS pss{hash, {mgf1, hash}, 32, PKCS_RSA_SSA_PSS_TRAILER_FIELD_BC};
+    return encode(PKCS_RSA_SSA_PSS_PARAMETERS, &pss);
+}
+
 result<bytes> windows_self_sign(const issuance& request)
 {
     auto key = request.signer.public_key();
@@ -125,11 +134,7 @@ result<bytes> windows_self_sign(const issuance& request)
     char ec[] = szOID_ECDSA_SHA256;
     bytes parameters;
     if (request.scheme == crypto::signature_scheme::rsa_pss_sha256) {
-        char sha256[] = szOID_NIST_sha256;
-        char mgf1[] = szOID_RSA_MGF1;
-        CRYPT_ALGORITHM_IDENTIFIER hash{sha256, {}};
-        CRYPT_RSA_SSA_PSS_PARAMETERS pss{hash, {mgf1, hash}, 32, PKCS_RSA_SSA_PSS_TRAILER_FIELD_BC};
-        auto encoded = encode(PKCS_RSA_SSA_PSS_PARAMETERS, &pss);
+        auto encoded = windows_pss_parameters();
         if (!encoded) return std::unexpected(encoded.error());
         parameters = std::move(*encoded);
         info.SignatureAlgorithm = {rsa, blob(parameters)};

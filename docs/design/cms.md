@@ -9,9 +9,9 @@ and [SignedCms](https://learn.microsoft.com/en-us/dotnet/api/system.security.cry
 It consumes [certificates](x509.md) and [key capabilities](crypto.md), not
 platform handles or OpenSF configuration.
 
-EnvelopedData is implemented. SignedData is planned. The [provider](providers.md)
-bound to the certificate collection performs the operation. Collections reject
-mixed backends; messages can cross providers without exchanging native handles.
+The [provider](providers.md) bound to the certificate collection or signer
+performs encryption, decryption or signing. Verification uses an explicit
+provider context. Messages can cross providers without exchanging native handles.
 
 ## Enveloped data
 
@@ -82,23 +82,49 @@ are attempted, independently of the native message implementation:
 decryption as an integrity check. Authenticate untrusted messages separately
 before decryption and do not expose decryption diagnostics to remote callers.
 
-## Signed data (planned)
-
-Verification will use a provider context for embedded certificates and
-chain validation. Use the same backend for any supplied trust material.
+## Signed data
 
 | Operation | Contract |
 | --- | --- |
-| `sign(data, signer, mode, profile)` | Produce DER `SignedData` using the signer's associated key. `attached` includes content; `detached` does not. |
-| `verify(message, policy)` | Evaluate an attached signature and each signer's chain. |
-| `verify_detached(message, content, policy)` | Require a detached signature over exactly the caller-supplied bytes. |
+| `sign(data, signer, mode, scheme)` | Use the associated private key. `signature_mode::attached` includes content; `detached` omits it. |
+| `check_signature(ctx, message)` | Check the signature over attached bytes. Return an owned copy of the content only for a valid signature. |
+| `check_detached_signature(ctx, message, content)` | Require detached encoding and verify exactly the supplied bytes. Return no content copy. |
 
-Return per-signer signature validity, [chain evaluation](validation.md) and an
-overall `verified` verdict. Require at least one signer and all required
-signatures and policies to pass. Embedded certificates help build paths; they
-are not trust anchors. A well-formed invalid signature produces a negative
-verdict. Malformed input, wrong content mode or inability to evaluate returns
-an error. Never present unverified content as authenticated.
+These checks correspond to `SignedCms.CheckSignature(verifySignatureOnly: true)`.
+**They do not establish trust.** A completed `signature_check` reports
+`signature_valid`, `scheme` and the embedded public `signer`. A changed
+payload or bad signature returns `signature_valid == false`, not an error.
+Wrong mode, missing or mismatched signer, unsupported profile, malformed
+framing and operational failures return errors. Do not authorize a sender
+from the embedded certificate alone. The signature covers the content,
+not the certificate or signer identifier. Check the verdict and apply a
+separate trust policy, such as an independently configured certificate pin.
+[Chain evaluation](validation.md) remains planned.
+
+Use `SignedCms` with `id-data`, a single `CmsSigner`, issuer and serial number,
+`X509IncludeOption.EndCertOnly` and no attributes. SSC requires exactly one
+embedded certificate and compares its encoded issuer and full serial. No
+external store lookup, extra certificates, CRLs or countersignatures.
+Like .NET, signing rejects empty input. The limits are 16 MiB of content,
+24 MiB encoded, 64 KiB per identifier field and the default
+[certificate limits](x509.md). If KeyUsage is present, SSC signing requires
+digital signature or non-repudiation. Signature-only checks do not evaluate
+KeyUsage, validity dates or certificate signatures.
+
+| `crypto::signature_scheme` | .NET `CmsSigner` |
+| --- | --- |
+| `rsa_pkcs1_sha256` | Ordinary RSA default; **not** RSA key transport |
+| `rsa_pss_sha256` | `SignaturePadding = RSASignaturePadding.Pss`; MGF1 SHA-256, 32-byte salt |
+| `ecdsa_p256_sha256` | P-256 ECDSA signer with SHA-256 |
+
+[OpenSSL](../../src/openssl/openssl_cms.cpp) uses `CMS_sign`, `CMS_add1_signer`
+and `CMS_final` with binary content and no attributes. [Windows](../../src/windows/crypt32_signed.cpp)
+uses Crypt32 to encode the signer, content and outer message around a BCrypt
+or silent NCrypt signature. `CryptSignMessage` cannot consume an ephemeral
+BCrypt key. No private export is needed. The [bounded reader](../../src/cms/decode_signed.cpp)
+checks both provider output and incoming DER. Without signed attributes the
+signed bytes are exactly the content, so both backends reuse the existing
+provider-backed public key verifier and its negative-verdict semantics.
 
 ## Interoperability boundary
 

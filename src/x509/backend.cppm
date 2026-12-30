@@ -24,6 +24,7 @@ result<store_ptr> openssl_memory(provider_context);
 #endif
 #ifdef SSC_ENABLE_CNG
 PCCERT_CONTEXT windows_handle(const certificate&);
+result<bytes> windows_pss_parameters();
 result<bytes> windows_subject(const subject_fields&);
 result<bytes> windows_self_sign(const issuance&);
 

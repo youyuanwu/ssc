@@ -8,9 +8,9 @@ headers. Available components:
 | `ssc.core` | `<ssc/core.hpp>` | Results and errors, move-only secret storage, erasure, fixed-time comparison and OS random bytes |
 | `ssc.crypto` | `<ssc/crypto.hpp>` | Provider selection, one-shot and incremental SHA-256/384/512, HMAC-SHA256/512, ephemeral RSA and EC keys, encrypted and plain PKCS#8, signatures, public key inspection, SPKI export and fingerprints |
 | `ssc.x509` | `<ssc/x509.hpp>` | Self-signed certificates, public DER/PEM certificates, private key association, names, validity, serials, version, signature OID, SHA-2 fingerprints, legacy SHA-1 lookup, raw and typed extensions, PEM and PKCS#7 collections, memory, directory and Windows system stores, typed searches |
-| `ssc.cms` | `<ssc/cms.hpp>` | Binary CMS EnvelopedData for one or more RSA recipients, with OAEP SHA-256 and AES-256-CBC |
+| `ssc.cms` | `<ssc/cms.hpp>` | Multi-recipient RSA-OAEP SHA-256/AES-256-CBC EnvelopedData and single-signer attached or detached SignedData |
 
-Key persistence, PFX, chain validation, CMS signatures and TLS are
+Key persistence, PFX, chain validation and TLS are
 [planned](docs/design/README.md), not implemented yet.
 See [intentional differences from .NET and OpenSF](docs/design/api-parity.md#intentional-differences)
 for certificate identity, lookup, store mutation and signing semantics.
@@ -375,6 +375,27 @@ SHA-256 in .NET. It does not read legacy RSA PKCS#1 v1.5 envelopes.
 **CBC does not authenticate content or sender.** Require an independently
 authenticated message before decrypting untrusted input.
 
+## Sign binary CMS content
+
+```cpp
+import std;
+import ssc.cms;
+
+ssc::result<ssc::cms::signature_check> round_trip(
+    const ssc::provider_context& ctx, ssc::byte_view data, const ssc::x509::certificate& identity)
+{
+    auto message = ssc::cms::sign(data, identity, ssc::cms::signature_mode::attached,
+        ssc::crypto::signature_scheme::rsa_pss_sha256);
+    if (!message) return std::unexpected(message.error());
+    return ssc::cms::check_signature(ctx, *message);
+}
+```
+
+Check `signature_valid` and independently establish trust in `signer` before
+using `content`. A successful call alone does not mean the signature is valid.
+For detached messages use `check_detached_signature(ctx, message, data)`.
+See [SignedData](docs/design/cms.md#signed-data) for the .NET profile and limits.
+
 ## Windows development
 
 The Windows-native backend requires Windows 10 or Windows Server 2016 or
@@ -410,7 +431,7 @@ With tests enabled and the .NET 11 SDK installed, run the optional
 cmake --build build\windows-dev --target ssc_dotnet_check --parallel 2
 ```
 
-It compares the public fixtures and exchanges CMS envelopes with each enabled
+It compares the public fixtures and exchanges CMS envelopes and signatures with each enabled
 provider. The checker restores `System.Security.Cryptography.Pkcs`. Neither .NET
 nor the checker is needed to build, install or consume SSC.
 

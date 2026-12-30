@@ -10,7 +10,7 @@ import std;
 
 namespace ssc::crypto::detail {
 
-static result<void> configure_padding(EVP_PKEY_CTX* op, signature_scheme scheme)
+result<void> configure_padding(EVP_PKEY_CTX* op, signature_scheme scheme)
 {
     if (scheme == signature_scheme::ecdsa_p256_sha256) return {};
     if (scheme == signature_scheme::rsa_pkcs1_sha256) {

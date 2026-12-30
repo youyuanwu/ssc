@@ -45,16 +45,16 @@ std::unexpected<error> crypt_failure(std::string_view operation)
     return std::unexpected(error{ssc::errc::provider_failure, operation, error_source::crypt32, GetLastError()});
 }
 
-template<class Buffer = bytes>
-result<Buffer> encode_object(LPCSTR type, const void* object)
+export template<class Buffer = bytes>
+result<Buffer> encode_object(LPCSTR type, const void* object, DWORD encoding = X509_ASN_ENCODING)
 {
     DWORD size = 0;
-    if (!CryptEncodeObject(X509_ASN_ENCODING, type, object, nullptr, &size)) return crypt_failure("CryptEncodeObject");
+    if (!CryptEncodeObject(encoding, type, object, nullptr, &size)) return crypt_failure("CryptEncodeObject");
     Buffer der(size);
     std::span<std::byte> output;
     if constexpr (std::is_same_v<Buffer, secure_buffer>) output = der.bytes();
     else output = der;
-    if (!CryptEncodeObject(X509_ASN_ENCODING, type, object, reinterpret_cast<BYTE*>(output.data()), &size)) {
+    if (!CryptEncodeObject(encoding, type, object, reinterpret_cast<BYTE*>(output.data()), &size)) {
         return crypt_failure("CryptEncodeObject");
     }
     der.resize(size);

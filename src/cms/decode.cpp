@@ -1,28 +1,15 @@
 module ssc.cms.backend;
 import std;
-import ssc.encoding.der;
+import ssc.cms.der;
 
 namespace ssc::cms::detail {
 
 using namespace std::string_view_literals;
+using der::matches;
 
 static std::unexpected<error> invalid(std::string_view operation)
 {
     return std::unexpected(error{errc::invalid_envelope, operation});
-}
-
-static bool matches(const std::optional<asn1::element>& item, unsigned tag, std::string_view value)
-{
-    return item && item->tag == tag && std::ranges::equal(item->value, std::as_bytes(std::span(value)));
-}
-
-static bool sha256(const std::optional<asn1::element>& item)
-{
-    if (!item || item->tag != 0x30) return false;
-    asn1::reader algorithm(item->value);
-    if (!matches(algorithm.take(), 6, "\x60\x86\x48\x01\x65\x03\x04\x02\x01"sv)) return false;
-    // OpenSSL can omit the NULL parameters emitted by .NET.
-    return algorithm.empty() || (matches(algorithm.take(), 5, {}) && algorithm.empty());
 }
 
 static bool oaep_sha256(byte_view encoded)
@@ -32,17 +19,8 @@ static bool oaep_sha256(byte_view encoded)
     auto params = algorithm.take();
     if (!params || params->tag != 0x30 || !algorithm.empty()) return false;
     asn1::reader fields(params->value);
-    auto hash = fields.take();
-    auto mask = fields.take();
     // Both hashes must be explicit; the default pSource is the empty label.
-    if (!hash || hash->tag != 0xa0 || !mask || mask->tag != 0xa1 || !fields.empty()) return false;
-    asn1::reader digest(hash->value), mgf(mask->value);
-    if (!sha256(digest.take()) || !digest.empty()) return false;
-    auto id = mgf.take();
-    if (!id || id->tag != 0x30 || !mgf.empty()) return false;
-    asn1::reader parameters(id->value);
-    return matches(parameters.take(), 6, "\x2a\x86\x48\x86\xf7\x0d\x01\x01\x08"sv) &&
-        sha256(parameters.take()) && parameters.empty();
+    return der::sha256_and_mgf1(fields) && fields.empty();
 }
 
 static result<recipient> key_transport(byte_view encoded)
@@ -63,17 +41,7 @@ static result<recipient> key_transport(byte_view encoded)
         if (id->value.empty() || id->value.size() > max_identifier) return invalid("CMS subject key identifier");
         result.ski = id->value;
     } else if (id->tag == 0x30 && matches(version, 2, "\x00"sv)) {
-        asn1::reader name(id->value);
-        auto issuer = name.take();
-        auto serial = name.take();
-        if (!issuer || issuer->tag != 0x30 || issuer->encoded.size() > max_identifier ||
-            !serial || serial->tag != 2 || serial->value.empty() || serial->value.size() > max_identifier ||
-            serial->value.front() >= std::byte{0x80} || !name.empty()) return invalid("CMS issuer and serial");
-        if (serial->value.size() > 1 && serial->value.front() == std::byte{} && serial->value[1] < std::byte{0x80}) {
-            return invalid("CMS serial padding");
-        }
-        result.issuer = issuer->encoded;
-        result.serial = serial->value;
+        if (!der::issuer_serial(id->value, result.issuer, result.serial)) return invalid("CMS issuer and serial");
     } else {
         return invalid("CMS recipient identifier");
     }
@@ -83,16 +51,8 @@ static result<recipient> key_transport(byte_view encoded)
 result<envelope> decode(byte_view encoded)
 {
     if (encoded.size() > max_envelope) return std::unexpected(error{ssc::errc::limit_exceeded, "CMS envelope"});
-    asn1::reader input(encoded);
-    auto sequence = input.take();
-    if (!sequence || sequence->tag != 0x30 || !input.empty()) return invalid("CMS framing");
-    asn1::reader info(sequence->value);
-    if (!matches(info.take(), 6, "\x2a\x86\x48\x86\xf7\x0d\x01\x07\x03"sv)) return invalid("CMS EnvelopedData");
-    auto wrapper = info.take();
-    if (!wrapper || wrapper->tag != 0xa0 || !info.empty()) return invalid("CMS content");
-    asn1::reader content(wrapper->value);
-    auto body = content.take();
-    if (!body || body->tag != 0x30 || !content.empty()) return invalid("CMS EnvelopedData");
+    auto body = der::content_info(encoded, "\x2a\x86\x48\x86\xf7\x0d\x01\x07\x03"sv);
+    if (!body) return invalid("CMS EnvelopedData");
     asn1::reader fields(body->value);
     auto version = fields.take();
     auto recipients = fields.take();

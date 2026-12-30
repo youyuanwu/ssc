@@ -26,10 +26,11 @@ static T checked(result<T> value)
     return std::move(*value);
 }
 
-static certificate issue(const crypto::private_key& key, key_usage_flags usage, bool ski)
+static certificate issue(const crypto::private_key& key, key_usage_flags usage, bool ski,
+    crypto::signature_scheme scheme = crypto::signature_scheme::rsa_pss_sha256)
 {
     using namespace std::chrono;
-    auto request = certificate_request::create("CN=SSC recipient", key, crypto::signature_scheme::rsa_pss_sha256).value();
+    auto request = certificate_request::create("CN=SSC recipient", key, scheme).value();
     request.add_extension(key_usage{usage}, true).value();
     if (ski) {
         auto id = key.public_key().value().spki_fingerprint(crypto::hash_algorithm::sha256).value();
@@ -41,6 +42,91 @@ static certificate issue(const crypto::private_key& key, key_usage_flags usage, 
 int main()
 {
     using namespace boost::ut;
+
+    "cms_single_signer_attached_and_detached_binary_exchange"_test = [] {
+        using enum crypto::signature_scheme;
+        using enum cms::signature_mode;
+        auto data = std::as_bytes(std::span("SSC\0signed\r\nbinary\n\xff"sv));
+        for (auto writer : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(writer)) continue;
+            auto ctx = checked(provider_context::create(writer));
+            auto rsa = checked(crypto::private_key::generate_rsa(ctx, 2048));
+            auto ec = checked(crypto::private_key::generate_ec(ctx, crypto::ec_curve::nist_p256));
+            for (auto scheme : {rsa_pss_sha256, rsa_pkcs1_sha256, ecdsa_p256_sha256}) {
+                auto& key = scheme == ecdsa_p256_sha256 ? ec : rsa;
+                auto signer = issue(key, key_usage_flags::digital_signature, false, scheme);
+                auto message = checked(cms::sign(data, signer, attached, scheme));
+                auto separate = checked(cms::sign(data, signer, detached, scheme));
+                for (auto reader : {provider::cng, provider::openssl}) {
+                    if (!provider_context::available(reader)) continue;
+                    auto target = checked(provider_context::create(reader));
+                    auto result = checked(cms::check_signature(target, message));
+                    expect(result.signature_valid && result.scheme == scheme);
+                    expect(!result.signer.has_private_key() && result.signer.selected_provider() == reader);
+                    expect(std::ranges::equal(result.signer.raw_data(), signer.raw_data()));
+                    expect(std::ranges::equal(result.content, data));
+                    auto external = checked(cms::check_detached_signature(target, separate, data));
+                    expect(external.signature_valid && external.scheme == scheme && external.content.empty());
+                    expect(!checked(cms::check_detached_signature(target, separate, data.subspan(1))).signature_valid);
+                    expect(!cms::check_signature(target, separate));
+                    expect(!cms::check_detached_signature(target, message, data));
+                    auto changed = message;
+                    auto payload = std::ranges::search(changed, data);
+                    expect(!payload.empty()) << fatal;
+                    payload.front() ^= std::byte{1};
+                    auto bad = checked(cms::check_signature(target, changed));
+                    expect(!bad.signature_valid && bad.content.empty());
+                    changed = message;
+                    changed.back() ^= std::byte{1};
+                    expect(!checked(cms::check_signature(target, changed)).signature_valid);
+                }
+            }
+        }
+    };
+
+    "cms_rejects_unsupported_signers_parameters_and_incomplete_messages"_test = [] {
+        using enum crypto::signature_scheme;
+        using enum cms::signature_mode;
+        auto ctx = checked(provider_context::create());
+        auto key = checked(crypto::private_key::generate_rsa(ctx, 2048));
+        auto signer = issue(key, key_usage_flags::digital_signature, false);
+        auto data = std::as_bytes(std::span("content"sv));
+        auto recipient = issue(key, key_usage_flags::key_encipherment, false);
+        expect(!cms::sign(data, recipient, attached, rsa_pss_sha256));
+        auto leaf = checked(certificate_loader::load(ctx, signer.raw_data()));
+        auto missing = cms::sign(data, leaf, attached, rsa_pss_sha256);
+        expect(!missing && missing.error().code == crypto::key_errc::key_not_found);
+        expect(!cms::sign({}, signer, attached, rsa_pss_sha256));
+        expect(!cms::sign(data, signer, attached, ecdsa_p256_sha256));
+        auto message = checked(cms::sign(data, signer, attached, rsa_pss_sha256));
+        expect(!cms::check_signature(ctx, byte_view(message).subspan(1)));
+        message.push_back(std::byte{});
+        expect(!cms::check_signature(ctx, message));
+        message.pop_back();
+        auto changed = message;
+        auto serial = checked(signer.serial_number_bytes());
+        auto id = std::ranges::find_end(changed, serial);
+        expect(!id.empty()) << fatal;
+        id.back() ^= std::byte{1};
+        expect(!cms::check_signature(ctx, changed));
+        auto salt = std::ranges::find_end(message, std::as_bytes(std::span("\xa2\x03\x02\x01\x20"sv)));
+        expect(!salt.empty()) << fatal;
+        salt.back() = std::byte{31};
+        auto unsupported = cms::check_signature(ctx, message);
+        expect(!unsupported && unsupported.error().code == errc::not_supported);
+        certificate_collection certificates(ctx);
+        checked(certificates.add(leaf));
+        expect(!cms::check_signature(ctx, checked(certificates.export_pkcs7())));
+
+        bytes large(16 * 1024 * 1024 + 1);
+        auto limit = byte_view(large).first(large.size() - 1);
+        auto detached_message = checked(cms::sign(limit, signer, detached, rsa_pss_sha256));
+        expect(checked(cms::check_detached_signature(ctx, detached_message, limit)).signature_valid);
+        auto oversized = cms::sign(large, signer, detached, rsa_pss_sha256);
+        expect(!oversized && oversized.error().code == errc::limit_exceeded);
+        auto rejected = cms::check_detached_signature(ctx, detached_message, large);
+        expect(!rejected && rejected.error().code == errc::limit_exceeded);
+    };
 
 #ifdef TEST_OPENSSL
     "cms_compares_opensf_pkcs7_writer_and_native_cms_reader"_test = [] {
@@ -86,6 +172,27 @@ int main()
         char* content = nullptr;
         auto size = BIO_get_mem_data(output.get(), &content);
         expect(size == static_cast<long>(data.size()) && std::memcmp(content, data.data(), data.size()) == 0);
+
+        auto signing = issue(key, key_usage_flags::digital_signature, false);
+        cursor = reinterpret_cast<const unsigned char*>(signing.raw_data().data());
+        cert.reset(d2i_X509(nullptr, &cursor, static_cast<long>(signing.raw_data().size())));
+        expect(cert && BIO_reset(input.get()) == 1) << fatal;
+        legacy.reset(PKCS7_sign(cert.get(), native.get(), nullptr, input.get(), 0));
+        expect(legacy != nullptr) << fatal;
+        length = i2d_PKCS7(legacy.get(), nullptr);
+        expect(length > 0) << fatal;
+        encoded.resize(length);
+        out = reinterpret_cast<unsigned char*>(encoded.data());
+        expect(i2d_PKCS7(legacy.get(), &out) == length) << fatal;
+        auto attributes = cms::check_signature(ctx, encoded);
+        expect(!attributes && attributes.error().code == errc::not_supported);
+        for (auto scheme : {crypto::signature_scheme::rsa_pss_sha256, crypto::signature_scheme::rsa_pkcs1_sha256}) {
+            encoded = checked(cms::sign(data, signing, cms::signature_mode::attached, scheme));
+            cursor = reinterpret_cast<const unsigned char*>(encoded.data());
+            message.reset(d2i_CMS_ContentInfo(nullptr, &cursor, static_cast<long>(encoded.size())));
+            expect(message && CMS_verify(message.get(), nullptr, nullptr, nullptr, nullptr,
+                CMS_BINARY | CMS_NO_SIGNER_CERT_VERIFY) == 1);
+        }
     };
 #endif
 

@@ -34,8 +34,9 @@ use [.NET 11](interop.md) and the [OpenSF baseline](opensf.md).
 | [Signature bytes](crypto.md#signature-profiles) | Require explicit profiles. ECDSA uses DER, not fixed-width `r \|\| s`. | .NET ECDSA defaults to P1363; request `Rfc3279DerSequence`. Raw signatures cannot replace OpenSF `SignMessage` output, which is a PKCS#7 message. |
 | [Self-signing](issuance.md) | Retain the signer, require explicit dates, and require CA status and certificate-signing usage together. | .NET permits more extension and subject forms. OpenSF backdates by one day and can write key material; SSC does neither implicitly. |
 | [CMS encryption](cms.md) | RSA-OAEP SHA-256, MGF1 SHA-256, AES-256-CBC and explicit recipient collections. SKI addressing requires an SKI extension. | Specify `RSAEncryptionPadding.OaepSHA256` in .NET. SSC rejects the legacy RSA key transport used by default OpenSF writers. |
+| [CMS signing](cms.md#signed-data) | One issuer/serial signer, one embedded certificate, SHA-256 and no attributes. Signing enforces KeyUsage. | Use `EndCertOnly` and `CheckSignature(true)` in .NET. SSC neither validates chains nor reproduces OpenSF account derivation. |
 
-Legacy Windows CryptoAPI key acquisition, PFX, CMS signing and chain validation are
+Legacy Windows CryptoAPI key acquisition, PFX and chain validation are
 **not** intentional incompatibilities. Their status is tracked below.
 NCrypt acquisition is supported, but a Crypt32 property is not proof that
 the caller has permission to use the key.
@@ -89,7 +90,7 @@ the caller has permission to use the key.
 | `SHA256`, `SHA384`, `SHA512`, `HMACSHA256`, `HMACSHA512` | `ComputeHash`, `ComputeHmac` | [Provider-backed digests and MACs](crypto.md) | Supported: [OpenSSL and CNG](../../tests/Crypto.Test.cpp) |
 | `RSA`, `ECDsa` | Key operations | [Ephemeral key generation, RSA-PSS, RSA PKCS#1 and ECDSA signatures](crypto.md#signature-profiles) | Supported subset: [OpenSSL and Windows CNG](../../tests/Crypto.Test.cpp), [.NET exchange](interop.md) |
 | `EnvelopedCms` | `EncryptText`, `DecryptText` | [Binary CMS encryption](cms.md); no legacy RSA transport or text encoding | Implemented |
-| `SignedCms` | `SignMessage` | Attached and detached signatures | Planned |
+| `SignedCms` | `SignMessage` | [Attached and detached signatures](cms.md#signed-data), not trust evaluation | [Implemented](../../tests/Cms.Test.cpp) on CNG and OpenSSL |
 | `PemEncoding` | PEM certificate and key loading | [Labeled PEM blocks](encoding.md) | Planned |
 | `System.Formats.Asn1` | No standalone requirement | General-purpose ASN.1 reader/writer | Deferred |
 | Authenticode, `ProtectedData` | Windows-specific operations | Platform-only extensions | Deferred |

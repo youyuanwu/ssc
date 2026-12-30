@@ -11,4 +11,9 @@ export namespace ssc::cms {
     using ::ssc::cms::recipient_identifier;
     using ::ssc::cms::encrypt;
     using ::ssc::cms::decrypt;
+    using ::ssc::cms::signature_mode;
+    using ::ssc::cms::signature_check;
+    using ::ssc::cms::sign;
+    using ::ssc::cms::check_signature;
+    using ::ssc::cms::check_detached_signature;
 }
