@@ -196,7 +196,8 @@ struct directory_store final : store_impl {
                 if (!cert) return std::unexpected(cert.error());
                 append(*cert);
             } else {
-                auto bundle = certificate_loader::load_pem_bundle(context, input, limits, remaining.max_der_bytes);
+                auto bundle = certificate_loader::load_pem_bundle(context, pem_file_content(input), limits,
+                    remaining.max_der_bytes);
                 if (!bundle) return std::unexpected(bundle.error());
                 if (bundle->empty()) return std::unexpected(error{certificate_errc::invalid_encoding, "no PEM certificates"});
                 for (const auto& cert : *bundle) append(cert);

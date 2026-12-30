@@ -12,6 +12,27 @@ means specified, `Deferred` means a later extension, and `Excluded` means
 intentionally outside SSC. Change a row to `Supported` only with links to
 passing tests and the tested providers. Split a row if provider support differs.
 
+## Intentional differences
+
+These are contracts to preserve, not missing features. The comparisons below
+use [.NET 11](interop.md) and the [OpenSF baseline](opensf.md).
+
+| Area | SSC contract | Compatibility consequence |
+| --- | --- | --- |
+| [Single certificate vs. bundle](encoding.md#public-collections) | Require one certificate for `load` and `load_file`. Reject trailing objects and negative serials. | Windows .NET can accept the first of multiple PEM certificates and some negative serials. Use a collection for multiple certificates; never silently select one. |
+| [Certificate identity](stores.md#standalone-collections) | Compare complete DER within one provider. Collections allow duplicates and remove the first exact match. | .NET `X509Certificate.Equals` uses issuer and serial. Distinct encodings sharing those fields must not remove or replace one another in SSC. |
+| [Store mutations](stores.md#persistent-store-rules) | Memory stores reject duplicate DER and report missing removals. Windows system writes require opt-in, target `My` only and reject key-bearing adds. | .NET's Windows store can replace an existing entry, inherit properties and ignore absent removals. SSC never implicitly persists or discards a key. |
+| [Search](stores.md#search-is-not-selection) | Match encoded DNs, any entire CN, literal DNS SANs and unsigned serial bytes. No implicit trust check. | .NET subject searches can match substrings and serial strings can be interpreted as decimal or hex. OpenSF Linux reads one CN even if multiple are present. Display names are not selectors. |
+| [Thumbprints](identity.md#identifiers) | Require the exact digest length for the explicit SHA-2 algorithm, even on an empty collection. | .NET 11 can return zero matches for a short digest. SSC reports `invalid_argument` so a malformed selector cannot look like an absent certificate. Keep legacy OpenSF SHA-1 lookup in the adapter. |
+| [Directory discovery](stores.md#directory-stores) | Scan one level in lexical order, read all public certificates per file, and report candidate failures. | OpenSF Linux searches recursively, reads the first PEM certificate per file, skips failed loads and orders matches by decreasing expiry. Preserve legacy selection and secondary fallback in the adapter. |
+| [Key access](keys.md#attaching-an-existing-key) | Return `key_not_found` for an absent key. Keep keys provider-bound and reject mixed-provider association. | .NET typed getters can return null. A detected association is not proof of access. Transfer public DER explicitly; never transfer private material automatically. |
+| [Signature bytes](crypto.md#signature-profiles) | Require explicit profiles. ECDSA uses DER, not fixed-width `r \|\| s`. | .NET ECDSA defaults to P1363; request `Rfc3279DerSequence`. Raw signatures cannot replace OpenSF `SignMessage` output, which is a PKCS#7 message. |
+
+Native Windows key acquisition, private key import/export, PFX, CMS and chain
+validation are **not** intentional incompatibilities. Their status is tracked
+below. In particular, a Crypt32 key property can make `has_private_key()` true
+while `get_private_key()` still reports `not_supported`.
+
 ## Certificates, keys and stores
 
 | .NET reference | OpenSF counterpart or use | SSC contract | Status |

@@ -5,6 +5,8 @@
 Compatibility means agreeing on encoded data and explicit policy outcomes.
 It does not require identical display strings, provider errors, store layouts
 or chain choices when multiple paths are valid.
+See [intentional differences](api-parity.md#intentional-differences) before
+treating a different result as a regression.
 
 Run the [provider parity cases](provider-parity.md) on each applicable
 configuration. Keep the [module profile](modules.md) checks separate from
@@ -32,8 +34,11 @@ NUL and reject a different message. Only public data crosses the process
 boundary. The [signature profiles](crypto.md#signature-profiles) explicitly
 select RSA-PSS and DER ECDSA rather than platform defaults.
 
-The checker then reads the public OpenSSL, .NET, authority, BMPString and RSA v1 fixtures and
-compares every enabled provider with `X509CertificateLoader`. It checks
+The checker then reads the public fixtures and compares every enabled provider
+with `X509CertificateLoader`. [Empty subject](../../tests/empty-subject.pem)
+and [personal name](../../tests/personal-name.pem) exercise subject and issuer
+`SimpleName` fallbacks, repeated domain components, and `SN`/`G` labels.
+The checker also compares
 DER and PEM, SHA-256, padded serials, versions, signature OIDs, display
 names, UTC instants, raw extensions, criticality and typed extension
 fields. It compares the public key OID, RSA or EC bit length, SPKI DER from

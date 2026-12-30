@@ -151,8 +151,12 @@ result<certificate> certificate_loader::load_file(const provider_context& ctx,
     }
     auto input = detail::read_certificate_file<bytes>(path, limits.max_input_bytes);
     if (!input) return std::unexpected(input.error());
-    if (!input->empty() && input->front() == std::byte{0x30}) return load_der(ctx, *input, limits, &*input);
-    return load(ctx, *input, limits);
+    auto content = detail::pem_file_content(*input);
+    if (!content.empty() && content.front() == std::byte{0x30}) {
+        if (content.size() != input->size()) return invalid("BOM before DER");
+        return load_der(ctx, *input, limits, &*input);
+    }
+    return load(ctx, content, limits);
 }
 
 result<certificate> certificate_loader::load_file(const std::filesystem::path& path,
@@ -501,24 +505,30 @@ result<std::string> certificate::get_name_info(name_type type, bool for_issuer) 
         type != name_type::email_name && type != name_type::url_name) {
         return std::unexpected(error{errc::invalid_argument, "get_name_info"});
     }
-    if (type != name_type::simple_name) {
-        auto alt = decoder().get<subject_alternative_name>(
-            find_extension(for_issuer ? "2.5.29.18" : subject_alternative_name::oid));
-        if (!alt) return std::unexpected(alt.error());
-        if (*alt) {
-            auto& names = (**alt).value;
-            auto& values = type == name_type::dns_name ? names.dns_names :
-                type == name_type::email_name ? names.emails : names.uris;
-            if (!values.empty()) return std::move(values.front());
+    if (type == name_type::simple_name) {
+        for (auto oid : {"2.5.4.3", "2.5.4.11", "2.5.4.10", "1.2.840.113549.1.9.1"}) {
+            auto value = impl_->attribute(oid, for_issuer);
+            if (!value || !value->empty()) return value;
         }
-        if (type == name_type::url_name) return std::string{};
+        auto name = for_issuer ? issuer_name() : subject_name();
+        if (!name) return std::unexpected(name.error());
+        // RDNs are stored in DER order, the reverse of display order.
+        if (!name->rdns().empty()) {
+            const auto& first = name->rdns().back().front();
+            if (first.text) return *first.text;
+        }
+    }
+    auto alt = decoder().get<subject_alternative_name>(
+        find_extension(for_issuer ? "2.5.29.18" : subject_alternative_name::oid));
+    if (!alt) return std::unexpected(alt.error());
+    if (*alt) {
+        auto& names = (**alt).value;
+        auto& values = type == name_type::dns_name ? names.dns_names :
+            type == name_type::url_name ? names.uris : names.emails;
+        if (!values.empty()) return std::move(values.front());
     }
     if (type == name_type::email_name) return impl_->attribute("1.2.840.113549.1.9.1", for_issuer);
     if (type == name_type::dns_name) return impl_->attribute("2.5.4.3", for_issuer);
-    for (auto oid : {"2.5.4.3", "2.5.4.11", "2.5.4.10", "1.2.840.113549.1.9.1"}) {
-        auto value = impl_->attribute(oid, for_issuer);
-        if (!value || !value->empty()) return value;
-    }
     return std::string{};
 }
 

@@ -10,7 +10,9 @@ and optional UTF-8 `text` converted by the native provider, including for
 BMPString and UTF8String. Non-string values remain available as DER.
 `format()` reverses the RDN sequence
 for display, groups attributes with ` + ` and quotes values containing
-separators. Unrecognized value encodings use `#` followed by DER hex.
+separators. Surname (`2.5.4.4`) and given name (`2.5.4.42`) use `SN` and
+`G`. Unknown attribute types retain the `OID.` prefix and dotted number.
+Unrecognized value encodings use `#` followed by DER hex.
 The display format is not a canonical identity or a general RFC 4514 codec.
 Builders are planned.
 

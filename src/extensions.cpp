@@ -14,6 +14,8 @@ namespace ssc::x509 {
 static std::string attribute_label(std::string_view oid)
 {
     if (oid == "2.5.4.3") return "CN";
+    if (oid == "2.5.4.4") return "SN";
+    if (oid == "2.5.4.42") return "G";
     if (oid == "2.5.4.6") return "C";
     if (oid == "2.5.4.7") return "L";
     if (oid == "2.5.4.8") return "S";

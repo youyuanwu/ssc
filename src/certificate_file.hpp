@@ -9,6 +9,13 @@
 
 namespace ssc::x509::detail {
 
+inline byte_view pem_file_content(byte_view input)
+{
+    if (input.size() >= 3 && input[0] == std::byte{0xef} && input[1] == std::byte{0xbb} &&
+        input[2] == std::byte{0xbf}) return input.subspan(3);
+    return input;
+}
+
 template<class Buffer>
 result<Buffer> read_certificate_file(const std::filesystem::path& path, std::size_t maximum,
     std::error_code access_denied = errc::io_error)

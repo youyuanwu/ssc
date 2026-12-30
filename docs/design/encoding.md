@@ -24,6 +24,12 @@ provider directly, not the higher-level `ssc.cms` target. Match .NET's
 and [ExportPkcs7Pem](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.x509certificates.x509certificate2collection.exportpkcs7pem?view=net-11.0)
 for public collection exchange.
 
+`load_file` and [directory scans](stores.md#directory-stores) skip one leading
+UTF-8 byte order mark (BOM) on PEM files, like .NET's `ImportFromPemFile`.
+The marker counts toward the file and aggregate input limits. This does not
+allow a BOM before binary DER or change in-memory parsing: callers supplying
+text directly are responsible for decoding their files.
+
 ## Public collections
 
 `certificate_loader::load_pem_bundle(bytes)` returns a new collection.

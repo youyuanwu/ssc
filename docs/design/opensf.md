@@ -69,6 +69,12 @@ Never retry a failed chain or key operation with a different backend.
    loaders to search for keys. Retain the legacy writer until its explicit
    export policy and file permissions are verified. Keep CoreFX user-profile
    paths out of SSC defaults.
+
+   **Sidecar compatibility:** In the baseline, `ReadPrivateKey` and
+   `ReadPrivateKeyPaths` compute `CertPathToPrivKeyPath(x509FilePath)` but
+   read `x509FilePath` again before trying the thumbprint-named key. Do not
+   assume a same-stem `.prv` is actually loaded. Test combined PEM, same-stem
+   and thumbprint-named keys separately before deciding adapter precedence.
 2. Linux `GetCertificate` searches recursively, takes the first PEM
    certificate per file and skips unreadable candidates. SSC's directory
    store scans one level, reads every certificate in a bundle and reports

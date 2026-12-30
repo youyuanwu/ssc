@@ -252,6 +252,27 @@ int main()
         }
     };
 
+    "simple_name_prefers_the_display_rdn_then_alternative_email"_test = [] {
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = provider_context::create(choice).value();
+            auto empty = certificate_loader::load_file(ctx, "empty-subject.pem").value();
+            expect(empty.subject().value().empty());
+            expect(empty.get_name_info(name_type::simple_name).value() == "alt@example.test");
+            expect(empty.get_name_info(name_type::simple_name, true).value() == "example");
+            expect(empty.get_name_info(name_type::dns_name).value() == "san.example.test");
+            auto bad = certificate_loader::load(ctx, changed(empty.export_der(), "alt@example.test", 1, 0)).value();
+            auto fallback = bad.get_name_info(name_type::simple_name);
+            expect(!fallback && fallback.error().code == certificate_errc::invalid_extension);
+
+            auto person = certificate_loader::load_file(ctx, "personal-name.pem").value();
+            expect(person.subject().value() == "L=Paris, SN=Surname, G=Given");
+            expect(person.get_name_info(name_type::simple_name).value() == "Paris");
+            expect(person.get_name_info(name_type::simple_name, true).value() == "US");
+            expect(person.get_name_info(name_type::email_name).value() == "alt@example.test");
+        }
+    };
+
     "native_name_conversion_preserves_bmp_der"_test = [] {
         for (auto choice : {provider::cng, provider::openssl}) {
             if (!provider_context::available(choice)) continue;
@@ -607,6 +628,52 @@ int main()
                 << "\n-----BEGIN CERTIFICATE-----\nAQID\n-----END CERTIFICATE-----\n";
             auto incomplete = store.certificates();
             expect(!incomplete && incomplete.error().code == certificate_errc::invalid_encoding);
+        }
+    };
+
+    "pem_files_skip_one_utf8_bom_without_losing_the_first_certificate"_test = [] {
+        constexpr auto bom = "\xef\xbb\xbf"sv;
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = provider_context::create(choice).value();
+            auto first = certificate_loader::load_file(ctx, "dotnet.pem").value();
+            auto second = certificate_loader::load_file(ctx, "authority.pem").value();
+            temporary_directory dir;
+            auto path = dir.path / "cert.pem";
+            auto text = std::string(bom) + first.export_pem().value();
+            std::ofstream(path, std::ios::binary) << text;
+            certificate_limits limits;
+            limits.max_input_bytes = text.size();
+            auto loaded = certificate_loader::load_file(ctx, path, limits);
+            expect(loaded && std::ranges::equal(loaded->raw_data(), first.raw_data()));
+            --limits.max_input_bytes;
+            auto over = certificate_loader::load_file(ctx, path, limits);
+            expect(!over && over.error().code == errc::limit_exceeded);
+            expect(!certificate_loader::load(ctx, as_bytes(text)));
+
+            text += "\n" + second.export_pem().value();
+            std::ofstream(path, std::ios::binary) << text;
+            expect(!certificate_loader::load_file(ctx, path));
+            directory_store_limits budget;
+            budget.max_input_bytes = text.size();
+            auto scan = [&] {
+                return certificate_store::open_directory(ctx, dir.path, open_mode::read_only, budget).value().certificates();
+            };
+            auto certs = scan().value();
+            expect(certs.size() == 2) << fatal;
+            expect(std::ranges::equal(certs.at(0).raw_data(), first.raw_data()));
+            expect(std::ranges::equal(certs.at(1).raw_data(), second.raw_data()));
+            --budget.max_input_bytes;
+            auto limited = scan();
+            expect(!limited && limited.error().code == errc::limit_exceeded);
+
+            std::ofstream binary(path, std::ios::binary);
+            binary << bom;
+            auto der = first.raw_data();
+            binary.write(reinterpret_cast<const char*>(der.data()), static_cast<std::streamsize>(der.size()));
+            binary.close();
+            auto prefixed_der = certificate_loader::load_file(ctx, path);
+            expect(!prefixed_der && prefixed_der.error().code == certificate_errc::invalid_encoding);
         }
     };
 

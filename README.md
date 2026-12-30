@@ -11,6 +11,8 @@ headers. Available components:
 
 Private key import and persistence, chain validation, CMS and TLS are
 [planned](docs/design/README.md), not implemented yet.
+See [intentional differences from .NET and OpenSF](docs/design/api-parity.md#intentional-differences)
+for certificate identity, lookup, store mutation and signing semantics.
 
 ## Handle errors
 

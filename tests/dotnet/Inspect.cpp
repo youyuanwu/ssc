@@ -102,6 +102,7 @@ static void inspect(const certificate_collection& collection)
     text("Subject", cert.subject().value());
     text("Issuer", cert.issuer().value());
     text("SimpleName", cert.get_name_info(name_type::simple_name).value());
+    text("Issuer.SimpleName", cert.get_name_info(name_type::simple_name, true).value());
     text("DnsName", cert.get_name_info(name_type::dns_name).value());
     text("EmailName", cert.get_name_info(name_type::email_name).value());
     text("UrlName", cert.get_name_info(name_type::url_name).value());

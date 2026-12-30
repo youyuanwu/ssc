@@ -303,6 +303,7 @@ static Dictionary<string, string> Describe(X509Certificate2 c)
         ["NotBefore"] = new DateTimeOffset(c.NotBefore).ToUnixTimeSeconds().ToString(),
         ["NotAfter"] = new DateTimeOffset(c.NotAfter).ToUnixTimeSeconds().ToString(),
         ["Subject"] = Text(c.Subject),
+        ["Issuer.SimpleName"] = Text(c.GetNameInfo(X509NameType.SimpleName, true)),
         ["Issuer"] = Text(c.Issuer)
     };
     using AsymmetricAlgorithm? publicKey = c.PublicKey.Oid.Value switch
