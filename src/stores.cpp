@@ -159,11 +159,15 @@ struct directory_store final : store_impl {
         auto less = [](byte_view a, byte_view b) { return std::ranges::lexicographical_compare(a, b); };
         std::set<byte_view, decltype(less)> seen;
         auto remaining = limits_;
+        std::shared_ptr<const fs::path> source;
         auto append = [&](const certificate& cert) {
             auto der = cert.raw_data();
             remaining.max_der_bytes -= der.size();
             --remaining.max_certificates;
-            if (seen.insert(der).second) entries.push_back(cert);
+            if (seen.insert(der).second) {
+                entries.push_back(cert);
+                entries.back().source_path_ = source;
+            }
         };
         for (const auto& path : paths) {
             auto resolved = fs::canonical(path, ec);
@@ -188,6 +192,7 @@ struct directory_store final : store_impl {
             byte_view input = file->bytes();
             remaining.max_input_bytes -= input.size();
             if (input.empty()) return std::unexpected(error{certificate_errc::invalid_encoding, "empty certificate file"});
+            source = std::make_shared<const fs::path>(path);
             if (input.front() == std::byte{0x30}) {
                 if (!remaining.max_certificates || input.size() > remaining.max_der_bytes) {
                     return std::unexpected(error{errc::limit_exceeded, "certificate directory"});

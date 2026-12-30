@@ -8,6 +8,7 @@
 namespace ssc::crypto::detail {
 
 inline constexpr std::string_view whitespace = " \t\r\n";
+inline constexpr std::size_t max_key_pem = 32 * 1024;
 
 inline std::string_view trim_pem(std::string_view text)
 {

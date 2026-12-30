@@ -99,6 +99,10 @@ and `remove` return `store_errc::read_only`.
   determine PEM versus DER. Load one DER certificate or all recognized
   `CERTIFICATE` blocks in [PEM bundle](encoding.md#public-collections) order.
   Keep the first occurrence of identical DER across all files.
+  `certificate::source_path()` returns that first absolute directory entry
+  path (the link name, not the resolved target). Multiple certificates in
+  one bundle share the same source. The path is metadata, not a stable
+  file identity, a private key location or permission to reopen a file.
 - Like [.NET's OpenSSL system store](interop.md#implementation-references),
   follow file symlinks, including targets outside the directory. The link's
   name determines eligibility. Skip dangling links and non-regular targets;
@@ -123,6 +127,9 @@ Explicit directories do not resolve OpenSF's `My` alias, open `.prv` files,
 or import private keys. SSC wipes the file buffer after extracting public
 certificates. Recursive discovery, key association, skip-and-report behavior
 and expiration sorting belong to the [OpenSF adapter](opensf.md#store-discovery-and-selection).
+Call the [identity file loaders](x509.md#loading) separately with explicit
+paths. Check the resulting certificate against the selection again if files
+may have changed since enumeration.
 
 ## Windows system stores
 
@@ -143,6 +150,9 @@ not insertion order. SSC checks the encoded certificate against the default
 limits and duplicates the native reference; it does not read memory-store
 metadata from system stores. Enumeration and decoding failures propagate.
 An inaccessible store is not an empty store.
+Enumeration does not acquire signers. Use
+[`get_private_key()`](keys.md#windows-store-signers) on a selected certificate
+to request a noninteractive NCrypt signer.
 
 `Root` and `CA` reject write requests with `store_errc::read_only` before
 opening the store. For `My`, explicit writes add public DER only, without
@@ -159,9 +169,10 @@ expose Windows stores, even on Windows.
 - `certificates()` reports candidate read or parsing failures. Do not present
   an inaccessible store as empty or an incomplete scan as complete.
 - `add(cert)` rejects identical DER. In memory retain the associated key.
-  The Crypt32 memory store keeps key-bearing certificates in a separate
-  in-process table indexed by insertion order, never as a pointer in a context
-  property. Removing an entry releases the store's reference; snapshots keep
+  The Crypt32 memory store inserts public DER and keeps certificates with
+  key associations or source paths in a separate in-process table indexed by
+  insertion order, never as a pointer in a context property.
+  Removing an entry releases the store's reference; snapshots keep
   their own references. Adding the public copy later does not restore the key.
   For persistent stores reject key-bearing adds; require `import_identity`
   for explicit key persistence. Never silently drop or copy a key.

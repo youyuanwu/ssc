@@ -27,15 +27,16 @@ use [.NET 11](interop.md) and the [OpenSF baseline](opensf.md).
 | [Directory discovery](stores.md#directory-stores) | Scan one level in lexical order, read all public certificates per file, and report candidate failures. | OpenSF Linux searches recursively, reads the first PEM certificate per file, skips failed loads and orders matches by decreasing expiry. Preserve legacy selection and secondary fallback in the adapter. |
 | [Key access](keys.md#attaching-an-existing-key) | Return `key_not_found` for an absent key. Keep keys provider-bound and reject mixed-provider association. | .NET typed getters can return null. A detected association is not proof of access. Transfer public DER explicitly; never transfer private material automatically. |
 | [Private PEM selection](encoding.md#unencrypted-private-keys) | Key-only import requires one key. `load_combined_pem` requires exactly one certificate and one key. | .NET `ImportFromPem` can ignore certificate blocks and rejects multiple applicable keys. `CreateFromPem` can select the first applicable key. SSC rejects ambiguity instead. |
+| [PEM identity files](x509.md#loading) | One combined file or two separate files. Accept a UTF-8 BOM but no surrounding non-whitespace text or UTF-16 input. | .NET's file loaders accept UTF-16 with a BOM and can skip surrounding text. Both support specifying the same combined file twice. |
 | [Private DER input](encoding.md#unencrypted-private-keys) | Require the specified format and complete DER, including the PKCS#8 payload. Accept RSA-2048/3072/4096 and named P-256. | .NET importers can read the first BER value and report `bytesRead`, and support additional sizes and curves. Native decoder format hints alone do not enforce SSC's contract. |
 | [Private export](keys.md#independent-policy-choices) | Explicitly opt in to private PKCS#8 DER or PEM export. Plain and encrypted exports return a `secure_buffer`. | Ordinary .NET software key imports can allow plaintext re-export. OpenSF Linux writes PEM, not raw DER. SSC does not persist keys or automatically enable export on import. |
 | [Password-based encryption](encoding.md#encrypted-pkcs8) | Require explicit password bytes, PBES2/PBKDF2-HMAC-SHA256/AES-256-CBC and 1–1,000,000 iterations. | .NET supports additional profiles. Its [PBES2 reader](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/libraries/Common/src/System/Security/Cryptography/PasswordBasedEncryption.cs) requires positive iterations without this SSC ceiling. PFX limits are separate. |
 | [Signature bytes](crypto.md#signature-profiles) | Require explicit profiles. ECDSA uses DER, not fixed-width `r \|\| s`. | .NET ECDSA defaults to P1363; request `Rfc3279DerSequence`. Raw signatures cannot replace OpenSF `SignMessage` output, which is a PKCS#7 message. |
 
-Native Windows key acquisition, PFX, CMS and chain
-validation are **not** intentional incompatibilities. Their status is tracked
-below. In particular, a Crypt32 key property can make `has_private_key()` true
-while `get_private_key()` still reports `not_supported`.
+Legacy Windows CryptoAPI key acquisition, PFX, CMS and chain validation are
+**not** intentional incompatibilities. Their status is tracked below.
+NCrypt acquisition is supported, but a Crypt32 property is not proof that
+the caller has permission to use the key.
 
 ## Certificates, keys and stores
 
@@ -43,7 +44,8 @@ while `get_private_key()` still reports `not_supported`.
 | --- | --- | --- | --- |
 | `X509Certificate2`, `X509CertificateLoader` | `CryptoUtility::GetCertificate`, `LinuxCryptUtil::LoadCertificate` | [Single DER/PEM certificate, metadata, public export and SHA-2 fingerprints](x509.md) | Supported: [OpenSSL and Windows Crypt32](../../tests/X509.Test.cpp) |
 | `X509Certificate2.PublicKey`, `ExportSubjectPublicKeyInfo` | `X509PubKey` | [Algorithm OID, RSA/EC size, SPKI DER, PEM and SHA-2 pins](crypto.md#certificate-public-keys) | Supported: [OpenSSL and Windows Crypt32](../../tests/X509.Test.cpp), [.NET comparison](interop.md) |
-| `CopyWithPrivateKey`, key accessors | `CryptoUtility::CreateCertFromKey`, `ReadPrivateKey` | [Attach a matching ephemeral SSC key](keys.md) without replacing the source | Supported subset: [OpenSSL and Windows CNG](../../tests/X509.Test.cpp), [.NET exchange](interop.md); native key container acquisition planned |
+| `CopyWithPrivateKey`, key accessors | `CryptoUtility::CreateCertFromKey`, `ReadPrivateKey` | [Associate a key or acquire a Windows NCrypt signer](keys.md) | Supported subset: [OpenSSL and Windows CNG](../../tests/X509.Test.cpp), [native signers](../../tests/WindowsStore.Test.cpp), [.NET exchange](interop.md) |
+| `CreateFromPemFile`, `CreateFromEncryptedPemFile` | Combined PEM or explicit companion files | [Bounded file loaders](x509.md#loading) with explicit key format and paths | Supported subset: [OpenSSL and Windows CNG](../../tests/X509.Test.cpp) |
 | `X509KeyStorageFlags` | Key container and machine/user selection | [Separate persistence, location and export options](keys.md) | Planned |
 | `Pkcs12LoaderLimits`, PFX export | `CertStore::PFXExport`, `CertificateManager::SaveAsPFX` | [Bounded import and explicit encrypted export](encoding.md) | Planned |
 | `ImportFromPem`, `ImportPkcs8PrivateKey`, `ExportPkcs8PrivateKeyPem`, `CreateFromPem` | `LinuxCryptUtil::ReadPrivateKey`, `WritePrivateKey` | [Plain PKCS#8, PKCS#1 and SEC1 import; opt-in PKCS#8 DER and PEM export](encoding.md#unencrypted-private-keys) | Supported subset: [OpenSSL and CNG](../../tests/Crypto.Test.cpp), [combined identities](../../tests/X509.Test.cpp), [.NET PEM exchange](interop.md) |

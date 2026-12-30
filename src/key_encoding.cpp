@@ -34,7 +34,6 @@ result<void> detail::decode_base64(provider choice, std::string_view text, std::
 }
 
 static constexpr std::size_t max_key_der = 16 * 1024;
-static constexpr std::size_t max_key_pem = 32 * 1024;
 static constexpr int max_iterations = 1'000'000;
 
 static std::unexpected<error> invalid_key(std::string_view operation)
@@ -295,7 +294,7 @@ result<private_key> private_key::import_encrypted_pkcs8(const provider_context& 
 static result<private_key> import_key_pem(const provider_context& ctx, std::string_view pem,
     std::optional<byte_view> password, key_export_policy policy)
 {
-    if (pem.size() > max_key_pem) return std::unexpected(error{ssc::errc::limit_exceeded, "private key PEM"});
+    if (pem.size() > detail::max_key_pem) return std::unexpected(error{ssc::errc::limit_exceeded, "private key PEM"});
     struct label { std::string_view begin, end; std::optional<private_key_format> format; };
     static constexpr label labels[] = {
         {"-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY-----", private_key_format::pkcs8},

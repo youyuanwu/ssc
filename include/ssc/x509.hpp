@@ -229,6 +229,7 @@ public:
     [[nodiscard]] result<crypto::digest> fingerprint(crypto::hash_algorithm algorithm) const;
     [[nodiscard]] result<std::string> fingerprint_hex(crypto::hash_algorithm algorithm) const;
     [[nodiscard]] result<bytes> legacy_sha1_thumbprint() const;
+    [[nodiscard]] std::optional<std::filesystem::path> source_path() const;
     [[nodiscard]] byte_view raw_data() const & noexcept;
     byte_view raw_data() const && = delete;
     [[nodiscard]] bytes export_der() const;
@@ -240,11 +241,13 @@ private:
     friend class certificate_store;
     friend struct detail::backend;
     friend struct detail::store_impl;
+    friend struct detail::directory_store;
     result<void> check_provider(provider choice) const;
     extension_collection::decoder decoder() const noexcept;
     explicit certificate(std::shared_ptr<const detail::certificate_impl> impl) : impl_(std::move(impl)) {}
     std::shared_ptr<const detail::certificate_impl> impl_;
     std::shared_ptr<const crypto::detail::private_key_impl> key_;
+    std::shared_ptr<const std::filesystem::path> source_path_;
 };
 
 class certificate_collection;
@@ -258,6 +261,17 @@ public:
         certificate_limits limits = {});
     [[nodiscard]] static result<certificate> load_file(const provider_context& ctx,
         const std::filesystem::path& path, certificate_limits limits = {});
+    [[nodiscard]] static result<certificate> load_pem_file(const std::filesystem::path& cert_path,
+        const std::optional<std::filesystem::path>& key_path = std::nullopt, certificate_limits limits = {});
+    [[nodiscard]] static result<certificate> load_pem_file(const provider_context& ctx,
+        const std::filesystem::path& cert_path, const std::optional<std::filesystem::path>& key_path = std::nullopt,
+        certificate_limits limits = {});
+    [[nodiscard]] static result<certificate> load_encrypted_pem_file(const std::filesystem::path& cert_path,
+        byte_view password, const std::optional<std::filesystem::path>& key_path = std::nullopt,
+        certificate_limits limits = {});
+    [[nodiscard]] static result<certificate> load_encrypted_pem_file(const provider_context& ctx,
+        const std::filesystem::path& cert_path, byte_view password,
+        const std::optional<std::filesystem::path>& key_path = std::nullopt, certificate_limits limits = {});
     [[nodiscard]] static result<certificate> load_pem(std::string_view cert_pem, std::string_view key_pem,
         certificate_limits limits = {});
     [[nodiscard]] static result<certificate> load_pem(const provider_context& ctx, std::string_view cert_pem,
@@ -284,6 +298,8 @@ public:
 
 private:
     friend struct detail::directory_store;
+    static result<certificate> load_identity_file(const provider_context& ctx, const std::filesystem::path& cert_path,
+        const std::optional<std::filesystem::path>& key_path, std::optional<byte_view> password, certificate_limits limits);
     static result<certificate_collection> load_pem_bundle(const provider_context& ctx,
         byte_view input, certificate_collection_limits limits, std::size_t remaining_der);
     static result<certificate> load_der(const provider_context& ctx, byte_view input,

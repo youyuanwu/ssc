@@ -317,6 +317,70 @@ int main()
             {reinterpret_cast<const char*>(plain.bytes().data()), plain.bytes().size()}, {}));
     };
 
+    "pem_identity_files_are_explicit_bounded_and_independent_of_their_paths"_test = [] {
+        constexpr auto bom = "\xef\xbb\xbf"sv;
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = provider_context::create(choice).value();
+            temporary_directory dir;
+            auto cert_path = dir.path / "leaf.crt";
+            auto key_path = dir.path / "leaf.prv";
+            auto combined = dir.path / "identity.pem";
+            auto key = crypto::private_key::generate_ec(ctx, crypto::ec_curve::nist_p256,
+                crypto::key_export_policy::exportable).value();
+            auto fixture = certificate_loader::load_file(ctx, "dotnet.pem").value();
+            expect(fixture.source_path() == fs::absolute("dotnet.pem"));
+            auto leaf = with_subject_key(ctx, fixture, key);
+            expect(!leaf.source_path());
+            auto cert = leaf.export_pem().value();
+            auto plain = key.export_unencrypted_pkcs8_pem().value();
+            auto encrypted = key.export_encrypted_pkcs8_pem({}, 2048).value();
+            auto text = [](const secure_buffer& file) {
+                return std::string_view(reinterpret_cast<const char*>(file.bytes().data()), file.bytes().size());
+            };
+            std::ofstream(cert_path, std::ios::binary) << bom << cert;
+            auto missing = certificate_loader::load_pem_file(ctx, cert_path, key_path);
+            expect(!missing && missing.error().code == errc::io_error);
+            std::ofstream(key_path, std::ios::binary) << bom << text(plain);
+            expect(!certificate_loader::load_pem_file(ctx, cert_path));
+            expect(!certificate_loader::load_encrypted_pem_file(ctx, cert_path, {}, key_path));
+            auto pair = certificate_loader::load_pem_file(ctx, cert_path, key_path).value();
+            expect(pair.has_private_key() && pair.source_path() == cert_path && pair.selected_provider() == choice);
+            expect(!pair.get_private_key().value().export_unencrypted_pkcs8());
+            std::ofstream(combined, std::ios::binary) << bom << text(plain) << "\n" << cert;
+            certificate_limits limits;
+            limits.max_input_bytes = fs::file_size(combined);
+            auto identity = certificate_loader::load_pem_file(ctx, combined, std::nullopt, limits).value();
+            expect(identity.source_path() == combined && identity.has_private_key());
+            auto same = certificate_loader::load_pem_file(ctx, combined, combined, limits);
+            expect(same && same->has_private_key() && same->source_path() == combined);
+            auto alias = dir.path / "alias.prv";
+            fs::create_hard_link(combined, alias);
+            expect(certificate_loader::load_pem_file(ctx, combined, alias, limits).has_value());
+            --limits.max_input_bytes;
+            auto over = certificate_loader::load_pem_file(ctx, combined, std::nullopt, limits);
+            expect(!over && over.error().code == errc::limit_exceeded);
+            std::ofstream(key_path, std::ios::binary) << bom << text(encrypted);
+            expect(!certificate_loader::load_pem_file(ctx, cert_path, key_path));
+            expect(certificate_loader::load_encrypted_pem_file(ctx, cert_path, {}, key_path).value().has_private_key());
+            std::ofstream(combined, std::ios::binary) << cert << "\r\n" << text(encrypted);
+            expect(certificate_loader::load_encrypted_pem_file(ctx, combined, {}).value().has_private_key());
+            expect(!certificate_loader::load_encrypted_pem_file(ctx, combined, as_bytes("wrong")));
+            expect(certificate_loader::load_encrypted_pem_file(ctx, combined, {}, combined).has_value());
+            expect(!certificate_loader::load_encrypted_pem_file(ctx, combined, as_bytes("wrong"), combined));
+            std::ofstream(combined, std::ios::app | std::ios::binary) << "\n" << cert;
+            expect(!certificate_loader::load_encrypted_pem_file(ctx, combined, {}, combined));
+            std::ofstream(key_path, std::ios::binary) << bom << std::string(32766, ' ');
+            auto large = certificate_loader::load_pem_file(ctx, cert_path, key_path);
+            expect(!large && large.error().code == errc::limit_exceeded);
+            fs::remove(cert_path);
+            fs::remove(key_path);
+            auto scheme = crypto::signature_scheme::ecdsa_p256_sha256;
+            auto signature = pair.get_private_key().value().sign(scheme, {}).value();
+            expect(leaf.public_key().value().verify(scheme, {}, signature).value());
+        }
+    };
+
     "expired_dotnet_certificate_loads_without_trust_or_extensions"_test = [] {
         for (auto choice : {provider::cng, provider::openssl}) {
             if (!provider_context::available(choice)) continue;
@@ -699,6 +763,12 @@ int main()
             expect(snapshot.selected_provider() == choice && snapshot.size() == 2) << fatal;
             expect(std::ranges::equal(snapshot.at(0).raw_data(), leaf.raw_data()));
             expect(std::ranges::equal(snapshot.at(1).raw_data(), ca.raw_data()));
+            expect(snapshot.at(0).source_path() == dir.path / "a.der");
+            expect(snapshot.at(1).source_path() == dir.path / "b.CrT");
+            auto memory = certificate_store::open_memory(ctx).value();
+            memory.add(snapshot.at(0)).value();
+            auto retained = memory.certificates().value();
+            expect(retained.at(0).source_path().value() == dir.path / "a.der");
             auto add = store.add(leaf);
             auto remove = store.remove(ca);
             expect(!add && add.error().code == store_errc::read_only);

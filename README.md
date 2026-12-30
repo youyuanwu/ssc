@@ -123,6 +123,15 @@ Use `certificate_loader::load_pem` for separate blocks or
 unencrypted key in either order. SSC verifies that the key matches,
 keeps it ephemeral and disables private export by default.
 
+For files, `certificate_loader::load_pem_file("identity.pem")` reads a
+combined identity. `load_pem_file("server.crt", "server.prv")` reads two
+explicit PEM paths. SSC never guesses a companion filename. Use
+`load_encrypted_pem_file(cert_path, password, key_path)` for an encrypted
+key. Omit `key_path` or pass the same file twice for a combined identity.
+`source_path()` identifies
+the certificate file, not the private key. [File limits and discovery](docs/design/stores.md#directory-stores)
+also distinguish public directory snapshots from identity loads.
+
 ```cpp
 import std;
 import ssc.x509;
@@ -195,8 +204,10 @@ ssc::result<ssc::x509::certificate> bind_identity(
 The source certificate is unchanged. The returned certificate and its
 `get_private_key()` result each retain the signer independently. Memory stores
 preserve the association; DER, PEM and PKCS#7 exports contain public data only.
-`has_private_key()` also detects Windows key properties, but acquiring existing
-Windows key containers is not yet supported. See [key ownership](docs/design/keys.md).
+On Windows, `has_private_key()` detects a native association without opening
+the key. `get_private_key()` can acquire an existing NCrypt signer silently,
+without private export. A property alone does not guarantee access. Legacy
+CryptoAPI keys are not supported. See [key ownership](docs/design/keys.md#windows-store-signers).
 
 ## Collections and memory stores
 

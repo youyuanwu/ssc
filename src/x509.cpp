@@ -134,20 +134,33 @@ result<certificate> certificate_loader::load(byte_view input, certificate_limits
     return load(*ctx, input, limits);
 }
 
+static result<std::filesystem::path> absolute_file(const std::filesystem::path& path)
+{
+    if (path.empty() || path.native().contains(std::filesystem::path::value_type{})) {
+        return std::unexpected(error{errc::invalid_argument, "certificate file path"});
+    }
+    std::error_code ec;
+    auto absolute = std::filesystem::absolute(path, ec);
+    if (ec) return std::unexpected(error{errc::io_error, "resolve certificate file"});
+    return absolute;
+}
+
 result<certificate> certificate_loader::load_file(const provider_context& ctx,
     const std::filesystem::path& path, certificate_limits limits)
 {
     if (!valid_limits(limits)) {
         return std::unexpected(error{errc::invalid_argument, "certificate limits"});
     }
-    auto input = detail::read_certificate_file<bytes>(path, limits.max_input_bytes);
+    auto source = absolute_file(path);
+    if (!source) return std::unexpected(source.error());
+    auto input = detail::read_certificate_file<bytes>(*source, limits.max_input_bytes);
     if (!input) return std::unexpected(input.error());
     auto content = detail::pem_file_content(*input);
-    if (!content.empty() && content.front() == std::byte{0x30}) {
-        if (content.size() != input->size()) return invalid("BOM before DER");
-        return load_der(ctx, *input, limits, &*input);
-    }
-    return load(ctx, content, limits);
+    const bool der = !content.empty() && content.front() == std::byte{0x30};
+    if (der && content.size() != input->size()) return invalid("BOM before DER");
+    auto cert = der ? load_der(ctx, *input, limits, &*input) : load(ctx, content, limits);
+    if (cert) cert->source_path_ = std::make_shared<const std::filesystem::path>(std::move(*source));
+    return cert;
 }
 
 result<certificate> certificate_loader::load_file(const std::filesystem::path& path,
@@ -243,6 +256,70 @@ result<certificate> certificate_loader::load_combined_encrypted_pem(const provid
     std::string_view pem, byte_view password, certificate_limits limits)
 {
     return load_combined_identity(ctx, pem, password, limits);
+}
+
+static std::string_view pem_file_text(const secure_buffer& file)
+{
+    auto content = detail::pem_file_content(file.bytes());
+    if (content.empty()) return {};
+    return {reinterpret_cast<const char*>(content.data()), content.size()};
+}
+
+result<certificate> certificate_loader::load_identity_file(const provider_context& ctx,
+    const std::filesystem::path& cert_path, const std::optional<std::filesystem::path>& key_path,
+    std::optional<byte_view> password, certificate_limits limits)
+{
+    if (!valid_limits(limits)) return std::unexpected(error{errc::invalid_argument, "certificate limits"});
+    auto source = absolute_file(cert_path);
+    if (!source) return std::unexpected(source.error());
+    auto file = detail::read_certificate_file<secure_buffer>(*source, limits.max_input_bytes);
+    if (!file) return std::unexpected(file.error());
+    auto text = pem_file_text(*file);
+    auto read = [&]() -> result<certificate> {
+        if (!key_path) return load_combined_identity(ctx, text, password, limits);
+        auto path = absolute_file(*key_path);
+        if (!path) return std::unexpected(path.error());
+        std::error_code ec;
+        if (*path == *source || std::filesystem::equivalent(*source, *path, ec)) {
+            return load_combined_identity(ctx, text, password, limits);
+        }
+        if (ec) return std::unexpected(error{errc::io_error, "compare PEM file paths"});
+        auto key = detail::read_certificate_file<secure_buffer>(*path, crypto::detail::max_key_pem);
+        if (!key) return std::unexpected(key.error());
+        return load_identity(ctx, text, pem_file_text(*key), password, limits);
+    };
+    auto cert = read();
+    if (cert) cert->source_path_ = std::make_shared<const std::filesystem::path>(std::move(*source));
+    return cert;
+}
+
+result<certificate> certificate_loader::load_pem_file(const std::filesystem::path& cert_path,
+    const std::optional<std::filesystem::path>& key_path, certificate_limits limits)
+{
+    auto ctx = provider_context::create();
+    if (!ctx) return std::unexpected(ctx.error());
+    return load_pem_file(*ctx, cert_path, key_path, limits);
+}
+
+result<certificate> certificate_loader::load_pem_file(const provider_context& ctx,
+    const std::filesystem::path& cert_path, const std::optional<std::filesystem::path>& key_path, certificate_limits limits)
+{
+    return load_identity_file(ctx, cert_path, key_path, std::nullopt, limits);
+}
+
+result<certificate> certificate_loader::load_encrypted_pem_file(const std::filesystem::path& cert_path,
+    byte_view password, const std::optional<std::filesystem::path>& key_path, certificate_limits limits)
+{
+    auto ctx = provider_context::create();
+    if (!ctx) return std::unexpected(ctx.error());
+    return load_encrypted_pem_file(*ctx, cert_path, password, key_path, limits);
+}
+
+result<certificate> certificate_loader::load_encrypted_pem_file(const provider_context& ctx,
+    const std::filesystem::path& cert_path, byte_view password, const std::optional<std::filesystem::path>& key_path,
+    certificate_limits limits)
+{
+    return load_identity_file(ctx, cert_path, key_path, password, limits);
 }
 
 result<certificate_collection> certificate_loader::load_pem_bundle(byte_view input, certificate_collection_limits limits)
@@ -509,13 +586,41 @@ bool certificate::has_private_key() const noexcept
     return key_ || (impl_ && impl_->has_native_key());
 }
 
+static result<void> check_ec_signing_usage(const certificate& cert)
+{
+    auto usage = cert.get_extension<key_usage>();
+    if (!usage) return std::unexpected(usage.error());
+    constexpr auto signing = key_usage_flags::digital_signature | key_usage_flags::non_repudiation |
+        key_usage_flags::key_cert_sign | key_usage_flags::crl_sign;
+    if (*usage && (*usage)->value.has(key_usage_flags::key_agreement) &&
+        ((*usage)->value.flags & signing) == key_usage_flags::none) {
+        return std::unexpected(error{crypto::key_errc::incompatible_key, "EC signing usage"});
+    }
+    return {};
+}
+
 result<crypto::private_key> certificate::get_private_key() const
 {
     constexpr auto operation = "certificate::get_private_key";
     if (!impl_) return std::unexpected(error{errc::invalid_state, operation});
     if (key_) return crypto::detail::private_key_impl::wrap(key_);
-    if (impl_->has_native_key()) return std::unexpected(error{errc::not_supported, operation});
-    return std::unexpected(error{crypto::key_errc::key_not_found, operation});
+    if (!impl_->has_native_key()) return std::unexpected(error{crypto::key_errc::key_not_found, operation});
+    auto oid = impl_->key_algorithm();
+    if (!oid) return std::unexpected(oid.error());
+    crypto::signature_scheme scheme;
+    if (*oid == crypto::detail::rsa_oid) {
+        scheme = crypto::signature_scheme::rsa_pss_sha256;
+    } else if (*oid == crypto::detail::ec_oid) {
+        if (auto usage = check_ec_signing_usage(*this); !usage) return std::unexpected(usage.error());
+        scheme = crypto::signature_scheme::ecdsa_p256_sha256;
+    } else {
+        return std::unexpected(error{crypto::key_errc::incompatible_key, operation});
+    }
+    auto bits = impl_->key_size();
+    if (!bits) return std::unexpected(bits.error());
+    auto spki = subject_public_key_info(raw_data());
+    if (!spki) return std::unexpected(spki.error());
+    return impl_->acquire_native_key(scheme, *bits, *spki);
 }
 
 result<certificate> certificate::copy_with_private_key(const crypto::private_key& key) const
@@ -535,21 +640,14 @@ result<certificate> certificate::copy_with_private_key(const crypto::private_key
         return std::unexpected(error{crypto::key_errc::incompatible_key, operation});
     }
     if (ec) {
-        auto usage = get_extension<key_usage>();
-        if (!usage) return std::unexpected(usage.error());
-        constexpr auto signing = key_usage_flags::digital_signature | key_usage_flags::non_repudiation |
-            key_usage_flags::key_cert_sign | key_usage_flags::crl_sign;
-        if (*usage && (*usage)->value.has(key_usage_flags::key_agreement) &&
-            ((*usage)->value.flags & signing) == key_usage_flags::none) {
-            return std::unexpected(error{crypto::key_errc::incompatible_key, operation});
-        }
+        if (auto usage = check_ec_signing_usage(*this); !usage) return std::unexpected(usage.error());
     }
     auto spki = subject_public_key_info(raw_data());
     if (!spki) return std::unexpected(spki.error());
     auto match = retained->matches(*spki);
     if (!match) return std::unexpected(match.error());
     if (!*match) return std::unexpected(error{crypto::key_errc::key_mismatch, operation});
-    certificate copy(impl_);
+    certificate copy(*this);
     copy.key_ = std::move(retained);
     return copy;
 }
@@ -649,6 +747,12 @@ bytes certificate::export_der() const
 result<std::string> certificate::fingerprint_hex(crypto::hash_algorithm algorithm) const
 {
     return fingerprint(algorithm).transform([](const crypto::digest& digest) { return crypto::to_hex(digest.value); });
+}
+
+std::optional<std::filesystem::path> certificate::source_path() const
+{
+    if (!source_path_) return std::nullopt;
+    return *source_path_;
 }
 
 byte_view certificate::raw_data() const & noexcept { return impl_->encoded(); }

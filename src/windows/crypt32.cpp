@@ -20,6 +20,7 @@ import ssc.x509.der;
 #endif
 
 #include "store.hpp"
+#include "ncrypt_key.hpp"
 
 namespace ssc::x509::detail {
 
@@ -94,6 +95,11 @@ struct windows_certificate final : certificate_impl {
 
     PCCERT_CONTEXT get() const noexcept { return cert_.get(); }
     bool has_native_key() const noexcept override { return has_key_property(get()); }
+    result<crypto::private_key> acquire_native_key(crypto::signature_scheme scheme, unsigned bits,
+        byte_view spki) const override
+    {
+        return crypto::detail::acquire_ncrypt_key(context, get(), scheme, bits, spki);
+    }
 
     byte_view encoded() const noexcept override
     {
@@ -379,10 +385,11 @@ struct windows_store final : store_impl {
         if (*found) return std::unexpected(error{store_errc::already_exists, "certificate_store::add"});
 
         // Allocate before modifying the native store. Never put a key pointer in a context property.
-        if (cert.has_private_key()) identities_.emplace(next_order_, cert);
+        if (cert.has_private_key() || cert.source_path()) identities_.emplace(next_order_, cert);
         PCCERT_CONTEXT added = nullptr;
-        if (!CertAddCertificateContextToStore(store_.get(), source.get(), CERT_STORE_ADD_ALWAYS, &added)) {
-            auto failure = win_error("CertAddCertificateContextToStore", errc::provider_failure);
+        if (!CertAddEncodedCertificateToStore(store_.get(), X509_ASN_ENCODING, source.get()->pbCertEncoded,
+            source.get()->cbCertEncoded, CERT_STORE_ADD_ALWAYS, &added)) {
+            auto failure = win_error("CertAddEncodedCertificateToStore", errc::provider_failure);
             identities_.erase(next_order_);
             return failure;
         }

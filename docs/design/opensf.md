@@ -25,7 +25,7 @@ encrypted PKCS#8, PEM identities and certificates-only PKCS#7.
 | Order | Library milestone | OpenSF use case and acceptance criteria |
 | --- | --- | --- |
 | 1 | [Crypto compatibility](crypto.md) (implemented) | Return a negative verdict for wrong-key RSA signatures on CNG. Match `ComputeHmac` (HMAC-SHA512) and support [legacy SHA-1 certificate lookup](identity.md#identifiers) without adding general SHA-1 signing. |
-| 2 | [Usable identities](keys.md) | Load combined and separate certificate/key files, retain source information for Linux discovery and support usable Windows store keys without exporting them. Cover NCrypt, legacy CryptoAPI compatibility, user/machine scope, unavailable keys and handle lifetime. |
+| 2 | [Usable identities](keys.md) (partial) | Combined and separate PEM files, source paths and non-exportable NCrypt signers are implemented. Legacy CryptoAPI support and machine-scope validation remain. |
 | 3 | [Self-signed certificates](issuance.md) | Generate client and server identities with a subject, validity, DNS/IP SANs, key usage and EKUs. Return the certificate with a usable signer. General CA and CSR workflows are lower priority. |
 | 4 | [CMS](cms.md) | Exchange PKCS#7 enveloped data for configuration and secrets, including historical encrypted values. Test signed-message compatibility separately from raw signatures; `AccountHelper` consumes the serialized bytes. |
 | 5 | [PFX and persistence](encoding.md#pfx-limits-and-selection) | Bound PKCS#12 import and export, preserve associations and intermediates, round-trip with .NET and cover explicit identity installation, removal and key lifetime in isolated stores. |
@@ -94,8 +94,9 @@ Never retry a failed chain or key operation with a different backend.
    (default `/var/lib/sfcerts`). Distinguish an explicit file from a directory.
    Preserve configured `.crt`/`.pem` discovery and `.prv` or combined PEM
    key conventions. `LinuxCryptUtil::WritePrivateKey` uses
-   `PEM_write_PrivateKey` without a cipher. Use `load_combined_pem` for a
-   single certificate and key in one file or `load_pem` for separate inputs.
+   `PEM_write_PrivateKey` without a cipher. Use `load_pem_file` with one
+   path for a combined identity or two for separate inputs. `source_path()`
+   retains the certificate path, not an inferred key filename.
    Do not teach public-only loaders to search for keys. For legacy writers,
    `export_unencrypted_pkcs8_pem()` produces the `PRIVATE KEY` block, not
    the file. The adapter still owns permissions and publication. Keep CoreFX

@@ -23,6 +23,10 @@ struct certificate_impl {
     virtual result<std::string> key_algorithm() const = 0;
     virtual result<unsigned> key_size() const = 0;
     virtual bool has_native_key() const noexcept { return false; }
+    virtual result<crypto::private_key> acquire_native_key(crypto::signature_scheme, unsigned, byte_view) const
+    {
+        return std::unexpected(error{errc::not_supported, "acquire native key"});
+    }
     virtual result<byte_view> encoded_name(bool for_issuer) const = 0;
     virtual result<distinguished_name> subject() const = 0;
     virtual result<distinguished_name> issuer() const = 0;

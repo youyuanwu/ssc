@@ -24,7 +24,7 @@ enum class errc {
 
 [[nodiscard]] std::error_code make_error_code(errc code) noexcept;
 
-enum class error_source { ssc, openssl, bcrypt, posix, crypt32, win32 };
+enum class error_source { ssc, openssl, bcrypt, posix, crypt32, win32, ncrypt };
 
 struct error {
     std::error_code code;

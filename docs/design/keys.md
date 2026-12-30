@@ -39,11 +39,37 @@ check neither verifies the certificate's signature nor establishes trust.
 | Different providers | `ssc::errc::provider_mismatch` |
 | Wrong algorithm or EC usage | `crypto::key_errc::incompatible_key` |
 | Different public key parameters | `crypto::key_errc::key_mismatch` |
-| Existing Crypt32 key property, not an SSC signer | `has_private_key()` is true; acquisition returns `ssc::errc::not_supported` without opening a container |
+| Named NCrypt key not found | `crypto::key_errc::key_not_found` with the Crypt32 status |
+| Native provider or access error | `ssc::errc::provider_failure` with operation, source and native status |
+| Legacy CryptoAPI signer | `ssc::errc::not_supported` |
 
 This also covers OpenSF's `CryptoUtility::CreateCertFromKey` use case without
 requiring a Windows key container on Linux. For a renewed certificate,
 associate the matching subject key, never the issuer's key.
+
+## Windows store signers
+
+With the Windows provider, `has_private_key()` checks Crypt32 properties
+without accessing the key. `get_private_key()` uses an existing NCrypt
+handle or opens the associated provider key with
+[`CryptAcquireCertificatePrivateKey`](https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-cryptacquirecertificateprivatekey).
+Acquisition requests CNG only, suppresses UI and disables property repair.
+The certificate's association determines the user or machine key location.
+SSC does not create containers, search other stores or fall back to CryptoAPI.
+
+The signer retains a certificate reference for borrowed handles and releases
+caller-owned handles with `NCryptFreeObject`. SSC checks signing permission
+and compares the native public blob against the certificate SPKI even for
+cached handles. Windows can label an imported P-256 key as ECDH even when
+it allows signing. As in .NET, SSC accepts that representation for ECDSA
+only when both the key permissions and certificate usage permit signing.
+The P-256 curve and both public coordinates must still match.
+Only the existing RSA-PSS and ECDSA P-256
+[signing profiles](crypto.md#signature-profiles) are supported. `NCryptSignHash`
+runs silently; a provider requiring interaction may still reject the operation.
+No private bytes are requested. Both plain and encrypted private export are
+disabled regardless of the provider's export policy. Releasing the signer
+never deletes a key. This does not establish trust or Schannel suitability.
 
 ## Independent policy choices
 

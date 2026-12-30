@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <ncrypt.h>
 #include <wincrypt.h>
 #include "../src/x509_backend.hpp"
 #include "../src/windows/store.hpp"
@@ -19,6 +20,81 @@ static native::store_handle memory_store()
     native::store_handle store(CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0, 0, nullptr));
     if (!store) throw std::system_error(GetLastError(), std::system_category(), "CertOpenStore");
     return store;
+}
+
+static void check_native(SECURITY_STATUS status, const char* operation)
+{
+    if (status) throw std::system_error(status, std::system_category(), operation);
+}
+
+struct test_handle {
+    NCRYPT_HANDLE value = 0;
+    ~test_handle() { if (value) NCryptFreeObject(value); }
+};
+
+enum class native_algorithm { rsa, ecdsa, ecdh };
+
+static certificate native_identity(const provider_context& ctx, native_algorithm algorithm, bool mismatch,
+    DWORD usage = NCRYPT_ALLOW_ALL_USAGES)
+{
+    test_handle provider, key;
+    check_native(NCryptOpenStorageProvider(&provider.value, MS_KEY_STORAGE_PROVIDER, 0), "NCryptOpenStorageProvider");
+    const bool rsa = algorithm == native_algorithm::rsa;
+    auto name = rsa ? NCRYPT_RSA_ALGORITHM :
+        algorithm == native_algorithm::ecdh ? NCRYPT_ECDH_P256_ALGORITHM : NCRYPT_ECDSA_P256_ALGORITHM;
+    // A null name creates an ephemeral key, never a user or machine container.
+    check_native(NCryptCreatePersistedKey(provider.value, &key.value, name, nullptr, 0, 0), "NCryptCreatePersistedKey");
+    if (algorithm == native_algorithm::ecdh) {
+        check_native(NCryptSetProperty(key.value, NCRYPT_KEY_USAGE_PROPERTY, reinterpret_cast<PBYTE>(&usage),
+            sizeof(usage), 0), "NCryptSetProperty(Key Usage)");
+    }
+    if (rsa) {
+        DWORD bits = 2048;
+        check_native(NCryptSetProperty(key.value, NCRYPT_LENGTH_PROPERTY, reinterpret_cast<PBYTE>(&bits),
+            sizeof(bits), 0), "NCryptSetProperty");
+    }
+    check_native(NCryptFinalizeKey(key.value, NCRYPT_SILENT_FLAG), "NCryptFinalizeKey");
+    auto leaf = certificate_loader::load_file(ctx, rsa ? "rsa.pem" : "dotnet.pem").value();
+    if (!mismatch) {
+        DWORD size = 0;
+        auto read = [&](CERT_PUBLIC_KEY_INFO* info) {
+            return CryptExportPublicKeyInfo(key.value, CERT_NCRYPT_KEY_SPEC, X509_ASN_ENCODING, info, &size);
+        };
+        if (!read(nullptr)) throw std::system_error(GetLastError(), std::system_category(), "CryptExportPublicKeyInfo");
+        bytes info(size);
+        if (!read(reinterpret_cast<CERT_PUBLIC_KEY_INFO*>(info.data()))) {
+            throw std::system_error(GetLastError(), std::system_category(), "CryptExportPublicKeyInfo");
+        }
+        if (!CryptEncodeObject(X509_ASN_ENCODING, X509_PUBLIC_KEY_INFO, info.data(), nullptr, &size)) {
+            throw std::system_error(GetLastError(), std::system_category(), "CryptEncodeObject");
+        }
+        bytes spki(size);
+        if (!CryptEncodeObject(X509_ASN_ENCODING, X509_PUBLIC_KEY_INFO, info.data(),
+            reinterpret_cast<BYTE*>(spki.data()), &size)) {
+            throw std::system_error(GetLastError(), std::system_category(), "CryptEncodeObject");
+        }
+        leaf = with_subject_spki(ctx, leaf, spki);
+    }
+    auto store = memory_store();
+    PCCERT_CONTEXT entry = nullptr;
+    auto der = leaf.raw_data();
+    if (!CertAddEncodedCertificateToStore(store.get(), X509_ASN_ENCODING,
+        reinterpret_cast<const BYTE*>(der.data()), static_cast<DWORD>(der.size()), CERT_STORE_ADD_NEW, &entry)) {
+        throw std::system_error(GetLastError(), std::system_category(), "CertAddEncodedCertificateToStore");
+    }
+    std::unique_ptr<const CERT_CONTEXT, decltype(&CertFreeCertificateContext)> owner(entry, CertFreeCertificateContext);
+    CERT_KEY_CONTEXT key_context{};
+    key_context.cbSize = sizeof(key_context);
+    key_context.hNCryptKey = key.value;
+    key_context.dwKeySpec = CERT_NCRYPT_KEY_SPEC;
+    if (!CertSetCertificateContextProperty(entry, CERT_KEY_CONTEXT_PROP_ID, 0, &key_context)) {
+        throw std::system_error(GetLastError(), std::system_category(), "CertSetCertificateContextProperty");
+    }
+    key.value = 0;
+    auto reader = native::adopt_system_store(ctx, std::move(store), open_mode::read_only);
+    std::vector<certificate> snapshot;
+    reader->copy_to(snapshot).value();
+    return snapshot.at(0);
 }
 
 int main()
@@ -74,6 +150,48 @@ int main()
         expect(std::ranges::equal(snapshot.front().raw_data(), cert.raw_data()));
     };
 
+    "native_store_keys_are_checked_and_sign_after_the_certificate_is_released"_test = [] {
+        auto ctx = provider_context::create(provider::cng).value();
+        for (auto algorithm : {native_algorithm::ecdsa, native_algorithm::rsa, native_algorithm::ecdh}) {
+            const bool rsa = algorithm == native_algorithm::rsa;
+            auto scheme = rsa ? crypto::signature_scheme::rsa_pss_sha256 : crypto::signature_scheme::ecdsa_p256_sha256;
+            auto cert = native_identity(ctx, algorithm, false);
+            auto leaf = certificate_loader::load(ctx, cert.raw_data()).value();
+            auto acquired = [&] {
+                expect(cert.has_private_key());
+                auto first = cert.get_private_key();
+                if (!first) {
+                    auto error = first.error();
+                    throw std::runtime_error(std::format("{}: {} ({:#x})", error.operation, error.code.message(), error.native_code));
+                }
+                auto memory = certificate_store::open_memory(ctx).value();
+                memory.add(cert).value();
+                auto snapshot = memory.certificates().value();
+                memory.remove(cert).value();
+                cert = leaf;
+                return snapshot.at(0).get_private_key().value();
+            }();
+            expect(std::ranges::equal(acquired.public_key().value().export_subject_public_key_info(),
+                leaf.public_key().value().export_subject_public_key_info()));
+            auto message = std::as_bytes(std::span("native signer"));
+            auto signed_data = acquired.sign(scheme, message).value();
+            expect(leaf.public_key().value().verify(scheme, message, signed_data).value());
+            auto denied = acquired.export_unencrypted_pkcs8();
+            expect(!denied && denied.error().code == crypto::key_errc::key_not_exportable);
+            expect(!acquired.export_encrypted_pkcs8({}, 2048));
+            expect(leaf.copy_with_private_key(acquired).value().has_private_key());
+            auto wrong = native_identity(ctx, algorithm, true).get_private_key();
+            expect(!wrong && wrong.error().code == crypto::key_errc::key_mismatch);
+        }
+    };
+
+    "agreement_only_native_keys_cannot_be_acquired_for_signing"_test = [] {
+        auto ctx = provider_context::create(provider::cng).value();
+        auto cert = native_identity(ctx, native_algorithm::ecdh, false, NCRYPT_ALLOW_KEY_AGREEMENT_FLAG);
+        auto key = cert.get_private_key();
+        expect(!key && key.error().code == crypto::key_errc::incompatible_key);
+    };
+
     "persistent_add_rejects_a_key_association_without_opening_the_key"_test = [] {
         auto ctx = provider_context::create(provider::cng).value();
         auto cert = certificate_loader::load_file(ctx, "dotnet.pem").value();
@@ -85,8 +203,10 @@ int main()
             CERT_STORE_ADD_NEW, &entry) != 0) << fatal;
         std::unique_ptr<const CERT_CONTEXT, decltype(&CertFreeCertificateContext)> owner(entry, CertFreeCertificateContext);
         wchar_t name[] = L"ssc-test-no-such-container";
+        wchar_t provider_name[] = MS_KEY_STORAGE_PROVIDER;
         CRYPT_KEY_PROV_INFO info{};
         info.pwszContainerName = name;
+        info.pwszProvName = provider_name;
         info.dwKeySpec = CERT_NCRYPT_KEY_SPEC;
         expect(CertSetCertificateContextProperty(entry, CERT_KEY_PROV_INFO_PROP_ID, 0, &info) != 0) << fatal;
         auto reader = native::adopt_system_store(ctx, std::move(source), open_mode::read_only);
@@ -94,7 +214,13 @@ int main()
         reader->copy_to(snapshot).value();
         expect(snapshot.at(0).has_private_key());
         auto unavailable = snapshot.at(0).get_private_key();
-        expect(!unavailable && unavailable.error().code == errc::not_supported);
+        expect(!unavailable && unavailable.error().code == crypto::key_errc::key_not_found &&
+            unavailable.error().source == error_source::crypt32 && unavailable.error().native_code != 0);
+        info.dwProvType = PROV_RSA_AES;
+        info.dwKeySpec = AT_SIGNATURE;
+        expect(CertSetCertificateContextProperty(entry, CERT_KEY_PROV_INFO_PROP_ID, 0, &info) != 0) << fatal;
+        auto legacy = snapshot.at(0).get_private_key();
+        expect(!legacy && legacy.error().code == errc::not_supported);
         auto writer = native::adopt_system_store(ctx, memory_store(), open_mode::read_write);
         auto added = writer->add(snapshot.at(0));
         expect(!added && added.error().code == errc::not_supported);
