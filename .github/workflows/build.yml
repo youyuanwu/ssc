@@ -59,6 +59,7 @@ jobs:
           ctest --test-dir $dir --output-on-failure --no-tests=error
           if ('${{ matrix.preset }}' -eq 'windows-dev') {
               cmake --build $dir --target ssc_dotnet_check
+              dotnet run --project tests/dotnet --artifacts-path "$dir/tests/dotnet" --no-build -- "$dir/tests/ssc_dotnet_probe.exe" --windows-tls
           } elseif ('${{ matrix.preset }}' -eq 'linux-dev') {
               cmake --build $dir --target ssc_dotnet_probe
               dotnet run --project tests/dotnet --artifacts-path "$dir/tests/dotnet" -- "$dir/tests/ssc_dotnet_probe" --suite revocation

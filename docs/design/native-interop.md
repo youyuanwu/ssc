@@ -143,9 +143,12 @@ replace a native verification failure with a successful callback merely to
 collect diagnostics. A transport that cannot enforce the requested checks
 must reject the configuration.
 
-**Acceptance:** Exercise client and server loopback handshakes on each
-backend. Verify the peer sees the intended leaf and intermediates, a bad
-name fails, and a failed rebind preserves the live connection. Test a
-non-exportable key and the unsupported Schannel ephemeral path; assert no
-unexpected key persistence. Releasing the original store must not invalidate
-a live binding.
+## Interoperability
+
+[Schannel](../../tests/TlsSchannel.Test.cpp) and [OpenSSL](../../tests/TlsOpenSSL.Test.cpp)
+tests exercise native handshakes and a live connection after a failed rebind.
+The opt-in [Windows TLS matrix](../../tests/dotnet/README.md#windows-tls-handshakes)
+connects both adapters in either direction and compares the Windows side
+with `SslStream`. The transport must forward the final SSPI token even when
+negotiation has completed: it can contain a TLS 1.3 session ticket preceding
+the first application record.

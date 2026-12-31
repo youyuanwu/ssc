@@ -75,6 +75,37 @@ this is never part of the default run.
 dotnet run --project tests\dotnet -- $probe --windows-stores
 ```
 
+### Windows TLS handshakes
+
+**This opt-in check creates and deletes two disposable CurrentUser Software
+KSP keys.** It requires the `windows-dev` probe with both TLS adapters and
+Windows 11 or Server 2022 or newer with TLS 1.2 and 1.3 enabled. The normal
+aggregate target does not run it. Dual-provider Windows CI opts in explicitly.
+
+```powershell
+dotnet run --project tests\dotnet -- $probe --windows-tls
+```
+
+The provider header identifies the **client**. For each case, the
+[native probe](WindowsTls.cpp) connects the two SSC bindings. The
+[managed runner](WindowsTls.cs) then replaces the Schannel endpoint with
+`SslStream`, connecting to a new session on the same OpenSSL binding.
+Both runs must match the expected result. Successful handshakes check the
+negotiated protocol, peer identity and encrypted application data.
+
+The RSA server and P-256 client switch providers. Windows uses a self-signed
+identity with a fresh named key. The OpenSSL endpoint generates its own
+non-exportable key and sends its public key for .NET to issue a leaf under
+a disposable intermediate. No private key crosses the pipes. Only public
+certificates, key names, case settings and TLS records are exchanged. No
+network sockets or system certificate store writes are needed. As with
+the [key checks](#disposable-windows-keys), let cleanup finish.
+
+The matrix covers one-way and mutual authentication, Any EKU, wrong host
+and untrusted clients and servers. Windows clients additionally check a
+missing intermediate, Microsoft Application Policies overriding EKU, wildcard
+and trailing-dot CNs, and an IP CN alongside a DNS SAN.
+
 ### Disposable Windows keys
 
 **This opt-in check writes to the CurrentUser Software KSP.** Run it only

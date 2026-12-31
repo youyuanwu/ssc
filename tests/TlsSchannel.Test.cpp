@@ -8,6 +8,7 @@
 
 import std;
 import ssc.tls.schannel;
+import ssc.tests.schannel;
 import boost.ut;
 
 using namespace ssc;
@@ -116,43 +117,8 @@ static tls::certificate_trust trust(const provider_context& ctx, const certifica
     return tls::certificate_trust::create_for_x509_store(store).value();
 }
 
-struct endpoint {
-    CtxtHandle handle{};
-    bool started = false, complete = false;
-    ~endpoint() { if (started) DeleteSecurityContext(&handle); }
-
-    bytes step(CredHandle* credential, bool client, bool mutual, bytes input)
-    {
-        SecBuffer incoming[]{{static_cast<ULONG>(input.size()), SECBUFFER_TOKEN, input.data()}, {}};
-        SecBufferDesc in{SECBUFFER_VERSION, 2, incoming};
-        SecBuffer outgoing{0, SECBUFFER_TOKEN, nullptr};
-        SecBufferDesc out{SECBUFFER_VERSION, 1, &outgoing};
-        ULONG attributes = 0;
-        TimeStamp expiry{};
-        wchar_t host[] = L"service.test";
-        auto previous = started ? &handle : nullptr;
-        auto status = client ?
-            InitializeSecurityContextW(credential, previous, host, ISC_REQ_STREAM | ISC_REQ_CONFIDENTIALITY |
-                ISC_REQ_ALLOCATE_MEMORY | ISC_REQ_MANUAL_CRED_VALIDATION, 0, SECURITY_NATIVE_DREP,
-                started ? &in : nullptr, 0, &handle, &out, &attributes, &expiry) :
-            AcceptSecurityContext(credential, previous, &in, ASC_REQ_STREAM | ASC_REQ_CONFIDENTIALITY |
-                ASC_REQ_ALLOCATE_MEMORY | (mutual ? ASC_REQ_MUTUAL_AUTH : 0), SECURITY_NATIVE_DREP,
-                &handle, &out, &attributes, &expiry);
-        std::unique_ptr<void, decltype(&FreeContextBuffer)> token(outgoing.pvBuffer, FreeContextBuffer);
-        if (status != SEC_E_OK && status != SEC_I_CONTINUE_NEEDED) {
-            throw std::system_error(status, std::system_category(), client ? "InitializeSecurityContext" : "AcceptSecurityContext");
-        }
-        started = true;
-        complete = status == SEC_E_OK;
-        if (incoming[1].BufferType == SECBUFFER_EXTRA) throw std::runtime_error("Unexpected extra handshake token");
-        auto data = static_cast<std::byte*>(token.get());
-        if (!outgoing.cbBuffer) return {};
-        return bytes(data, data + outgoing.cbBuffer);
-    }
-};
-
 struct connection {
-    endpoint client, server;
+    tests::schannel_endpoint client, server;
 
     connection(const binding& outbound, const binding& inbound, bool mutual)
     {
@@ -169,21 +135,10 @@ struct connection {
 
     bool transfer_byte()
     {
-        SecPkgContext_StreamSizes sizes{};
-        auto status = QueryContextAttributesW(&client.handle, SECPKG_ATTR_STREAM_SIZES, &sizes);
-        if (status) throw std::system_error(status, std::system_category(), "SSPI stream sizes");
-        bytes record(sizes.cbHeader + 1 + sizes.cbTrailer);
-        record[sizes.cbHeader] = std::byte{42};
-        SecBuffer parts[]{{sizes.cbHeader, SECBUFFER_STREAM_HEADER, record.data()},
-            {1, SECBUFFER_DATA, record.data() + sizes.cbHeader},
-            {sizes.cbTrailer, SECBUFFER_STREAM_TRAILER, record.data() + sizes.cbHeader + 1}, {}};
-        SecBufferDesc message{SECBUFFER_VERSION, 4, parts};
-        status = EncryptMessage(&client.handle, 0, &message, 0);
-        if (status) throw std::system_error(status, std::system_category(), "EncryptMessage");
-        auto length = parts[0].cbBuffer + parts[1].cbBuffer + parts[2].cbBuffer;
-        SecBuffer received[4]{{length, SECBUFFER_DATA, record.data()}};
+        auto record = client.encrypt_byte();
+        SecBuffer received[4]{{static_cast<ULONG>(record.size()), SECBUFFER_DATA, record.data()}};
         SecBufferDesc input{SECBUFFER_VERSION, 4, received};
-        status = DecryptMessage(&server.handle, &input, 0, nullptr);
+        auto status = DecryptMessage(&server.handle, &input, 0, nullptr);
         if (status) throw std::system_error(status, std::system_category(), "DecryptMessage");
         return received[1].BufferType == SECBUFFER_DATA && received[1].cbBuffer == 1 &&
             *static_cast<std::byte*>(received[1].pvBuffer) == std::byte{42};

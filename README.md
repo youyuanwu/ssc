@@ -202,6 +202,8 @@ intermediates; selected intermediates must already be available to Windows.
 data, check `auto verified = client->verify_peer(connection, "service.test");`
 and reject on `!verified || !*verified`. For mutual TLS, also request and
 [verify the client certificate](docs/design/native-interop.md#schannel-windows).
+The opt-in [Windows handshake checker](tests/dotnet/README.md#windows-tls-handshakes)
+compares both TLS directions with .NET `SslStream` using disposable CurrentUser keys.
 
 ## Match a hostname
 

@@ -17,6 +17,9 @@ export void check_hostnames(const provider_context&);
 export void check_crls(const provider_context&);
 export void check_discovery(const provider_context&);
 export void check_tls(const provider_context&);
+#ifdef TEST_WINDOWS_TLS
+export void check_windows_tls(const provider_context&);
+#endif
 export void check_windows_keys(const provider_context&, std::string_view profile);
 #ifdef TEST_CNG
 export void check_windows_identities(const provider_context&, std::string_view profile);

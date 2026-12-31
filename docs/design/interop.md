@@ -54,6 +54,14 @@ TLS, missing intermediates, Windows SSL name matching, Microsoft Application
 Policies precedence, trust rejection and credential lifetime. Windows CNG
 CI runs both modes.
 
+The [cross-provider check](../../tests/dotnet/README.md#windows-tls-handshakes)
+is separate from context construction. Run `--windows-tls` with both adapters
+to compare [native handshakes](../../tests/dotnet/WindowsTls.cpp) against
+[.NET SslStream](../../tests/dotnet/WindowsTls.cs). The Windows endpoint
+uses a disposable named CurrentUser key. Each case runs twice with a fresh
+OpenSSL session, once against SSC Schannel and once against `SslStream`.
+TLS records pass through memory BIOs and redirected pipes, not sockets.
+
 The [discovery suite](../../tests/dotnet/Discovery.cs) compares AIA URI
 enumeration with .NET and checks full-name CDP locations separately from
 issuer names. Mixed-name cases check opaque non-URI choices, malformed
