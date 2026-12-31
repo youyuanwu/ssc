@@ -29,27 +29,16 @@ using ::SSL_CTX, ::SSL_CTX_new, ::SSL_CTX_free, ::SSL_CTX_use_cert_and_key, ::SS
 using ::SSL_CTX_get_cert_store, ::SSL_CTX_set_verify, ::TLS_client_method, ::TLS_server_method, ::X509_check_purpose;
 using ::SSL_CTX_ctrl, ::SSL_CTX_set_cert_verify_callback, ::SSL_CTX_set_purpose, ::SSL_CTX_set_ex_data;
 using ::SSL_CTX_get_ex_data, ::SSL_CTX_set1_cert_store, ::SSL_CTX_set_info_callback, ::SSL_get_SSL_CTX;
+using ::SSL_CTX_set_options, ::SSL_CTX_set_num_tickets, ::SSL_CTX_set_max_early_data;
 using ::SSL, ::SSL_new, ::SSL_free, ::SSL_set_connect_state, ::SSL_set_accept_state, ::SSL_is_init_finished;
 using ::SSL_session_reused, ::SSL_get_verify_result, ::SSL_get0_peer_certificate, ::SSL_get0_param, ::X509_chain_up_ref;
 using ::X509_VERIFY_PARAM_set1_host, ::X509_VERIFY_PARAM_set1_ip, ::X509_VERIFY_PARAM_set_hostflags;
 using ::X509_VERIFY_PARAM_get0_host, ::X509_STORE_CTX_get0_cert, ::X509_STORE_CTX_get0_param, ::X509_get_ext_d2i;
-bool require_full_handshake(SSL_CTX* ctx)
-{
-    constexpr auto options = SSL_OP_NO_TICKET | SSL_OP_NO_RENEGOTIATION;
-    SSL_CTX_set_session_cache_mode(ctx, SSL_SESS_CACHE_OFF);
-    return SSL_CTX_get_session_cache_mode(ctx) == SSL_SESS_CACHE_OFF &&
-        (SSL_CTX_set_options(ctx, options) & options) == options &&
-        SSL_CTX_set_num_tickets(ctx, 0) == 1 && SSL_CTX_set_max_early_data(ctx, 0) == 1;
-}
-bool missing_peer_certificate(int where)
-{
-    auto code = ERR_peek_last_error();
-    return where == SSL_CB_WRITE_ALERT && ERR_GET_LIB(code) == ERR_LIB_SSL &&
-        ERR_GET_REASON(code) == SSL_R_PEER_DID_NOT_RETURN_A_CERTIFICATE;
-}
 using ::CRYPTO_EX_DATA, ::X509_get_extended_key_usage, ::X509_dup, ::X509_delete_ext, ::X509_get_ext_by_NID;
 using ::X509_STORE_CTX_get0_untrusted, ::X509_STORE_CTX_set0_untrusted, ::X509_STORE_CTX_set_error;
 using ::X509_STORE_CTX_set_error_depth, ::X509_STORE_CTX_set_current_cert;
+long (SSL_CTX_set_session_cache_mode)(SSL_CTX* ctx, long mode) { return SSL_CTX_set_session_cache_mode(ctx, mode); }
+long (SSL_CTX_get_session_cache_mode)(SSL_CTX* ctx) { return SSL_CTX_get_session_cache_mode(ctx); }
 int (SSL_CTX_get_ex_new_index)(long arg, void* data, CRYPTO_EX_new* create, CRYPTO_EX_dup* copy, CRYPTO_EX_free* free)
 {
     return SSL_CTX_get_ex_new_index(arg, data, create, copy, free);
@@ -178,6 +167,12 @@ namespace ssc::native::openssl::values {
 #ifdef SSC_ENABLE_TLS_OPENSSL
 inline constexpr auto ssl_verify_peer = SSL_VERIFY_PEER;
 inline constexpr auto ssl_verify_fail_if_no_peer_cert = SSL_VERIFY_FAIL_IF_NO_PEER_CERT;
+inline constexpr auto ssl_op_no_ticket = SSL_OP_NO_TICKET;
+inline constexpr auto ssl_op_no_renegotiation = SSL_OP_NO_RENEGOTIATION;
+inline constexpr auto ssl_sess_cache_off = SSL_SESS_CACHE_OFF;
+inline constexpr auto ssl_cb_write_alert = SSL_CB_WRITE_ALERT;
+inline constexpr auto err_lib_ssl = ERR_LIB_SSL;
+inline constexpr auto ssl_r_peer_did_not_return_a_certificate = SSL_R_PEER_DID_NOT_RETURN_A_CERTIFICATE;
 inline constexpr auto x509_check_flag_no_partial_wildcards = X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS;
 inline constexpr auto x509_check_flag_always_check_subject = X509_CHECK_FLAG_ALWAYS_CHECK_SUBJECT;
 inline constexpr auto x509_check_flag_never_check_subject = X509_CHECK_FLAG_NEVER_CHECK_SUBJECT;

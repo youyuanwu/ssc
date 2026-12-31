@@ -26,6 +26,22 @@ static std::unexpected<error> failure(std::string_view operation)
     return std::unexpected(error{errc::provider_failure, operation, error_source::openssl, ERR_peek_last_error()});
 }
 
+static bool require_full_handshake(SSL_CTX* ctx) noexcept
+{
+    constexpr auto options = SSL_OP_NO_TICKET | SSL_OP_NO_RENEGOTIATION;
+    SSL_CTX_set_session_cache_mode(ctx, SSL_SESS_CACHE_OFF);
+    return SSL_CTX_get_session_cache_mode(ctx) == SSL_SESS_CACHE_OFF &&
+        (SSL_CTX_set_options(ctx, options) & options) == options &&
+        SSL_CTX_set_num_tickets(ctx, 0) == 1 && SSL_CTX_set_max_early_data(ctx, 0) == 1;
+}
+
+static bool missing_peer_certificate(int where) noexcept
+{
+    auto code = ERR_peek_last_error();
+    return where == SSL_CB_WRITE_ALERT && ERR_GET_LIB(code) == ERR_LIB_SSL &&
+        ERR_GET_REASON(code) == SSL_R_PEER_DID_NOT_RETURN_A_CERTIFICATE;
+}
+
 static int check_purpose(X509* cert, int purpose, int ca) noexcept
 {
     const int allowed = X509_check_purpose(cert, purpose, ca);

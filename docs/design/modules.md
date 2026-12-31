@@ -160,7 +160,8 @@ macros, parenthesize the wrapper name in the declaration to suppress expansion,
 but call the macro normally in the body. Capture object-like macro values in
 the partition's non-exported `values` namespace. The primary interface can
 then declare typed constants with the original names because imports do not
-bring macros into scope.
+bring macros into scope. Keep library logic such as TLS handshake policy
+and alert interpretation in the provider implementation, not the SDK modules.
 
 Keep Windows structure-layout switches such as
 `CMSG_ENVELOPED_ENCODE_INFO_HAS_CMS_FIELDS` in the headers partition.
