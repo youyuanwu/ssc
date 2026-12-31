@@ -93,6 +93,16 @@ static partial class Checks
                 }
                 Compare(legacy, new X509Extension("2.5.29.17", san.Encode(), false), "legacy.test", "alias.test");
             }
+            var mixed = new AsnWriter(AsnEncodingRules.DER);
+            using (mixed.PushSequence())
+            {
+                mixed.WriteCharacterString(UniversalTagNumber.IA5String, "nul.test\0x", new Asn1Tag(TagClass.ContextSpecific, 2));
+                mixed.WriteObjectIdentifier("1.2.3.4", new Asn1Tag(TagClass.ContextSpecific, 8));
+                mixed.WriteCharacterString(UniversalTagNumber.IA5String, "alias.test", new Asn1Tag(TagClass.ContextSpecific, 2));
+                mixed.WriteOctetString(IPAddress.Loopback.GetAddressBytes(), new Asn1Tag(TagClass.ContextSpecific, 7));
+            }
+            Compare(legacy, new X509Extension("2.5.29.17", mixed.Encode(), false),
+                "alias.test", "nul.test", "legacy.test", "127.0.0.1");
 
             static X500DistinguishedName CommonName(UniversalTagNumber type, byte[] value)
             {
@@ -110,7 +120,12 @@ static partial class Checks
             Compare(CommonName(UniversalTagNumber.UniversalString, new UTF32Encoding(true, false).GetBytes("legacy.test")),
                 null, "legacy.test");
             if (probe.Provider == "cng")
+            {
                 Compare(CommonName(UniversalTagNumber.VisibleString, "legacy.test"u8.ToArray()), null, "legacy.test");
+                var invalidUtf8 = CommonName(UniversalTagNumber.UTF8String, [0x61, 0xff, 0x62]);
+                Compare(invalidUtf8, null, "legacy.test");
+                Compare(invalidUtf8, names.Build(), "api.test", "legacy.test");
+            }
             Compare(CommonName(UniversalTagNumber.NumericString, "legacy.test"u8.ToArray()), null, "legacy.test");
             Compare(CommonName(UniversalTagNumber.NumericString, "12345"u8.ToArray()), null, "12345");
             Compare(CommonName(UniversalTagNumber.PrintableString, "a_b.test"u8.ToArray()), null, "a_b.test");

@@ -54,10 +54,11 @@ static bool matches_dns(std::string_view name, std::string_view host, bool allow
     return detail::equal_name(name, host);
 }
 
-static result<bool> matches_cn_value(const der::element& cn, std::string_view host)
+// Native string converters accept more types and alphabets than .NET's
+// GetSingleElementValue. Check the original type and bytes before conversion.
+result<bool> detail::certificate_impl::check_hostname_cn(unsigned tag, std::string_view text)
 {
-    std::string_view text(reinterpret_cast<const char*>(cn.value.data()), cn.value.size());
-    switch (cn.tag) {
+    switch (tag) {
     case 0x12: // NumericString
         if (text.find_first_not_of("0123456789 ") != text.npos) return der::invalid("CN NumericString");
         break;
@@ -69,53 +70,14 @@ static result<bool> matches_cn_value(const der::element& cn, std::string_view ho
     case 0x16: // IA5String
         if (!std::ranges::all_of(text, [](unsigned char c) { return c < 128; })) return der::invalid("CN IA5String");
         break;
-    case 0x1e: { // BMPString
-        if (text.size() % 2) return der::invalid("CN BMPString");
-        std::u16string bmp;
-        for (std::size_t i = 0; i < cn.value.size(); i += 2) {
-            auto high = der::octet(cn.value[i]);
-            if (high >= 0xd8 && high <= 0xdf) return der::invalid("CN BMPString");
-            bmp += static_cast<char16_t>((high << 8) | der::octet(cn.value[i + 1]));
-        }
-        while (bmp.ends_with(u'\0')) bmp.pop_back();
-        return detail::equal_name(bmp, host);
-    }
+    case 0x1e: // BMPString
     case 0x0c: // UTF8String
     case 0x14: // T61String
         break;
     default:
         return false;
     }
-    while (text.ends_with('\0')) text.remove_suffix(1);
-    return detail::equal_name(text, host);
-}
-
-// Inspect the original attribute, not a display string. Crypt32 can reject
-// embedded NULs before we know whether the attribute is even a CN.
-static result<bool> matches_common_name(byte_view subject, std::string_view host)
-{
-    auto sequence = der::reader(subject).take();
-    if (!sequence || sequence->tag != 0x30) return der::invalid("X.500 name");
-    der::reader sets(sequence->value);
-    std::optional<der::element> cn;
-    while (!sets.empty()) {
-        auto set = sets.take();
-        if (!set || set->tag != 0x31 || set->value.empty()) return der::invalid("X.500 RDN");
-        der::reader entries(set->value);
-        bool first = true;
-        while (!entries.empty()) {
-            auto field = der::take_name_field(entries);
-            if (!field) return std::unexpected(field.error());
-            constexpr std::byte common_name[]{std::byte{0x55}, std::byte{0x04}, std::byte{0x03}};
-            if (std::ranges::equal(field->oid, common_name)) {
-                if (cn || !first || !entries.empty()) return false;
-                cn = field->value;
-            }
-            first = false;
-        }
-    }
-    if (!cn) return false;
-    return matches_cn_value(*cn, host);
+    return true;
 }
 
 result<bool> certificate::matches_hostname(std::string_view hostname,
@@ -174,9 +136,10 @@ result<bool> certificate::matches_hostname(std::string_view hostname,
     }
 
     if (!allow_common_name) return false;
-    auto subject = impl_->encoded_name(false);
-    if (!subject) return std::unexpected(subject.error());
-    return matches_common_name(*subject, hostname);
+    auto cn = impl_->hostname_common_name();
+    if (!cn) return std::unexpected(cn.error());
+    while (cn->ends_with('\0')) cn->pop_back();
+    return detail::equal_name(*cn, hostname);
 }
 
 }

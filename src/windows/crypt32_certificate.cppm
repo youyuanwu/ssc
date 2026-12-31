@@ -106,6 +106,7 @@ struct windows_certificate final : certificate_impl {
 
     result<distinguished_name> subject() const override { return encoded_name(false).and_then(decode_name); }
     result<distinguished_name> issuer() const override { return encoded_name(true).and_then(decode_name); }
+    result<std::string> hostname_common_name() const override { return encoded_name(false).and_then(hostname_cn); }
 
     result<std::string> attribute(const char* oid, bool for_issuer) const override
     {

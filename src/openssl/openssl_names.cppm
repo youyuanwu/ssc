@@ -71,6 +71,30 @@ result<byte_view> name_der(const X509_NAME* name)
     return std::as_bytes(std::span(encoded, length));
 }
 
+result<std::string> hostname_cn(const X509_NAME* name)
+{
+    int index = X509_NAME_get_index_by_NID(name, NID_commonName, -1);
+    if (index == -1) return std::string{};
+    if (index < 0) return failure("X509_NAME_get_index_by_NID");
+    int next = X509_NAME_get_index_by_NID(name, NID_commonName, index);
+    if (next < -1) return failure("X509_NAME_get_index_by_NID");
+    if (next != -1) return std::string{};
+
+    // Entries in a multi-valued RDN are contiguous and share a set index.
+    auto entry = X509_NAME_get_entry(name, index);
+    auto set = X509_NAME_ENTRY_set(entry);
+    if ((index > 0 && X509_NAME_ENTRY_set(X509_NAME_get_entry(name, index - 1)) == set) ||
+        (index + 1 < X509_NAME_entry_count(name) && X509_NAME_ENTRY_set(X509_NAME_get_entry(name, index + 1)) == set)) {
+        return std::string{};
+    }
+    auto value = X509_NAME_ENTRY_get_data(entry);
+    std::string_view text(reinterpret_cast<const char*>(ASN1_STRING_get0_data(value)), ASN1_STRING_length(value));
+    auto allowed = certificate_impl::check_hostname_cn(ASN1_STRING_type(value), text);
+    if (!allowed) return std::unexpected(allowed.error());
+    if (!*allowed) return std::string{};
+    return utf8(value);
+}
+
 result<distinguished_name> read_name(const X509_NAME* name)
 {
     auto encoded = name_der(name);

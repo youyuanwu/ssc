@@ -67,6 +67,14 @@ struct openssl_certificate final : certificate_impl {
     }
     result<distinguished_name> subject() const override { return read_name(X509_get_subject_name(cert_.get())); }
     result<distinguished_name> issuer() const override { return read_name(X509_get_issuer_name(cert_.get())); }
+    result<std::string> hostname_common_name() const override
+    {
+        const bool marked = ERR_set_mark() == 1;
+        auto cn = hostname_cn(X509_get_subject_name(cert_.get()));
+        if (marked) ERR_pop_to_mark();
+        else ERR_clear_error();
+        return cn;
+    }
     result<std::string> attribute(const char* id, bool for_issuer) const override
     {
         auto name = for_issuer ? X509_get_issuer_name(cert_.get()) : X509_get_subject_name(cert_.get());

@@ -37,9 +37,11 @@ to `X509Certificate2.MatchesHostname` for all four combinations of wildcard
 and CN fallback settings. It covers SAN precedence by type, ambiguous CNs,
 literal CN comparison, trailing dots, wildcard depth, IPv4 and IPv6 forms,
 empty and NUL-containing SAN entries, malformed SANs and invalid arguments.
-Raw CN fixtures exercise unsupported string types, invalid character sets
-and trailing versus interior NULs. The VisibleString case runs only on CNG:
-OpenSSL rejects that certificate at load time, as does .NET on Linux.
+Mixed SANs combine NUL-containing DNS names, a registered ID, a valid DNS
+name and an IP address. Raw CN fixtures exercise unsupported string types,
+invalid character sets and trailing versus interior NULs. VisibleString and
+invalid UTF-8 CN fixtures run only on CNG because OpenSSL rejects those
+certificates at load time. A malformed CN must not affect a DNS SAN match.
 The probe also checks that each match leaves the OpenSSL error queue intact.
 
 The [chain suite](../../tests/dotnet/Chains.cs) issues a disposable RSA

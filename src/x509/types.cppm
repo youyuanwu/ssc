@@ -33,6 +33,9 @@ struct certificate_impl {
     virtual result<distinguished_name> subject() const = 0;
     virtual result<distinguished_name> issuer() const = 0;
     virtual result<std::string> attribute(const char* oid, bool for_issuer) const = 0;
+    // Empty when there is no single, unambiguous CN usable for hostname matching.
+    virtual result<std::string> hostname_common_name() const = 0;
+    static result<bool> check_hostname_cn(unsigned tag, std::string_view text);
     virtual result<bytes> serial_number() const = 0;
     virtual result<std::chrono::sys_seconds> not_before() const = 0;
     virtual result<std::chrono::sys_seconds> not_after() const = 0;

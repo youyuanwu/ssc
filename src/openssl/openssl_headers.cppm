@@ -144,6 +144,7 @@ inline constexpr auto v_asn1_universalstring = V_ASN1_UNIVERSALSTRING;
 inline constexpr auto v_asn1_utf8string = V_ASN1_UTF8STRING;
 inline constexpr auto v_asn1_visiblestring = V_ASN1_VISIBLESTRING;
 inline constexpr auto nid_undef = NID_undef;
+inline constexpr auto nid_common_name = NID_commonName;
 inline constexpr auto nid_aes_256_cbc = NID_aes_256_cbc;
 inline constexpr auto nid_p256 = NID_X9_62_prime256v1;
 inline constexpr auto nid_basic_constraints = NID_basic_constraints;

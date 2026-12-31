@@ -68,9 +68,20 @@ A-labels rather than Unicode, up to 253 ASCII bytes plus an optional final
 dot and 63 bytes per label. Embedded NULs, ports and named IPv6 zones are
 invalid. These limits are narrower than .NET's URI and address parsers.
 
-The [shared matcher](../../src/x509/hostname.cpp) uses provider-decoded
-SANs and the original subject DER. Display strings can lose the CN tag or
-truncate a value at a NUL. The matcher does not rely on native defaults:
+The [shared matcher](../../src/x509/hostname.cpp) checks the allowed CN
+types and character sets, SAN precedence and wildcard rules. Providers
+extract a single eligible CN only when fallback is needed:
+
+- [OpenSSL](../../src/openssl/openssl_names.cppm) locates CN entries by NID,
+  checks their RDN set indices and converts the selected value with
+  `ASN1_STRING_to_UTF8`.
+- [Windows](../../src/windows/crypt32_names.cppm) uses `X509_SEQUENCE_OF_ANY`
+  to preserve the encoded RDNs, then validates UTF-8 with explicit lengths.
+  The [SAN decoder](../../src/windows/crypt32_extensions.cppm) keeps IA5
+  strings length-delimited and passes non-text names separately to Crypt32.
+  Otherwise a NUL in one DNS entry can invalidate an unrelated IP or DNS match.
+
+The matcher does not rely on native hostname defaults:
 [OpenSSL](https://docs.openssl.org/3.4/man3/X509_check_host/)
 allows partial wildcards by default, while [Crypt32's SSL policy](https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/ns-wincrypt-httpspolicycallbackdata)
 does not expose independent CN-fallback and wildcard switches. Request path
