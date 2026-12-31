@@ -53,7 +53,13 @@ The [OpenSSL binding](native-interop.md) selects a client or server role and
 prepares an `SSL_CTX` without exporting the key. During peer verification,
 trust snapshots supply both anchors and untrusted issuer candidates. An
 explicitly empty trust snapshot means no trusted peers even though local
-issuer discovery uses system sources in that case. Schannel is planned.
+issuer discovery uses system sources in that case.
+
+The [Schannel binding](native-interop.md#schannel-windows) prepares an SSPI
+credential using a named Software KSP key, or an outbound credential without
+a client identity. Schannel selects its own outgoing chain. SSC rejects
+selected intermediates missing from the Windows path rather than installing
+them. Verify the negotiated peer explicitly before using the connection.
 
 ## Planned refresh
 

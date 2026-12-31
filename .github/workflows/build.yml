@@ -68,6 +68,11 @@ jobs:
           }
           cmake --install $dir --prefix $prefix
           $tlsOpenSSL = '${{ matrix.preset }}' -ne 'windows-cng'
-          cmake -G Ninja -S tests/consumer -B build/consumer "-DCMAKE_PREFIX_PATH=$prefix" -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DUSE_MODULES=${{ matrix.consumer_modules }} "-DUSE_TLS_OPENSSL=$tlsOpenSSL"
+          $tlsSchannel = '${{ matrix.preset }}' -in 'windows-dev', 'windows-cng'
+          if ($tlsSchannel) {
+              & "$dir/tests/ssc_tls_schannel_test.exe" --windows-keys
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          cmake -G Ninja -S tests/consumer -B build/consumer "-DCMAKE_PREFIX_PATH=$prefix" -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DUSE_MODULES=${{ matrix.consumer_modules }} "-DUSE_TLS_OPENSSL=$tlsOpenSSL" "-DUSE_TLS_SCHANNEL=$tlsSchannel"
           cmake --build build/consumer
           ctest --test-dir build/consumer --output-on-failure --no-tests=error

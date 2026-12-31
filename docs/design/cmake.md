@@ -105,6 +105,13 @@ build it. The binding is off by default outside the OpenSSL development
 presets. Request `COMPONENTS tls_openssl` for `ssc::tls_openssl`, or
 `COMPONENTS modules tls_openssl` for `ssc::tls_openssl_modules`. Without
 that component the installed package requires only Crypto.
+
+`SSC_ENABLE_TLS_SCHANNEL=ON` requires `SSC_ENABLE_CNG=ON` and is enabled
+in both Windows CNG development presets. Request `COMPONENTS tls_schannel`
+for `ssc::tls_schannel`, or `COMPONENTS modules tls_schannel` for
+`ssc::tls_schannel_modules`. Only this adapter links `secur32`. It uses
+`SCH_CREDENTIALS` (Windows 10 version 1809 / Server 2019 or newer) and
+does not require OpenSSL.
 When embedded, honor the parent's system dependency checks. CMake module
 mode alone does not guarantee provenance: check the resolved include and
 library paths against the platform's system installation and fail on a

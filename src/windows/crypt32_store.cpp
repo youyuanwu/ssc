@@ -26,6 +26,24 @@ static std::unexpected<error> store_error(std::string_view operation, DWORD nati
     return std::unexpected(error{code, operation, error_source::crypt32, native});
 }
 
+result<certificate> windows_stage_identity(const certificate& identity, std::wstring& container, bool machine)
+{
+    // Stage only DER and the durable provider reference. Never modify the source context.
+    auto staged = certificate_loader::load(backend::native(identity).context, identity.raw_data());
+    if (!staged) return std::unexpected(staged.error());
+    std::wstring provider_name(MS_KEY_STORAGE_PROVIDER);
+    CRYPT_KEY_PROV_INFO info{};
+    info.pwszContainerName = container.data();
+    info.pwszProvName = provider_name.data();
+    info.dwFlags = machine ? CRYPT_MACHINE_KEYSET : 0;
+    // This field is NCryptOpenKey's legacy key spec, not a CERT_KEY_CONTEXT handle tag.
+    info.dwKeySpec = 0;
+    if (!CertSetCertificateContextProperty(windows_handle(*staged), CERT_KEY_PROV_INFO_PROP_ID, 0, &info)) {
+        return store_error("CertSetCertificateContextProperty(Key Provider Info)");
+    }
+    return staged;
+}
+
 struct windows_store final : store_impl {
     windows_store(provider_context ctx, store_handle store, std::optional<store_location> location, open_mode mode)
         : store_impl(ctx), store_(std::move(store)), location_(location), mode_(mode) {}
@@ -95,20 +113,9 @@ struct windows_store final : store_impl {
             return std::unexpected(error{errc::invalid_argument, "key and store location mismatch"});
         }
 
-        // Stage only DER and the durable provider reference. Never modify the source context.
-        auto staged = certificate_loader::load(context, identity.raw_data());
+        auto staged = windows_stage_identity(identity, container->name, machine);
         if (!staged) return std::unexpected(staged.error());
         auto native = windows_handle(*staged);
-        std::wstring provider_name(MS_KEY_STORAGE_PROVIDER);
-        CRYPT_KEY_PROV_INFO info{};
-        info.pwszContainerName = container->name.data();
-        info.pwszProvName = provider_name.data();
-        info.dwFlags = machine ? CRYPT_MACHINE_KEYSET : 0;
-        // This field is NCryptOpenKey's legacy key spec, not a CERT_KEY_CONTEXT handle tag.
-        info.dwKeySpec = 0;
-        if (!CertSetCertificateContextProperty(native, CERT_KEY_PROV_INFO_PROP_ID, 0, &info)) {
-            return store_error("CertSetCertificateContextProperty(Key Provider Info)");
-        }
         auto publish = [&]() -> result<void> {
             // Reopen by name and match the SPKI before the single non-replacing store write.
             auto verified = staged->get_private_key();

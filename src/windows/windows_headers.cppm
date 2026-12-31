@@ -14,6 +14,13 @@ module;
 #include <ntstatus.h>
 #include <ncrypt.h>
 #include <wincrypt.h>
+#ifdef SSC_ENABLE_TLS_SCHANNEL
+#define SECURITY_WIN32
+#define SCHANNEL_USE_BLACKLISTS
+#include <winternl.h>
+#include <security.h>
+#include <schannel.h>
+#endif
 
 #if NTDDI_VERSION < NTDDI_WINTHRESHOLD
 #error SSC CNG requires a Windows 10 or Windows Server 2016 target or newer
@@ -39,6 +46,10 @@ inline void* SecureZeroMemory(void* data, SIZE_T size) noexcept { return RtlSecu
 #ifdef SSC_ENABLE_CNG
 using ::BOOL, ::BYTE, ::FILETIME, ::LPCSTR, ::LPCWSTR, ::LPSTR, ::NTSTATUS, ::PBYTE;
 using ::SECURITY_STATUS, ::ULONGLONG;
+#ifdef SSC_ENABLE_TLS_SCHANNEL
+using ::CredHandle, ::CtxtHandle, ::SCH_CREDENTIALS, ::TimeStamp;
+using ::AcquireCredentialsHandleW, ::FreeCredentialsHandle, ::QueryContextAttributesW;
+#endif
 using ::MultiByteToWideChar, ::WideCharToMultiByte;
 
 using ::BCRYPT_ALG_HANDLE, ::BCRYPT_HASH_HANDLE, ::BCRYPT_KEY_HANDLE, ::BCRYPT_ECCKEY_BLOB, ::BCRYPT_RSAKEY_BLOB;
@@ -67,6 +78,7 @@ using ::CertAddCertificateContextToStore, ::CertAddCertificateLinkToStore, ::Cer
 using ::CertCloseStore, ::CertControlStore;
 using ::HCERTCHAINENGINE, ::CERT_CHAIN_ENGINE_CONFIG, ::CERT_CHAIN_PARA, ::CERT_CHAIN_CONTEXT, ::PCCERT_CHAIN_CONTEXT;
 using ::CERT_CHAIN_POLICY_PARA, ::CERT_CHAIN_POLICY_STATUS, ::CertVerifyCertificateChainPolicy;
+using ::SSL_EXTRA_CERT_CHAIN_POLICY_PARA;
 using ::CertCreateCertificateChainEngine, ::CertFreeCertificateChainEngine, ::CertGetCertificateChain, ::CertFreeCertificateChain;
 using ::CertCreateCertificateContext, ::CertDeleteCertificateFromStore, ::CertDuplicateCertificateContext;
 using ::CRL_CONTEXT, ::CRL_ENTRY, ::CRL_INFO, ::CertCreateCRLContext, ::CertFreeCRLContext, ::CryptVerifyCertificateSignatureEx;
@@ -97,6 +109,22 @@ inline constexpr auto max_path = MAX_PATH;
 inline constexpr auto file_persistent_acls = FILE_PERSISTENT_ACLS;
 inline const auto invalid_handle_value = INVALID_HANDLE_VALUE;
 
+#ifdef SSC_ENABLE_TLS_SCHANNEL
+inline constexpr auto unisp_name_w = UNISP_NAME_W;
+inline constexpr auto sch_credentials_version = SCH_CREDENTIALS_VERSION;
+inline constexpr auto sch_cred_cache_only_url_retrieval_on_create = SCH_CRED_CACHE_ONLY_URL_RETRIEVAL_ON_CREATE;
+inline constexpr auto sch_cred_cache_only_url_retrieval = SCH_CRED_CACHE_ONLY_URL_RETRIEVAL;
+inline constexpr auto sch_cred_manual_cred_validation = SCH_CRED_MANUAL_CRED_VALIDATION;
+inline constexpr auto sch_cred_no_default_creds = SCH_CRED_NO_DEFAULT_CREDS;
+inline constexpr auto sch_cred_no_system_mapper = SCH_CRED_NO_SYSTEM_MAPPER;
+inline constexpr auto sch_send_aux_record = SCH_SEND_AUX_RECORD;
+inline constexpr auto sch_use_strong_crypto = SCH_USE_STRONG_CRYPTO;
+inline constexpr auto secpkg_cred_inbound = SECPKG_CRED_INBOUND;
+inline constexpr auto secpkg_cred_outbound = SECPKG_CRED_OUTBOUND;
+inline constexpr auto secpkg_attr_remote_cert_context = SECPKG_ATTR_REMOTE_CERT_CONTEXT;
+inline constexpr auto sec_e_no_credentials = SEC_E_NO_CREDENTIALS;
+#endif
+
 #ifdef SSC_ENABLE_CNG
 inline constexpr auto cp_utf8 = CP_UTF8;
 inline constexpr auto cert_chain_disable_aia = CERT_CHAIN_DISABLE_AIA;
@@ -104,6 +132,8 @@ inline constexpr auto cert_chain_disable_auth_root_auto_update = CERT_CHAIN_DISA
 inline constexpr auto cert_chain_cache_only_url_retrieval = CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL;
 inline constexpr auto usage_match_type_and = USAGE_MATCH_TYPE_AND;
 inline const auto cert_chain_policy_base = CERT_CHAIN_POLICY_BASE;
+inline const auto cert_chain_policy_ssl = CERT_CHAIN_POLICY_SSL;
+inline constexpr auto authtype_server = AUTHTYPE_SERVER;
 inline constexpr auto mb_err_invalid_chars = MB_ERR_INVALID_CHARS;
 inline constexpr auto wc_err_invalid_chars = WC_ERR_INVALID_CHARS;
 inline constexpr auto error_success = ERROR_SUCCESS;

@@ -34,9 +34,9 @@ result<certificate_context> certificate_context::create(const x509::certificate&
     // An explicit empty trust list still replaces system roots for peer verification.
     if (trust) context.trust_ = std::move(policy.custom_trust_store);
     auto issuers = std::span(path->elements).subspan(1);
-    if (!issuers.empty() && target.selected_provider() == provider::openssl &&
-        (path->status & x509::chain_status_flags::partial_chain) == x509::chain_status_flags::none) {
-        issuers = issuers.first(issuers.size() - 1);
+    if (!issuers.empty() && (path->status & x509::chain_status_flags::partial_chain) == x509::chain_status_flags::none) {
+        if (target.selected_provider() == provider::openssl) issuers = issuers.first(issuers.size() - 1);
+        else context.includes_root_ = true;
     }
     context.intermediates_.reserve(issuers.size());
     for (auto& issuer : issuers) context.intermediates_.push_back(std::move(issuer.cert));

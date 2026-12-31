@@ -16,7 +16,11 @@ endif()
 option(SSC_ENABLE_CNG "Enable Windows CNG" ${WIN32})
 option(SSC_ENABLE_OPENSSL "Enable system OpenSSL" ${LINUX})
 option(SSC_ENABLE_TLS_OPENSSL "Build the native OpenSSL TLS binding" OFF)
+option(SSC_ENABLE_TLS_SCHANNEL "Build the native Windows Schannel TLS binding" OFF)
 
+if(SSC_ENABLE_TLS_SCHANNEL AND NOT SSC_ENABLE_CNG)
+    message(FATAL_ERROR "SSC_ENABLE_TLS_SCHANNEL requires SSC_ENABLE_CNG")
+endif()
 if(SSC_ENABLE_TLS_OPENSSL AND NOT SSC_ENABLE_OPENSSL)
     message(FATAL_ERROR "SSC_ENABLE_TLS_OPENSSL requires SSC_ENABLE_OPENSSL")
 endif()
@@ -45,6 +49,9 @@ endif()
 set(ssc_components core crypto x509 cms tls)
 if(SSC_ENABLE_TLS_OPENSSL)
     list(APPEND ssc_components tls_openssl)
+endif()
+if(SSC_ENABLE_TLS_SCHANNEL)
+    list(APPEND ssc_components tls_schannel)
 endif()
 foreach(component IN LISTS ssc_components)
     add_library(ssc_${component} STATIC)
@@ -152,6 +159,12 @@ target_sources(ssc_x509 PRIVATE FILE_SET CXX_MODULES
 
 if(SSC_ENABLE_CNG)
     target_compile_definitions(ssc_core_internal PRIVATE SSC_ENABLE_CNG)
+    if(SSC_ENABLE_TLS_SCHANNEL)
+        target_compile_definitions(ssc_core_internal PRIVATE SSC_ENABLE_TLS_SCHANNEL)
+        target_sources(ssc_tls_schannel_internal PRIVATE src/windows/windows_tls.cpp)
+        target_link_libraries(ssc_tls_schannel_internal PRIVATE ssc_x509_internal)
+        target_link_libraries(ssc_tls_schannel PUBLIC ssc::tls secur32 PRIVATE crypt32)
+    endif()
     target_sources(ssc_crypto_internal PUBLIC FILE_SET CXX_MODULES FILES src/windows/cng_keys.cppm)
     target_sources(ssc_crypto PRIVATE FILE_SET CXX_MODULES FILES src/windows/crypt32_base64.cppm)
     target_sources(ssc_crypto PRIVATE
@@ -205,6 +218,13 @@ install(TARGETS ssc_core ssc_crypto ssc_x509 ssc_cms ssc_tls EXPORT sscTargets
     ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
     FILE_SET HEADERS DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 install(EXPORT sscTargets NAMESPACE ssc:: DESTINATION "${ssc_package_dir}")
+if(SSC_ENABLE_TLS_SCHANNEL)
+    install(TARGETS ssc_tls_schannel EXPORT sscTlsSchannelTargets
+        ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        FILE_SET HEADERS DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+    install(EXPORT sscTlsSchannelTargets NAMESPACE ssc:: DESTINATION "${ssc_package_dir}")
+    install(FILES modules/tls/schannel.cppm DESTINATION "${ssc_package_dir}/modules/tls")
+endif()
 if(SSC_ENABLE_TLS_OPENSSL)
     install(TARGETS ssc_tls_openssl EXPORT sscTlsOpenSSLTargets
         ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"

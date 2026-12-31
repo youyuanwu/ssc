@@ -11,6 +11,7 @@ headers. Available components:
 | `ssc.cms` | `<ssc/cms.hpp>` | Multi-recipient RSA-OAEP SHA-256/AES-256-CBC EnvelopedData and single-signer attached or detached SignedData |
 | `ssc.tls` | `<ssc/tls.hpp>` | Offline TLS certificate contexts with a retained local identity and ordered public issuers |
 | `ssc.tls.openssl` | `<ssc/tls/openssl.hpp>` | Optional client and server `SSL_CTX` bindings on Linux and Windows |
+| `ssc.tls.schannel` | `<ssc/tls/schannel.hpp>` | Optional Windows SSPI credentials and post-handshake peer verification |
 
 [Offline chain validation](docs/design/validation.md) supports system trust,
 custom roots and application policies. [Hostname matching](docs/design/identity.md#names)
@@ -180,6 +181,27 @@ system sources without becoming anchors. Any EKU permits either TLS role,
 subject to the other certificate checks. **Set the expected DNS name or IP on each connection**
 before the handshake. Servers do not request client certificates by default.
 See [peer verification and native handle ownership](docs/design/native-interop.md).
+
+## Bind credentials to Windows Schannel
+
+Enable `SSC_ENABLE_CNG=ON` and `SSC_ENABLE_TLS_SCHANNEL=ON`. Request the
+installed `tls_schannel` component and link `ssc::tls_schannel` for headers,
+or request `modules tls_schannel` and link `ssc::tls_schannel_modules`.
+
+```cpp
+import ssc.tls.schannel;
+
+auto server = ssc::tls::schannel::binding::prepare(context, ssc::tls::role::server);
+auto client = ssc::tls::schannel::binding::prepare_client(); // no client certificate
+```
+
+Check preparation results before borrowing `native_handle()` for SSPI.
+Local identities require a named Software KSP key. SSC never installs
+intermediates; selected intermediates must already be available to Windows.
+**SSPI negotiation is not peer verification.** Before exchanging application
+data, check `auto verified = client->verify_peer(connection, "service.test");`
+and reject on `!verified || !*verified`. For mutual TLS, also request and
+[verify the client certificate](docs/design/native-interop.md#schannel-windows).
 
 ## Match a hostname
 

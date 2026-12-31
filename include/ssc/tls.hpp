@@ -6,6 +6,7 @@ namespace ssc::tls {
 
 enum class role { client, server };
 namespace openssl { class binding; }
+namespace schannel { class binding; }
 
 class certificate_trust {
 public:
@@ -14,6 +15,7 @@ public:
 
 private:
     friend class certificate_context;
+    friend class schannel::binding;
     explicit certificate_trust(x509::certificate_collection certificates) : certificates_(std::move(certificates)) {}
     x509::certificate_collection certificates_;
 };
@@ -32,10 +34,12 @@ public:
 
 private:
     friend class openssl::binding;
+    friend class schannel::binding;
     explicit certificate_context(const x509::certificate& target) : target_(target) {}
     x509::certificate target_;
     std::vector<x509::certificate> intermediates_;
     std::optional<x509::certificate_collection> trust_;
+    bool includes_root_ = false;
 };
 
 }

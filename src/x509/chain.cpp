@@ -157,6 +157,26 @@ static result<void> check_revocation(chain_result& path, const chain_policy& pol
     return {};
 }
 
+result<void> detail::backend::check_chain_store(const certificate_collection& store, provider selected,
+    certificate_collection_limits& remaining)
+{
+    if (!store.empty() && store.selected_provider() != selected) {
+        return std::unexpected(error{errc::provider_mismatch, "chain policy"});
+    }
+    if (store.size() > remaining.max_certificates) {
+        return std::unexpected(error{errc::limit_exceeded, "chain certificates"});
+    }
+    remaining.max_certificates -= store.size();
+    for (const auto& cert : store) {
+        const auto size = cert.raw_data().size();
+        if (size > remaining.max_input_bytes) {
+            return std::unexpected(error{errc::limit_exceeded, "chain certificate bytes"});
+        }
+        remaining.max_input_bytes -= size;
+    }
+    return {};
+}
+
 result<chain_result> chain::build(const certificate& leaf, const chain_policy& policy)
 {
     using namespace std::chrono;
@@ -180,22 +200,15 @@ result<chain_result> chain::build(const certificate& leaf, const chain_policy& p
 
     certificate_collection_limits remaining;
     for (auto store : {&policy.custom_trust_store, &policy.extra_store}) {
-        if (!store->empty() && store->selected_provider() != leaf.selected_provider()) {
-            return std::unexpected(error{errc::provider_mismatch, "chain policy"});
-        }
-        if (store->size() > remaining.max_certificates) {
-            return std::unexpected(error{errc::limit_exceeded, "chain certificates"});
-        }
-        remaining.max_certificates -= store->size();
-        for (const auto& cert : *store) {
-            const auto size = cert.raw_data().size();
-            if (size > remaining.max_input_bytes) {
-                return std::unexpected(error{errc::limit_exceeded, "chain certificate bytes"});
-            }
-            remaining.max_input_bytes -= size;
-        }
+        auto status = detail::backend::check_chain_store(*store, leaf.selected_provider(), remaining);
+        if (!status) return std::unexpected(status.error());
     }
-    auto evaluated = leaf.impl_->api.build_chain(leaf, policy, time);
+    return detail::backend::finish_chain(leaf.impl_->api.build_chain(leaf, policy, time), policy, time);
+}
+
+result<chain_result> detail::backend::finish_chain(result<chain_result> evaluated, const chain_policy& policy,
+    std::chrono::sys_seconds time)
+{
     if (!evaluated) return evaluated;
     for (const auto& element : evaluated->elements) {
         evaluated->status = evaluated->status | element.status;

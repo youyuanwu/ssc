@@ -15,7 +15,10 @@
       "name": "windows-dev",
       "inherits": "dev",
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" },
-      "cacheVariables": { "SSC_ENABLE_OPENSSL": "ON", "SSC_ENABLE_CNG": "ON", "SSC_ENABLE_TLS_OPENSSL": "ON" }
+      "cacheVariables": {
+        "SSC_ENABLE_OPENSSL": "ON", "SSC_ENABLE_CNG": "ON",
+        "SSC_ENABLE_TLS_OPENSSL": "ON", "SSC_ENABLE_TLS_SCHANNEL": "ON"
+      }
     },
     {
       "name": "windows-cng",
@@ -25,7 +28,7 @@
     {
       "name": "windows-openssl",
       "inherits": "windows-dev",
-      "cacheVariables": { "SSC_ENABLE_CNG": "OFF" }
+      "cacheVariables": { "SSC_ENABLE_CNG": "OFF", "SSC_ENABLE_TLS_SCHANNEL": "OFF" }
     },
     {
       "name": "linux-dev",

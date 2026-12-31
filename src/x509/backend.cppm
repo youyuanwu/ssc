@@ -30,6 +30,7 @@ result<bytes> windows_subject(const subject_fields&);
 result<bytes> windows_self_sign(const issuance&);
 result<bytes> windows_sign_crl(const crl_issuance&);
 result<chain_result> windows_chain(const certificate&, const chain_policy&, std::chrono::sys_seconds);
+result<bool> windows_verify_server(const certificate&, const chain_policy&, std::string_view host);
 result<crl_ptr> windows_crl(provider_context, byte_view, crl_fields);
 
 struct close_store {
@@ -37,6 +38,7 @@ struct close_store {
 };
 
 using store_handle = std::unique_ptr<void, close_store>;
+result<certificate> windows_stage_identity(const certificate& identity, std::wstring& container, bool machine);
 store_ptr adopt_system_store(provider_context ctx, store_handle store, store_location location, open_mode mode);
 result<store_ptr> windows_memory(provider_context);
 result<store_ptr> windows_system(provider_context, store_name, store_location, open_mode);

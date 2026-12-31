@@ -3,13 +3,13 @@
 [Design index](README.md) | [Credential rotation](tls.md) | [Provider matrix](provider-parity.md)
 
 The [offline certificate context](tls.md) prepares a role-neutral local
-identity. The optional OpenSSL binding is available on Linux and Windows.
-Schannel is planned. Native types stay out of `ssc.tls`.
+identity. The optional OpenSSL binding is available on Linux and Windows,
+Schannel on Windows only. Native types stay out of `ssc.tls`.
 
 | Module / header | CMake library | Prepared object |
 | --- | --- | --- |
 | `ssc.tls.openssl` / `<ssc/tls/openssl.hpp>` | `ssc::tls_openssl` | `ssc::tls::openssl::binding` owns an `SSL_CTX` |
-| Planned: `ssc.tls.schannel` / `<ssc/tls/schannel.hpp>` | `ssc::tls_schannel` | `ssc::tls::schannel::binding` owns an SSPI credential handle |
+| `ssc.tls.schannel` / `<ssc/tls/schannel.hpp>` | `ssc::tls_schannel` | `ssc::tls::schannel::binding` owns an SSPI credential handle |
 
 Both follow the [dual-interface convention](modules.md). Native consumers
 include their SDK headers for the native names and functions they use.
@@ -20,7 +20,7 @@ Importing `ssc.tls` alone never imports either adapter.
 `binding::prepare(context, role::client)` or `binding::prepare(context, role::server)`
 selects the local role and
 returns `ssc::result<binding>`. The move-only binding retains the
-role-neutral `certificate_context`, provider
+local identity, peer trust snapshot, provider
 state and native resources. Reject a wrong backend (`provider_mismatch`),
 wrong purpose, inaccessible key or unsupported option before publication.
 There is no private key export/reimport step. Hand native handles only to
@@ -53,23 +53,58 @@ Require one compatible loaded OpenSSL instance across SSC and the consumer.
 Do not exchange handles between independent static copies or different
 runtimes. A version number alone cannot establish instance identity.
 
-### Schannel (planned, Windows native only)
+### Schannel (Windows)
 
-Retain a certificate context with a usable key association and the required
-intermediate store. Acquire the inbound or outbound credential with
-`AcquireCredentialsHandle`. Expose a borrowed `CredHandle*` for SSPI; release
-it with `FreeCredentialsHandle` after the security contexts are gone.
-Do not install intermediates as roots or select a default certificate.
+The [binding](../../src/windows/windows_tls.cpp) uses `SCH_CREDENTIALS`
+and `AcquireCredentialsHandleW`. Define `SECURITY_WIN32` and include
+`<windows.h>` and `<security.h>` for SSPI. Pass the borrowed `CredHandle*`
+to `InitializeSecurityContextW` or `AcceptSecurityContext`. Delete the
+resulting security contexts before destroying the binding. SSPI failures
+retain their native status in `error_source::sspi`.
 
-An ephemeral CNG key is not universally usable by Schannel.
-[`PKCS12_NO_PERSIST_KEY`](https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-pfximportcertstore)
-associates a process-local key context that cannot be marshaled to LSASS.
-If the selected path requires a persisted key, reject an ephemeral identity
-with `not_supported` and identify the persistence requirement. Only the
-caller may explicitly provision a persisted key. Never silently persist or
-switch to OpenSSL.
+For an outbound client without a local identity, use `prepare_client()`
+or `prepare_client(trust)`. No default certificate is selected. For an
+identity, `prepare(context, role)` requires a named Microsoft Software KSP
+key. It stages a fresh certificate with the provider reference, reopens
+the key silently and checks the public key. Ephemeral keys return
+`not_supported`; SSC never persists a key or switches providers. The
+signing profile requires digital signature usage when Key Usage is present.
+Crypt32 checks the local TLS role without requiring local trust. Microsoft
+Application Policies take precedence over EKU; Any EKU permits either role.
+
+[Schannel builds its outgoing chain outside the application](https://learn.microsoft.com/en-us/dotnet/core/extensions/sslstream-troubleshooting).
+A private memory store cannot supply missing intermediates. Unlike .NET,
+SSC never installs certificates into Windows CA stores. Preparation checks
+the selected intermediates against a fresh offline system path in order,
+excluding the terminal self-issued root. A missing or different intermediate
+returns `not_supported`. Provision it separately before retrying. This is
+a preflight, not a guarantee against subsequent changes to Windows stores.
+
+**SSPI handshake completion alone does not authenticate a peer.** Like
+[.NET on Windows](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/System.Net.Security/src/System/Net/Security/SslStreamPal.Windows.cs),
+clients use manual validation. Supply the target to SSPI, then call
+`client.verify_peer(connection, expected_host)` on the completed `CtxtHandle`
+from that binding. For mutual TLS request `ASC_REQ_MUTUAL_AUTH` and call
+`server.verify_peer(connection)` without a host. Servers otherwise need not
+request a client certificate. Require a successful **true** result before
+application data; reject both errors and false verdicts, including a missing
+required certificate. Repeat after renegotiation.
+
+Verification reads `SECPKG_ATTR_REMOTE_CERT_CONTEXT`, treating peer-supplied
+issuers as untrusted candidates. It uses the [offline Windows chain engine](validation.md)
+with the opposite role's application policy and checks signing usage. Like
+[Windows SslStream](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/Common/src/System/Net/Security/CertificateValidation.Windows.cs),
+clients use `CERT_CHAIN_POLICY_SSL` on the same native chain after removing
+trailing dots from the expected name. This differs from standalone
+`matches_hostname`, notably for wildcard CNs and IP names with a DNS SAN.
+A custom trust snapshot replaces system roots even when empty. Preparation
+checks the [chain limits](validation.md) of 4,096 certificates and 64 MiB
+of DER. Peer issuers share the remaining budget on each connection.
+No revocation checks or downloads are requested.
 
 ## Peer verification
+
+### OpenSSL
 
 Like .NET's [authentication options](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/System.Net.Security/src/System/Net/Security/SslAuthenticationOptions.cs),
 client bindings require a server certificate (`SSL_VERIFY_PEER`). The

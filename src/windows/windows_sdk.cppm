@@ -14,6 +14,22 @@ inline constexpr auto MAX_PATH = values::max_path;
 inline constexpr auto FILE_PERSISTENT_ACLS = values::file_persistent_acls;
 inline const auto& INVALID_HANDLE_VALUE = values::invalid_handle_value;
 
+#ifdef SSC_ENABLE_TLS_SCHANNEL
+inline constexpr auto UNISP_NAME_W = values::unisp_name_w;
+inline constexpr auto SCH_CREDENTIALS_VERSION = values::sch_credentials_version;
+inline constexpr auto SCH_CRED_CACHE_ONLY_URL_RETRIEVAL_ON_CREATE = values::sch_cred_cache_only_url_retrieval_on_create;
+inline constexpr auto SCH_CRED_CACHE_ONLY_URL_RETRIEVAL = values::sch_cred_cache_only_url_retrieval;
+inline constexpr auto SCH_CRED_MANUAL_CRED_VALIDATION = values::sch_cred_manual_cred_validation;
+inline constexpr auto SCH_CRED_NO_DEFAULT_CREDS = values::sch_cred_no_default_creds;
+inline constexpr auto SCH_CRED_NO_SYSTEM_MAPPER = values::sch_cred_no_system_mapper;
+inline constexpr auto SCH_SEND_AUX_RECORD = values::sch_send_aux_record;
+inline constexpr auto SCH_USE_STRONG_CRYPTO = values::sch_use_strong_crypto;
+inline constexpr auto SECPKG_CRED_INBOUND = values::secpkg_cred_inbound;
+inline constexpr auto SECPKG_CRED_OUTBOUND = values::secpkg_cred_outbound;
+inline constexpr auto SECPKG_ATTR_REMOTE_CERT_CONTEXT = values::secpkg_attr_remote_cert_context;
+inline constexpr auto SEC_E_NO_CREDENTIALS = values::sec_e_no_credentials;
+#endif
+
 #ifdef SSC_ENABLE_CNG
 inline constexpr auto CP_UTF8 = values::cp_utf8;
 inline constexpr auto CERT_CHAIN_DISABLE_AIA = values::cert_chain_disable_aia;
@@ -21,6 +37,8 @@ inline constexpr auto CERT_CHAIN_DISABLE_AUTH_ROOT_AUTO_UPDATE = values::cert_ch
 inline constexpr auto CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL = values::cert_chain_cache_only_url_retrieval;
 inline constexpr auto USAGE_MATCH_TYPE_AND = values::usage_match_type_and;
 inline const auto& CERT_CHAIN_POLICY_BASE = values::cert_chain_policy_base;
+inline const auto& CERT_CHAIN_POLICY_SSL = values::cert_chain_policy_ssl;
+inline constexpr auto AUTHTYPE_SERVER = values::authtype_server;
 inline constexpr auto MB_ERR_INVALID_CHARS = values::mb_err_invalid_chars;
 inline constexpr auto WC_ERR_INVALID_CHARS = values::wc_err_invalid_chars;
 inline constexpr auto ERROR_SUCCESS = values::error_success;

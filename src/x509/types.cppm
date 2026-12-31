@@ -130,6 +130,10 @@ struct backend {
     static const certificate_impl& native(const certificate& cert) { return *cert.impl_; }
     static const crl_impl* native(const certificate_revocation_list& crl) { return crl.impl_.get(); }
     static certificate public_copy(const certificate& cert) { return certificate(cert.impl_); }
+    static result<void> check_chain_store(const certificate_collection& store, provider selected,
+        certificate_collection_limits& remaining);
+    static result<chain_result> finish_chain(result<chain_result> evaluated, const chain_policy& policy,
+        std::chrono::sys_seconds time);
 
     result<bytes> (*encode_pkcs7)(std::span<const certificate>);
     result<void> (*verify_pkcs12_mac)(byte_view, std::string_view);

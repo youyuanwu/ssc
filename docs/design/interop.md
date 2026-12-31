@@ -40,6 +40,20 @@ case calls it directly. Other Windows cases use its offline `X509Chain`
 settings and the selected backend's root rule. .NET verifies a signature
 from the retained SSC target after releasing the original native inputs.
 
+The [Schannel tests](../../tests/TlsSchannel.Test.cpp) check anonymous
+client trust limits, provider rejection and ephemeral-key rejection without
+writing keys. The additional in-memory SSPI handshake test is opt-in:
+
+```powershell
+build\windows-dev\tests\ssc_tls_schannel_test.exe --windows-keys
+```
+
+This creates and deletes two randomly named **CurrentUser Software KSP**
+keys (RSA and P-256), not system store entries. It tests one-way and mutual
+TLS, missing intermediates, Windows SSL name matching, Microsoft Application
+Policies precedence, trust rejection and credential lifetime. Windows CNG
+CI runs both modes.
+
 The [discovery suite](../../tests/dotnet/Discovery.cs) compares AIA URI
 enumeration with .NET and checks full-name CDP locations separately from
 issuer names. Mixed-name cases check opaque non-URI choices, malformed
