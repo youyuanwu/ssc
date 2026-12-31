@@ -253,6 +253,10 @@ public:
     [[nodiscard]] bytes export_der() const;
     [[nodiscard]] result<std::string> export_pem() const;
     [[nodiscard]] result<secure_buffer> export_pkcs12(std::string_view password) const;
+    // Create a new private file. Existing destinations are never replaced.
+    [[nodiscard]] result<void> export_pkcs12_file(const std::filesystem::path& path, std::string_view password) const;
+    [[nodiscard]] result<void> export_encrypted_pem_file(const std::filesystem::path& path,
+        byte_view password, int iterations) const;
 
 private:
     friend class certificate_loader;
@@ -393,6 +397,7 @@ public:
     [[nodiscard]] result<bytes> export_pkcs7() const;
     [[nodiscard]] result<std::string> export_pkcs7_pem() const;
     [[nodiscard]] result<secure_buffer> export_pkcs12(std::string_view password) const;
+    [[nodiscard]] result<void> export_pkcs12_file(const std::filesystem::path& path, std::string_view password) const;
 
     [[nodiscard]] result<certificate_collection> find(const by_fingerprint& filter) const;
     [[nodiscard]] result<certificate_collection> find(const by_subject& filter) const;

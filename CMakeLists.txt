@@ -49,9 +49,6 @@ foreach(component IN ITEMS core crypto x509 cms)
 endforeach()
 
 target_sources(ssc_core PRIVATE src/core/core.cpp)
-if(WIN32)
-    target_link_libraries(ssc_core PRIVATE bcrypt)
-endif()
 
 target_sources(ssc_crypto PRIVATE
     src/encoding/base64.cpp
@@ -68,6 +65,7 @@ target_sources(ssc_x509 PRIVATE
     src/x509/certificate_keys.cpp
     src/x509/certificate_loader.cpp
     src/x509/identity_loader.cpp
+    src/x509/identity_file.cpp
     src/x509/certificate_request.cpp
     src/x509/der.cpp
     src/x509/distinguished_name.cpp
@@ -100,8 +98,16 @@ endforeach()
 target_sources(ssc_core_internal PUBLIC FILE_SET CXX_MODULES
     BASE_DIRS src FILES src/core/random.cppm)
 if(WIN32)
+    target_sources(ssc_core PRIVATE src/windows/windows_core.cpp)
+    target_sources(ssc_x509 PRIVATE src/windows/windows_identity_file.cpp)
     target_sources(ssc_core_internal PUBLIC FILE_SET CXX_MODULES FILES
         src/windows/windows_headers.cppm src/windows/windows_sdk.cppm)
+    target_link_libraries(ssc_crypto_internal PUBLIC ssc_core_internal)
+    target_link_libraries(ssc_core PRIVATE bcrypt)
+    target_link_libraries(ssc_x509 PRIVATE advapi32)
+else()
+    target_sources(ssc_core PRIVATE src/linux/linux_core.cpp)
+    target_sources(ssc_x509 PRIVATE src/linux/linux_identity_file.cpp)
 endif()
 target_sources(ssc_crypto_internal PUBLIC FILE_SET CXX_MODULES
     BASE_DIRS src FILES
@@ -128,7 +134,6 @@ target_sources(ssc_x509 PRIVATE FILE_SET CXX_MODULES
 
 if(SSC_ENABLE_CNG)
     target_compile_definitions(ssc_core_internal PRIVATE SSC_ENABLE_CNG)
-    target_link_libraries(ssc_crypto_internal PUBLIC ssc_core_internal)
     target_sources(ssc_crypto_internal PUBLIC FILE_SET CXX_MODULES FILES src/windows/cng_keys.cppm)
     target_sources(ssc_crypto PRIVATE FILE_SET CXX_MODULES FILES src/windows/crypt32_base64.cppm)
     target_sources(ssc_crypto PRIVATE

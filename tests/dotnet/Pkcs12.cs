@@ -1,5 +1,46 @@
 static partial class Checks
 {
+    static byte[] ReadIdentityFiles(Probe probe, X509Certificate2 leaf, string password)
+    {
+        var directory = Directory.CreateTempSubdirectory("ssc-\u00e9-");
+        string pfx = Path.Combine(directory.FullName, "leaf.pfx");
+        string pem = Path.Combine(directory.FullName, "leaf.pem");
+        try
+        {
+            probe.Send("file-directory", directory.FullName);
+            var encoded = probe.ReadBytes("pfx");
+            foreach (string file in new[] { pfx, pem })
+            {
+                if (OperatingSystem.IsWindows())
+                {
+                    var acl = new FileInfo(file).GetAccessControl();
+                    var rules = acl.GetAccessRules(true, true, typeof(System.Security.Principal.SecurityIdentifier));
+                    if (!acl.AreAccessRulesProtected || rules.Count != 1 || rules[0]?.IdentityReference.Value != "S-1-3-4")
+                        throw new InvalidDataException("Expected a protected OWNER RIGHTS ACL");
+                }
+                else if (File.GetUnixFileMode(file) != (UnixFileMode.UserRead | UnixFileMode.UserWrite))
+                    throw new InvalidDataException("Expected owner-only identity file permissions");
+            }
+            using var fromPfx = X509CertificateLoader.LoadPkcs12FromFile(pfx, null, X509KeyStorageFlags.EphemeralKeySet);
+            using var fromPem = X509Certificate2.CreateFromEncryptedPemFile(pem, password);
+            foreach (var loaded in new[] { fromPfx, fromPem })
+            {
+                if (!loaded.HasPrivateKey || !loaded.RawDataMemory.Span.SequenceEqual(leaf.RawDataMemory.Span))
+                    throw new InvalidDataException("Unexpected SSC identity file");
+                var signed = new SignedCms(new ContentInfo("identity file"u8.ToArray()));
+                signed.ComputeSignature(new CmsSigner(loaded) { IncludeOption = X509IncludeOption.EndCertOnly }, silent: true);
+                signed.CheckSignature(verifySignatureOnly: true);
+            }
+            return encoded;
+        }
+        finally
+        {
+            File.Delete(pfx);
+            File.Delete(pem);
+            directory.Delete();
+        }
+    }
+
     static void Pkcs12(Probe probe, Identity fixture)
     {
         var issuer = fixture.Certificate;
@@ -9,7 +50,7 @@ static partial class Checks
         var source = new X509Certificate2Collection { issuer, leaf };
         var outgoing = source.ExportPkcs12(Pkcs12ExportPbeParameters.Pbes2Aes256Sha256, password);
         probe.Send("pfx", outgoing);
-        var encoded = probe.ReadBytes("pfx");
+        var encoded = ReadIdentityFiles(probe, leaf, password);
         var info = Pkcs12Info.Decode(encoded, out int consumed);
         if (consumed != encoded.Length || !info.VerifyMac(password))
             throw new InvalidDataException("Invalid SSC PFX MAC");

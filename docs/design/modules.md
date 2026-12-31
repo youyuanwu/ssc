@@ -95,7 +95,7 @@ re-export internal modules.
 | Build target | Internal module | Purpose |
 | --- | --- | --- |
 | `ssc_core_internal` | [`ssc.core.random`](../../src/core/random.cppm) | Random-fill loop shared with the failure-injection test |
-| `ssc_core_internal` | [`ssc.native.windows`](../../src/windows/windows_sdk.cppm) | Windows RNG and erasure; additional BCrypt, NCrypt and Crypt32 declarations when CNG is enabled |
+| `ssc_core_internal` | [`ssc.native.windows`](../../src/windows/windows_sdk.cppm) | Windows RNG, erasure and file publication; additional BCrypt, NCrypt and Crypt32 declarations when CNG is enabled |
 | `ssc_crypto_internal` | [`ssc.native.openssl`](../../src/openssl/openssl_sdk.cppm) | OpenSSL declarations, constants and typed macro wrappers when OpenSSL is enabled |
 | `ssc_crypto_internal` | [`ssc.encoding.der`](../../src/encoding/der.cppm) | Bounded DER reader shared by key and certificate decoding |
 | `ssc_crypto_internal` | [`ssc.encoding.base64`](../../src/encoding/base64.cppm) | Base64 validation and provider dispatch |
@@ -107,7 +107,7 @@ re-export internal modules.
 | `ssc_x509_internal` | [`ssc.x509.backend`](../../src/x509/backend.cppm) | Provider dispatch and shared [contracts](../../src/x509/types.cppm) |
 | `ssc_x509` | [`ssc.x509.der`](../../src/x509/der.cppm) | Certificate-specific structural checks |
 | `ssc_x509` | [`ssc.x509.pkcs12`](../../src/x509/pkcs12.cppm) | Staged PFX processing, native integrity checks and export |
-| `ssc_x509` | [`ssc.x509.input`](../../src/x509/input.cppm), [`ssc.x509.file`](../../src/x509/file.cppm) | Certificate PEM decoding, input limits and bounded file reads |
+| `ssc_x509` | [`ssc.x509.input`](../../src/x509/input.cppm), [`ssc.x509.file`](../../src/x509/file.cppm) | Certificate PEM decoding, input limits, bounded reads and private file publication |
 | `ssc_x509` | [`ssc.x509.name_match`](../../src/x509/name_match.cppm) | ASCII comparison for directory extensions and name filters |
 | `ssc_cms_internal` | [`ssc.cms.backend`](../../src/cms/backend.cppm) | EnvelopedData and SignedData admission, identity selection and native provider contracts |
 | `ssc_cms` | [`ssc.cms.der`](../../src/cms/cms_der.cppm) | Shared ContentInfo framing, issuer/serial, SHA-256 and MGF1 checks |
@@ -140,6 +140,15 @@ by just one component stay in that component's `PRIVATE` file set. The
 shared [test fixture module](../../tests/CertificateWithKey.cppm) belongs
 only to the test build.
 
+[CMake](../../CMakeLists.txt) selects one set of OS implementations per build:
+[Windows](../../src/windows/windows_core.cpp) or [Linux](../../src/linux/linux_core.cpp)
+for randomness and secure erasure, and the corresponding
+[Windows](../../src/windows/windows_identity_file.cpp) or
+[Linux](../../src/linux/linux_identity_file.cpp) implementation of `ssc.x509.file`.
+The [shared writer](../../src/x509/identity_file.cpp) handles encoding and
+staging names. OS selection is independent of `SSC_ENABLE_CNG` and
+`SSC_ENABLE_OPENSSL`: an OpenSSL-only Windows build still uses Win32 file APIs.
+
 Provider units import the private SDK modules and use the original SDK names.
 Only their [Windows](../../src/windows/windows_headers.cppm) and
 [OpenSSL](../../src/openssl/openssl_headers.cppm) `:headers` partitions include
@@ -160,7 +169,7 @@ Use `extern "C++"` when
 completing types forward-declared in public headers, such as the hash
 state and key implementations. Other internal declarations and their
 definitions belong to the named module. Prefix provider file names with
-`openssl_`, `windows_`, `cng_`, `bcrypt_`, `ncrypt_` or `crypt32_` to keep object
+`openssl_`, `windows_`, `linux_`, `cng_`, `bcrypt_`, `ncrypt_` or `crypt32_` to keep object
 basenames distinct within each archive, including for MSVC incremental linking.
 
 All four implementation targets enable `CXX_MODULE_STD` and import `std`.

@@ -7,6 +7,11 @@ import ssc.x509;
 
 export namespace ssc::x509::detail {
 
+extern const error_source file_error_source;
+result<std::filesystem::path> identity_file_path(const std::filesystem::path& path);
+result<void> publish_identity_file(const std::filesystem::path& path,
+    const std::filesystem::path& temporary, byte_view data);
+
 result<std::filesystem::path> absolute_file(const std::filesystem::path& path)
 {
     if (path.empty() || path.native().contains(std::filesystem::path::value_type{})) {
@@ -55,6 +60,21 @@ result<Buffer> read_certificate_file(const std::filesystem::path& path, std::siz
         return std::unexpected(error{errc::io_error, "read certificate"});
     }
     return input;
+}
+
+}
+
+namespace ssc::x509::detail {
+
+std::error_code last_file_error() noexcept;
+
+std::unexpected<error> file_error(std::string_view operation)
+{
+    auto ec = last_file_error();
+    std::error_code code = errc::io_error;
+    if (ec == std::errc::file_exists) code = store_errc::already_exists;
+    if (ec == std::errc::permission_denied || ec == std::errc::operation_not_permitted) code = store_errc::access_denied;
+    return std::unexpected(error{code, operation, file_error_source, static_cast<unsigned>(ec.value())});
 }
 
 }

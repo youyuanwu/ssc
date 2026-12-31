@@ -734,6 +734,91 @@ int main()
         }
     };
 
+    "identity_files_are_private_create_only_and_reloadable"_test = [] {
+        using enum crypto::signature_scheme;
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = checked(provider_context::create(choice));
+            temporary_directory dir;
+            auto key = checked(crypto::private_key::generate_ec(ctx, crypto::ec_curve::nist_p256,
+                crypto::key_export_policy::exportable));
+            auto request = checked(certificate_request::create("CN=SSC file", key, ecdsa_p256_sha256));
+            auto leaf = checked(request.create_self_signed(sys_seconds{}, sys_seconds{} + 24h));
+            auto extra = checked(certificate_loader::load_file(ctx, "authority.pem"));
+            auto pfx = dir.path / "identity.pfx";
+            auto pem = dir.path / "combined.pem";
+            auto password = as_bytes("binary\0password"sv);
+            auto missing = extra.export_encrypted_pem_file(pem, password, 2048);
+            expect(!missing && missing.error().code == crypto::key_errc::key_not_found);
+            expect(!leaf.export_pkcs12_file(pfx, "bad\0password"sv));
+            expect(!leaf.export_encrypted_pem_file(pem, password, 0));
+            expect(!leaf.export_pkcs12_file({}, ""));
+            expect(!leaf.export_pkcs12_file(dir.path / "missing" / "leaf.pfx", ""));
+            expect(fs::is_empty(dir.path));
+
+            certificate_collection bundle(ctx);
+            checked(bundle.add(extra));
+            checked(bundle.add(leaf));
+            bundle.export_pkcs12_file(pfx, "").value();
+            leaf.export_encrypted_pem_file(pem, password, 2048).value();
+            expect(!leaf.source_path());
+#ifdef _WIN32
+            const auto root = fs::absolute(dir.path);
+            auto deep = root;
+            if (root.native().size() < 227) deep /= std::wstring(227 - root.native().size(), L'd');
+            fs::create_directories(deep);
+            // The destination fits MAX_PATH, but the longer staging filename does not.
+            auto short_name = deep / "x.pem";
+            leaf.export_encrypted_pem_file(short_name, password, 2048).value();
+            expect(certificate_loader::load_encrypted_pem_file(ctx, short_name, password).has_value());
+            fs::remove(short_name);
+
+            auto extended = deep.native();
+            if (!extended.starts_with(LR"(\\?\)")) {
+                extended = extended.starts_with(LR"(\\)") ? LR"(\\?\UNC\)" + extended.substr(2) : LR"(\\?\)" + extended;
+            }
+            auto long_name = fs::path(extended) / (std::wstring(48, L'a') + L".pfx");
+            bundle.export_pkcs12_file(long_name, "pw").value();
+            auto again = leaf.export_pkcs12_file(deep / long_name.filename(), "");
+            expect(!again && again.error().code == store_errc::already_exists);
+            auto loaded = checked(certificate_loader::load_pkcs12_file(ctx, long_name, "pw"));
+            expect(loaded.size() == 2 && checked(loaded.contains(leaf)));
+            for (const auto& file : {pem, long_name}) {
+                auto stream = leaf.export_encrypted_pem_file(file.native() + L":stream", password, 2048);
+                expect(!stream && stream.error().code == errc::invalid_argument);
+            }
+            fs::remove(long_name);
+            if (deep != root) expect(fs::remove(deep));
+#else
+            for (const auto& path : {pfx, pem}) {
+                expect(fs::status(path).permissions() == (fs::perms::owner_read | fs::perms::owner_write));
+            }
+            auto dangling = dir.path / "dangling.pfx";
+            fs::create_symlink("missing.pfx", dangling);
+            auto linked = leaf.export_pkcs12_file(dangling, "");
+            expect(!linked && linked.error().code == store_errc::already_exists);
+            expect(fs::is_symlink(dangling) && !fs::exists(dir.path / "missing.pfx"));
+            fs::remove(dangling);
+#endif
+            auto collision = leaf.export_encrypted_pem_file(pfx, {}, 2048);
+            expect(!collision && collision.error().code == store_errc::already_exists);
+            auto other = leaf.export_pkcs12_file(pem, "other");
+            expect(!other && other.error().code == store_errc::already_exists);
+            expect(std::ranges::distance(fs::directory_iterator(dir.path)) == 2);
+            auto saved = checked(certificate_loader::load_pkcs12_file(ctx, pfx, ""));
+            expect(saved.size() == 2 && checked(saved.contains(extra)) && checked(saved.contains(leaf)));
+            auto restored = checked(certificate_loader::load_encrypted_pem_file(ctx, pem, password));
+            expect(restored.source_path() == pem && std::ranges::equal(leaf.raw_data(), restored.raw_data()));
+            auto signature = checked(checked(restored.get_private_key()).sign(ecdsa_p256_sha256, password));
+            expect(checked(checked(leaf.public_key()).verify(ecdsa_p256_sha256, password, signature)));
+            auto denied = restored.export_pkcs12_file(dir.path / "denied.pfx", "");
+            expect(!denied && denied.error().code == crypto::key_errc::key_not_exportable);
+            expect(!fs::exists(dir.path / "denied.pfx"));
+            auto snapshot = checked(checked(certificate_store::open_directory(ctx, dir.path)).certificates());
+            expect(snapshot.size() == 1 && !snapshot.at(0).has_private_key());
+        }
+    };
+
     "pkcs12_rejects_ambiguous_identity_bad_integrity_and_excessive_work"_test = [] {
         auto ctx = provider_context::create().value();
         auto key = checked(crypto::private_key::generate_ec(ctx, crypto::ec_curve::nist_p256,
@@ -746,14 +831,10 @@ int main()
         expect(loaded.at(0).get_private_key().value().export_unencrypted_pkcs8().has_value());
         temporary_directory dir;
         auto path = dir.path / "identity.pfx";
-        {
-            std::ofstream file(path, std::ios::binary);
-            file.exceptions(std::ios::failbit | std::ios::badbit);
-            file.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
-        }
+        leaf.export_pkcs12_file(path, "pw").value();
         auto from_file = checked(certificate_loader::load_pkcs12_file(ctx, path, "pw"));
         expect(from_file.at(0).source_path() == fs::absolute(path) && from_file.at(0).has_private_key());
-        auto short_read = certificate_loader::load_pkcs12_file(path, "pw", {.max_input_bytes = data.size() - 1});
+        auto short_read = certificate_loader::load_pkcs12_file(path, "pw", {.max_input_bytes = fs::file_size(path) - 1});
         expect(!short_read && short_read.error().code == errc::limit_exceeded);
         auto duplicate = checked(certificate_loader::load(leaf.raw_data()));
         checked(loaded.add(duplicate));

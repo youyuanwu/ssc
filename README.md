@@ -252,6 +252,24 @@ supported for interoperability, not secrecy. Use .NET's
 `Pkcs12ExportPbeParameters.Pbes2Aes256Sha256`; legacy PFX profiles are
 not supported. See [PFX limits and selection](docs/design/encoding.md#pfx-limits-and-selection).
 
+## Save an identity to a new file
+
+Use an explicitly exportable key and an existing, trusted directory.
+The [file writers](docs/design/encoding.md#identity-files) publish a
+complete, owner-restricted file without replacing an existing destination.
+
+```cpp
+auto pfx = bundle.export_pkcs12_file(pfx_path, password);
+if (!pfx) return std::unexpected(pfx.error());
+return identity.export_encrypted_pem_file(pem_path, password_bytes, 100000);
+```
+
+Call `identity.export_pkcs12_file` instead of the collection method to omit
+extra certificates. The PEM file contains one certificate followed by its
+encrypted PKCS#8 private key. Load it with `load_encrypted_pem_file`.
+Passwords must be supplied explicitly. An empty password provides no secrecy.
+Neither operation installs a certificate or changes the source identity.
+
 ## Attach a matching private key
 
 After an issuer returns a certificate for an SSC-generated public key, attach

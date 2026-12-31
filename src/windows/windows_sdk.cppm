@@ -4,6 +4,13 @@ export import :headers;
 export namespace ssc::native::windows {
 
 inline constexpr auto BCRYPT_USE_SYSTEM_PREFERRED_RNG = values::bcrypt_use_system_preferred_rng;
+inline constexpr auto SDDL_REVISION_1 = values::sddl_revision_1;
+inline constexpr auto GENERIC_WRITE = values::generic_write;
+inline constexpr auto DELETE = values::delete_access;
+inline constexpr auto CREATE_NEW = values::create_new;
+inline constexpr auto MAX_PATH = values::max_path;
+inline constexpr auto FILE_PERSISTENT_ACLS = values::file_persistent_acls;
+inline const auto& INVALID_HANDLE_VALUE = values::invalid_handle_value;
 
 #ifdef SSC_ENABLE_CNG
 inline constexpr auto CP_UTF8 = values::cp_utf8;

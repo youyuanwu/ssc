@@ -77,7 +77,8 @@ the Git submodule path.
 Keep public interfaces in `modules/` and headers in `include/ssc/`.
 [Internal modules](modules.md#private-implementation-units) separate `src/core/`,
 `src/encoding/`, `src/crypto/` and `src/x509/` from the native providers in
-`src/openssl/` and `src/windows/`.
+`src/openssl/` and `src/windows/`. CMake selects [OS implementations](modules.md#private-implementation-units)
+from `src/windows/` or `src/linux/` independently of the crypto provider.
 Use system OpenSSL 3 on Linux and Windows. Windows also supports a native backend
 using CNG and Windows certificate APIs. [Provider contexts](providers.md)
 let a Windows process use both backends without changing global state.

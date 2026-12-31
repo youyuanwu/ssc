@@ -44,7 +44,7 @@ Supply only public certificates, one per file.
 | `enveloped` | CMS encryption and decryption with two RSA recipients | [C#](Enveloped.cs) / [C++](Enveloped.cpp) |
 | `signatures` | Key interchange, raw signatures and self-signed certificates | [C#](Signatures.cs) / [C++](Signatures.cpp) |
 | `signed` | Attached and detached CMS signatures | [C#](Signed.cs) / [C++](Signed.cpp) |
-| `pkcs12` | PFX exchange, key association, resource limits and rejection cases | [C#](Pkcs12.cs) / [C++](Pkcs12.cpp) |
+| `pkcs12` | PFX exchange, key association, PFX and encrypted PEM files, resource limits and rejection cases | [C#](Pkcs12.cs) / [C++](Pkcs12.cpp) |
 
 The [Windows store check](Stores.cs) is separate. Its [native half](Stores.cpp)
 requires CNG. Both sides open existing `Root` and `CA` stores read-only for
@@ -136,10 +136,13 @@ For example, `pkcs12/ec (cng)` identifies one exchange:
 2. .NET issues a leaf certificate for that SPKI. SSC attaches its private key.
 3. .NET exports a PFX containing the **issuer's** private key and the public
    leaf. SSC imports it and checks which certificate has the key.
-4. SSC exports the reverse pairing: the **leaf's** private key and the public
+4. .NET sends a fresh temporary directory. SSC writes a leaf-only PFX with
+   an empty password and a combined encrypted PEM. .NET checks permissions,
+   loads both files, verifies signing and removes the disposable fixtures.
+5. SSC exports the reverse pairing: the **leaf's** private key and the public
    issuer. .NET verifies the MAC, imports with `EphemeralKeySet`, checks both
    certificates and signs with the recovered key.
-5. .NET sends additional fixtures for SSC to accept or reject. A successful
+6. .NET sends additional fixtures for SSC to accept or reject. A successful
    provider exchange ends with `done` before the next provider starts.
 
 ### Pipe protocol
