@@ -4,9 +4,11 @@ module;
 
 module ssc.tests.dotnet;
 import std;
-import ssc.tests.schannel;
 import ssc.tls.openssl;
+#ifdef TEST_WINDOWS_TLS
+import ssc.tests.schannel;
 import ssc.tls.schannel;
+#endif
 
 using namespace ssc;
 using namespace ssc::x509;
@@ -64,9 +66,9 @@ struct openssl_endpoint {
                 auto out = reinterpret_cast<unsigned char*>(encoded.data());
                 if (i2d_X509(peer, nullptr) != static_cast<int>(encoded.size()) ||
                     i2d_X509(peer, &out) != static_cast<int>(encoded.size()) || !std::ranges::equal(encoded, expected)) {
-                    throw std::runtime_error("Unexpected Windows peer certificate");
+                    throw std::runtime_error("Unexpected TLS peer certificate");
                 }
-            } else if (!expected.empty()) throw std::runtime_error("Missing Windows peer certificate");
+            } else if (!expected.empty()) throw std::runtime_error("Missing TLS peer certificate");
             status = "accepted";
         } else if (SSL_get_error(ssl, rc) != SSL_ERROR_WANT_READ) {
             auto error = SSL_get_verify_result(ssl);
@@ -94,6 +96,7 @@ struct openssl_endpoint {
     }
 };
 
+#ifdef TEST_WINDOWS_TLS
 std::string_view negotiate(openssl_endpoint& ssl, const tls::schannel::binding& binding,
     bool windows_client, bool mutual, const char* host)
 {
@@ -120,6 +123,7 @@ std::string_view negotiate(openssl_endpoint& ssl, const tls::schannel::binding& 
     }
     throw std::runtime_error("Schannel/OpenSSL handshake stalled");
 }
+#endif
 
 void exchange(openssl_endpoint& ssl)
 {
@@ -138,6 +142,24 @@ void exchange(openssl_endpoint& ssl)
     throw std::runtime_error("SslStream/OpenSSL handshake stalled");
 }
 
+void compare_managed(const tls::openssl::binding& binding, bool client, bool mutual,
+    int version, const char* host, byte_view peer, bool omit_client_certificate = false)
+{
+    for (auto mode : {"default", "diagnostic"}) {
+        std::cout << "mode=" << mode << std::endl;
+        openssl_endpoint endpoint(binding, client, mutual, version, host, peer);
+        if (omit_client_certificate) SSL_certs_clear(endpoint.session.get());
+        exchange(endpoint);
+    }
+}
+
+int tls_version(std::string_view protocol)
+{
+    if (protocol == "12") return TLS1_2_VERSION;
+    if (protocol == "13") return TLS1_3_VERSION;
+    throw std::runtime_error("Expected TLS 1.2 or 1.3");
+}
+
 tls::certificate_trust peer_trust(const provider_context& ctx, const certificate& root, bool trusted)
 {
     certificate_collection roots(ctx);
@@ -145,6 +167,7 @@ tls::certificate_trust peer_trust(const provider_context& ctx, const certificate
     return tls::certificate_trust::create_for_x509_collection(std::move(roots));
 }
 
+#ifdef TEST_WINDOWS_TLS
 void check_system_refresh(const provider_context& ctx, const crypto::private_key& key,
     const tls::schannel::binding& server, byte_view server_der)
 {
@@ -168,9 +191,39 @@ void check_system_refresh(const provider_context& ctx, const crypto::private_key
     }
     std::cout << "system-trust=trusted" << std::endl;
 }
+#endif
 
 }
 
+void check_tls_handshakes(const provider_context& ctx)
+{
+    auto key = crypto::private_key::generate_rsa(ctx, 2048).value();
+    send("spki", key.public_key().value().export_subject_public_key_info());
+    for (;;) {
+        auto protocol = read_text("protocol");
+        if (protocol.empty()) return;
+        auto version = tls_version(protocol);
+        auto mode = read_text("endpoint");
+        if (mode != "server" && mode != "client" && mode != "anonymous-client") {
+            throw std::runtime_error("Unknown OpenSSL test endpoint");
+        }
+        bool client = mode != "server";
+        bytes peer;
+        auto trust = tls::certificate_trust::create_for_x509_collection(certificate_collection(ctx));
+        if (client) {
+            peer = read_bytes("peer");
+            trust = peer_trust(ctx, certificate_loader::load(ctx, peer).value(), true);
+        }
+        auto leaf = certificate_loader::load(ctx, read_bytes("leaf")).value().copy_with_private_key(key).value();
+        certificate_collection extra(ctx);
+        read_store(ctx, "issuer", extra);
+        auto context = tls::certificate_context::create(leaf, std::move(extra), true, std::move(trust)).value();
+        auto binding = tls::openssl::binding::prepare(context, client ? tls::role::client : tls::role::server).value();
+        compare_managed(binding, client, false, version, "service.test", peer, mode == "anonymous-client");
+    }
+}
+
+#ifdef TEST_WINDOWS_TLS
 void check_windows_tls(const provider_context& client)
 {
     const bool windows_client = client.selected_provider() == provider::cng;
@@ -211,8 +264,7 @@ void check_windows_tls(const provider_context& client)
     for (;;) {
         auto protocol = read_text("protocol");
         if (protocol.empty()) return;
-        if (protocol != "12" && protocol != "13") throw std::runtime_error("Expected TLS 1.2 or 1.3");
-        int version = protocol == "12" ? TLS1_2_VERSION : TLS1_3_VERSION;
+        auto version = tls_version(protocol);
         auto authentication = read_text("authentication");
         if (authentication != "mutual" && authentication != "one-way") throw std::runtime_error("Unknown TLS authentication");
         const bool mutual = authentication == "mutual";
@@ -236,7 +288,7 @@ void check_windows_tls(const provider_context& client)
         openssl_endpoint native(binding, !windows_client, mutual, version, host.c_str(), der);
         auto outcome = negotiate(native, alternate ? *alternate : preferred->credentials, windows_client, mutual, host.c_str());
         std::cout << "native=" << outcome << std::endl;
-        openssl_endpoint managed(binding, !windows_client, mutual, version, host.c_str(), der);
-        exchange(managed);
+        compare_managed(binding, !windows_client, mutual, version, host.c_str(), der);
     }
 }
+#endif

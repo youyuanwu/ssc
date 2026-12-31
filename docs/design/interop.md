@@ -40,6 +40,13 @@ case calls it directly. Other Windows cases use its offline `X509Chain`
 settings and the selected backend's root rule. .NET verifies a signature
 from the retained SSC target after releasing the original native inputs.
 
+With the OpenSSL TLS adapter enabled, the same suite establishes the
+[milestone 9 reference results](../../tests/dotnet/README.md#portable-tls-handshakes)
+using real TLS 1.2 and 1.3 handshakes. Compare `SslStream` without a callback
+against a separate diagnostic run on identical certificates. Check the
+decision, observed policy errors, chain status and certificate order. Linux
+also exercises optional and required client authentication without named keys.
+
 The [Schannel tests](../../tests/TlsSchannel.Test.cpp) check anonymous
 client trust limits, provider rejection and ephemeral-key rejection without
 writing keys. The additional in-memory SSPI handshake test is opt-in:
@@ -56,10 +63,10 @@ CI runs both modes.
 
 The [cross-provider check](../../tests/dotnet/README.md#windows-tls-handshakes)
 is separate from context construction. Run `--windows-tls` with both adapters
-to compare [native handshakes](../../tests/dotnet/WindowsTls.cpp) against
-[.NET SslStream](../../tests/dotnet/WindowsTls.cs). The Windows endpoint
-uses a disposable named CurrentUser key. Each case runs twice with a fresh
-OpenSSL session, once against SSC Schannel and once against `SslStream`.
+to compare [native handshakes](../../tests/dotnet/TlsHandshake.cpp) against
+[.NET SslStream](../../tests/dotnet/TlsHandshake.cs). The Windows endpoint
+uses a disposable named CurrentUser key. Each case uses three fresh OpenSSL
+sessions: SSC Schannel, default `SslStream` and diagnostic `SslStream`.
 TLS records pass through memory BIOs and redirected pipes, not sockets.
 
 The [discovery suite](../../tests/dotnet/Discovery.cs) compares AIA URI

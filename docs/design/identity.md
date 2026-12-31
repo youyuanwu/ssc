@@ -90,11 +90,32 @@ a failed native path or TLS check.
 
 ## Pins and OpenSF
 
-An `identity_policy` can bind an expected name to a set of allowed leaf or
-immediate issuer fingerprints or SPKI digests. Evaluate the name and its own
-pin set together; never combine one rule's name with another rule's issuer.
-Take issuer identities from the validated path, not an untrusted bundle.
-If there is no distinct issuer, an issuer pin does not match.
+The proposed `x509::identity_policy` is a nonempty list of alternative
+rules for [TLS peer verification](validation.md#application-verification-options).
+Each rule specifies a typed name, leaf pins, immediate issuer pins or a
+combination. An absent policy adds no restriction. Reject empty rules and
+explicitly empty pin sets.
 
-**Acceptance:** Cover SAN/CN disagreement, IPv6, wildcard depth, invalid hex,
-two names with different issuer pins, and renewals with reused and rotated keys.
+| Name kind | Comparison |
+| --- | --- |
+| `dns_name` | A configured DNS reference, not a pattern supplied by the caller. Use the native TLS hostname rules for the server certificate, including SAN precedence. |
+| `ip_address` | A configured IP reference. Use native IP verification, not a textual DNS or CN comparison. |
+| `subject_cn_exact` | Require one unambiguous subject CN and compare the decoded value exactly, without wildcard or substring matching. This is an application restriction, never a substitute for server DNS/IP verification. |
+
+Evaluate rules in configuration order and report the zero-based index of
+the first complete match. For a server DNS/IP rule the reference must be
+one of `target_host` or `additional_target_hosts` and match that certificate.
+If several names match, evaluate each rule with its own pins, not just the
+first name reported by the provider. For example, with `(A, issuer X)` and
+`(B, issuer Y)`, a certificate valid only for A and issued by Y fails.
+For client certificates use subject or pin rules, not a server target.
+
+Match a pin set if any of its certificate fingerprints or SPKI digests
+matches the specified element of the validated path. Allow overlapping pins
+during renewal. Never take issuer identities from an untrusted bundle.
+If there is no distinct issuer, an issuer pin does not match. These checks
+can only narrow trust; they do not replace the TLS server hostname check.
+
+**Acceptance:** Cover SAN/CN disagreement, IPv6, wildcard depth, ambiguous
+CNs, invalid hex, a certificate matching two names with different issuer
+pins, and renewals with reused and rotated keys.

@@ -53,7 +53,7 @@ Supply only public certificates, one per file.
 | `crls` | Bidirectional CRL signing, inspection, signature verification, serial lookup, DER and PEM interoperability | [C#](Crls.cs) / [C++](Crls.cpp) |
 | `discovery` | AIA method filtering, CDP full-name URIs, raw DER and criticality in both directions | [C#](Discovery.cs) / [C++](Discovery.cpp) |
 | `revocation` | Offline status and scope against .NET, supplied CRLs, issuer authorization, time boundaries, conflicting evidence and [Linux cached CRLs](CachedRevocation.cs) | [C#](Revocation.cs) / [C++](Chains.cpp) |
-| `tls` | Offline local identity, key retention, ordered issuers and provider-specific root handling | [C#](Tls.cs) / [C++](Tls.cpp) |
+| `tls` | Offline local identity, key retention, ordered issuers, root handling and [live TLS verification](#portable-tls-handshakes) when the OpenSSL TLS adapter is enabled | [C#](Tls.cs) / [C++](Tls.cpp) |
 | `enveloped` | CMS encryption and decryption with two RSA recipients | [C#](Enveloped.cs) / [C++](Enveloped.cpp) |
 | `signatures` | Key interchange, raw signatures and self-signed certificates | [C#](Signatures.cs) / [C++](Signatures.cpp) |
 | `signed` | Attached and detached CMS signatures | [C#](Signed.cs) / [C++](Signed.cpp) |
@@ -75,6 +75,30 @@ this is never part of the default run.
 dotnet run --project tests\dotnet -- $probe --windows-stores
 ```
 
+### Portable TLS handshakes
+
+With `SSC_ENABLE_TLS_OPENSSL=ON`, `--suite tls` also connects .NET 11
+[`SslStream`](TlsHandshake.cs) to the [SSC OpenSSL endpoint](TlsHandshake.cpp)
+over redirected process pipes and memory BIOs. No sockets, persistent keys or
+system trust changes are needed. Other providers run the context checks only.
+
+Each TLS 1.2 and 1.3 case runs twice with fresh connections and resumption
+disabled on `SslStream`. The first run uses the built-in decision without a
+callback. The second checks `SslPolicyErrors`, aggregate chain status and
+the ordered DER path in a callback that preserves the default decision.
+Both runs must produce the expected verdict. Success also requires the
+requested protocol, authentication mode and an encrypted application record.
+
+- Windows and Linux clients check a trusted server, wrong hostname, SAN
+  precedence over CN, empty custom trust, simultaneous name and trust errors,
+  missing intermediate, expired and future leaves, and a conflicting
+  application purpose. The last case requests client authentication in the
+  managed chain policy for a server-only leaf.
+- Linux also runs `SslStream` as a server with an ephemeral identity. It
+  distinguishes an absent optional client certificate from a missing required
+  one and checks trusted and untrusted mutual TLS. On Windows a server
+  identity requires the separate opt-in check below.
+
 ### Windows TLS handshakes
 
 **This opt-in check creates and deletes two disposable CurrentUser Software
@@ -87,11 +111,10 @@ dotnet run --project tests\dotnet -- $probe --windows-tls
 ```
 
 The provider header identifies the **client**. For each case, the
-[native probe](WindowsTls.cpp) connects the two SSC bindings. The
-[managed runner](WindowsTls.cs) then replaces the Schannel endpoint with
-`SslStream`, connecting to a new session on the same OpenSSL binding.
-Both runs must match the expected result. Successful handshakes check the
-negotiated protocol, peer identity and encrypted application data.
+[native probe](TlsHandshake.cpp) connects the two SSC bindings. The
+[managed runner](TlsHandshake.cs) then replaces the Schannel endpoint with
+`SslStream` for both the default and diagnostic runs described above.
+All three runs must match the expected result.
 
 The RSA server and P-256 client switch providers. Windows uses overlapping
 self-signed renewals with a fresh named key. The runner independently ranks

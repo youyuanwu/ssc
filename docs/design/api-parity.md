@@ -84,10 +84,13 @@ the caller has permission to use the key.
 | `CertificateRevocationListBuilder.AddEntry`, `RemoveEntry`, `Build` | Test CA fixtures | [Full v2 CRLs signed with an issuer certificate, immutable result](revocation.md#building-and-signing) | Supported subset: SHA-256 RSA and P-256; no delta CRLs |
 | `SslStreamCertificateContext`, `SslCertificateTrust` | `SecurityCredentials::AcquireSsl` | [Role-neutral TLS identity, selected issuers and trust snapshots](tls.md) | Offline only; root handling follows the provider; no store writes or trust advertisement |
 | Platform TLS integration | `SSL_CTX` and SSPI credentials | [Optional native bindings](native-interop.md) | OpenSSL and Schannel client/server; Schannel requires explicit post-handshake peer verification |
-| No direct equivalent | `X509NameMap::MatchIssuer`, `X509PubKey` | [Name-bound leaf and issuer pins](identity.md) | Planned |
+| `SslClientAuthenticationOptions`, `SslServerAuthenticationOptions`, `CertificateChainPolicy` | `SecurityContextSsl::VerifyCertificate`, `LinuxCryptUtil::VerifyCertificate` | [Connection-scoped verification](validation.md#connection-lifecycle) | Proposed: `begin_verification` captures options before negotiation. Built-in checks require a client target host and the peer's TLS purpose. |
+| `AllowTlsResume` | Transport reconnects | [Full authentication](validation.md#full-authentication-and-resumption) | Proposed: no resumption on the new path until policy continuity is demonstrated. Reject unsupported configurations. |
+| `RemoteCertificateValidationCallback`, `SslPolicyErrors` | OpenSF-specific peer admission | [Per-connection callback](validation.md#application-verification-options) and [stage diagnostics](validation.md#decision-and-diagnostics) | Proposed: callback can narrow acceptance only. Preserve observed flags; distinguish incomplete checks from passes. |
+| `TargetHost` plus SSC extensions | `RemoteX509Names`, `X509NameMap::MatchIssuer`, `X509PubKey` | [Additional reference identities and name-bound pins](identity.md#pins-and-opensf) | Proposed: single host by default, optional alternatives; require one complete rule and return its index. |
 | No direct `SslStream` ranking equivalent | `SecurityCredentials::AcquireSsl` | [Stateless credential selection](tls.md#selecting-credentials) | Ranked prepared bindings, exclusive expiration and per-candidate acquisition errors |
 | No direct `SslStream` reload equivalent | `RefreshX509CredentialsIfNeeded`, `CertDirMonitor` | [Caller-driven monitoring](tls.md#caller-driven-monitoring) | Refresh returns the published snapshot for notifications; the caller owns scheduling, coalescing and delivery |
-| No direct equivalent | `ReportCertHealthIfNeeded_LockHeld` | [Standalone health assessment](health.md) | Planned |
+| `X509Certificate2` validity and key access, `X509ChainPolicy`, `X509ChainStatus` | `ReportCertHealthIfNeeded_LockHeld` | [Compose existing certificate and chain APIs](health.md) | Application policy; no separate SSC health API |
 
 ## Supporting operations and exclusions
 
