@@ -2,8 +2,9 @@
 
 **Status: in development.** See the [library README](../../README.md) for
 the implemented core, digest, signing, public certificate, memory, directory and Windows
-store APIs, single-identity PFX and CMS encryption and signatures. These documents also describe
-planned validation and TLS.
+store APIs, single-identity PFX, CMS encryption and signatures, chain validation
+and offline TLS certificate contexts. OpenSSL and Schannel bindings are
+optional. Rotation is planned.
 
 SSC gives applications a portable way to work with certificates and the keys
 behind them. A service should be able to load a PFX, find a renewal, validate
@@ -106,7 +107,7 @@ the standalone library is complete and validated.
 | 2 | Certificates, extensions, keys, encoding and stores | Run the [store example](stores.md) on both platforms and exchange PFX files with .NET. |
 | 3 | Issuance, chains, identity and offline CRLs | Issue and validate an isolated hierarchy at a fixed time on both providers, including revoked leaves and intermediates. |
 | 4 | CMS | Exchange OAEP envelopes and attached and detached signed messages with .NET; verify rejection of legacy OpenSF transport. |
-| 5 | Online revocation, health, TLS credentials and rotation | Test bounded retrieval and expiry warnings; renew without dropping connections or publishing an unusable key. |
+| 5 | OCSP, health, TLS credentials and rotation | Test OCSP responses and expiry warnings; renew without dropping connections or publishing an unusable key. [CRL downloads and caching](revocation.md#retrieval-caching-and-ocsp) are deferred. |
 | 6 | OpenSF adoption | Compare legacy and adapted behavior before retiring each legacy path. |
 
 Use [bext-ut and CTest](cmake.md) for native unit tests. Only test builds

@@ -1,5 +1,26 @@
 static partial class Checks
 {
+    static X509Extension Policies(string extension, string purpose, bool qualifier = false)
+    {
+        var writer = new AsnWriter(AsnEncodingRules.DER);
+        writer.PushSequence();
+        writer.PushSequence();
+        writer.WriteObjectIdentifier(purpose);
+        if (qualifier)
+        {
+            // .NET treats the optional qualifier as opaque, even for a known qualifier OID.
+            writer.PushSequence();
+            writer.PushSequence();
+            writer.WriteObjectIdentifier("1.3.6.1.5.5.7.2.1");
+            writer.WriteCharacterString(UniversalTagNumber.UTF8String, "informational");
+            writer.PopSequence();
+            writer.PopSequence();
+        }
+        writer.PopSequence();
+        writer.PopSequence();
+        return new X509Extension(extension, writer.Encode(), false);
+    }
+
     public static void Chains(string executable)
     {
         var start = new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero);
@@ -206,26 +227,6 @@ static partial class Checks
                 const string applications = "1.3.6.1.4.1.311.21.10";
                 const X509ChainStatusFlags invalidPolicy = X509ChainStatusFlags.InvalidExtension |
                     X509ChainStatusFlags.InvalidPolicyConstraints;
-                static X509Extension Policies(string extension, string purpose, bool qualifier = false)
-                {
-                    var writer = new AsnWriter(AsnEncodingRules.DER);
-                    writer.PushSequence();
-                    writer.PushSequence();
-                    writer.WriteObjectIdentifier(purpose);
-                    if (qualifier)
-                    {
-                        // .NET treats the optional qualifier as opaque, even for a known qualifier OID.
-                        writer.PushSequence();
-                        writer.PushSequence();
-                        writer.WriteObjectIdentifier("1.3.6.1.5.5.7.2.1");
-                        writer.WriteCharacterString(UniversalTagNumber.UTF8String, "informational");
-                        writer.PopSequence();
-                        writer.PopSequence();
-                    }
-                    writer.PopSequence();
-                    writer.PopSequence();
-                    return new X509Extension(extension, writer.Encode(), false);
-                }
                 using var overridden = Issue(11, Eku(server), Policies(applications, client));
                 Compare("application policy permits", overridden, ok, purposes: [client]);
                 Compare("application policy overrides EKU", overridden, denied, purposes: [server]);

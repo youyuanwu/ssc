@@ -23,7 +23,14 @@ static void run(const provider_context& ctx, std::string_view suite, std::span<c
 #endif
     if (suite == "--enveloped" && args.empty()) return check_enveloped(ctx);
     if (suite == "--chains" && args.empty()) return check_chains(ctx);
+    if (suite == "--revocation" && args.empty()) return check_chains(ctx, true);
     if (suite == "--hostnames" && args.empty()) return check_hostnames(ctx);
+    if (suite == "--crls" && args.empty()) return check_crls(ctx);
+    if (suite == "--discovery" && args.empty()) return check_discovery(ctx);
+    if (suite == "--tls" && args.empty()) return check_tls(ctx);
+#ifdef TEST_WINDOWS_TLS
+    if (suite == "--windows-tls" && args.empty()) return check_windows_tls(ctx);
+#endif
     if (suite == "--certificates" && !args.empty()) return check_certificates(ctx, args, true);
     if (args.size() != 1 || (suite != "--signatures" && suite != "--signed" && suite != "--pkcs12")) {
         throw std::runtime_error("Unknown suite or invalid suite arguments");
@@ -43,6 +50,12 @@ int main(int argc, char** argv)
         return 2;
     }
     std::string_view suite = argv[1];
+#ifndef TEST_WINDOWS_TLS
+    if (suite == "--windows-tls") {
+        std::cerr << "--windows-tls requires both the Schannel and OpenSSL TLS bindings\n";
+        return 2;
+    }
+#endif
     auto args = std::span(argv, argc).subspan(1);
     const bool windows_only = suite == "--windows-stores" || suite == "--windows-keys" || suite == "--windows-identities";
     for (auto choice : {provider::cng, provider::openssl}) {

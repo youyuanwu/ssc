@@ -32,6 +32,72 @@ require explicit opt-in.
 
 ### Coverage
 
+The [TLS suite](../../tests/dotnet/Tls.cs) compares issuer order and root
+handling with .NET 11 for complete, partial, untrusted, expired and self-signed
+paths. Linux uses `SslStreamCertificateContext.Create` offline. On Windows,
+the factory can install intermediates in a CA store, so only the self-signed
+case calls it directly. Other Windows cases use its offline `X509Chain`
+settings and the selected backend's root rule. .NET verifies a signature
+from the retained SSC target after releasing the original native inputs.
+
+The [Schannel tests](../../tests/TlsSchannel.Test.cpp) check anonymous
+client trust limits, provider rejection and ephemeral-key rejection without
+writing keys. The additional in-memory SSPI handshake test is opt-in:
+
+```powershell
+build\windows-dev\tests\ssc_tls_schannel_test.exe --windows-keys
+```
+
+This creates and deletes two randomly named **CurrentUser Software KSP**
+keys (RSA and P-256), not system store entries. It tests one-way and mutual
+TLS, missing intermediates, Windows SSL name matching, Microsoft Application
+Policies precedence, trust rejection and credential lifetime. Windows CNG
+CI runs both modes.
+
+The [cross-provider check](../../tests/dotnet/README.md#windows-tls-handshakes)
+is separate from context construction. Run `--windows-tls` with both adapters
+to compare [native handshakes](../../tests/dotnet/WindowsTls.cpp) against
+[.NET SslStream](../../tests/dotnet/WindowsTls.cs). The Windows endpoint
+uses a disposable named CurrentUser key. Each case runs twice with a fresh
+OpenSSL session, once against SSC Schannel and once against `SslStream`.
+TLS records pass through memory BIOs and redirected pipes, not sockets.
+
+The [discovery suite](../../tests/dotnet/Discovery.cs) compares AIA URI
+enumeration with .NET and checks full-name CDP locations separately from
+issuer names. Mixed-name cases check opaque non-URI choices, malformed
+GeneralNames and UUID-sized method OIDs against .NET's AIA decoder.
+It compares the exact DER and criticality of SSC-issued
+extensions with .NET, including empty, duplicate and NUL-containing strings.
+
+The [CRL suite](../../tests/dotnet/Crls.cs) builds full lists with .NET 11
+`CertificateRevocationListBuilder` using RSA PKCS#1, RSA-PSS, P-256 and P-384.
+It reloads SSC's DER and PEM exports, checks exact serial bytes, times,
+reason presence, large CRL numbers and both forms of authority identifier.
+The native probe distinguishes incompatible key families from wrong keys
+of the same family, including a P-256 key with a P-384 signature. It also
+rejects modified signatures and out-of-range RSA values without changing
+the OpenSSL error queue. Native fixtures cover the Windows epoch boundary,
+duplicate CRL numbers and unsupported indirect lists.
+
+In reverse, .NET issues subordinate CA certificates for SSC-generated
+public keys. SSC signs empty and populated lists with RSA PKCS#1, RSA-PSS
+and P-256. .NET loads each result, compares the signed fields to its own
+builder (including the issuer/serial fallback without SKI) and verifies
+the original signature using the CA public key. No private key crosses
+the pipe.
+
+The [revocation suite](../../tests/dotnet/Revocation.cs) compares `X509Chain`
+offline verdicts and per-depth flags for a disposable hierarchy without
+cached evidence, with and without advertised CRL and OCSP URLs. .NET has
+no per-build CRL collection. For supplied evidence the suite compares the
+underlying path with `NoCheck`, then checks SSC's evidence selection,
+diagnostics and trust against explicit expectations using .NET-signed lists.
+On Linux, [cached root checks](../../tests/dotnet/CachedRevocation.cs)
+also run .NET `Offline` with the same signed CRLs under a fresh temporary
+home per list. These cover equivalent name encodings, future entries,
+expired and not-yet-current lists, and omitted `nextUpdate`. No system or
+user store is modified.
+
 The [hostname suite](../../tests/dotnet/Hostnames.cs) compares each provider
 to `X509Certificate2.MatchesHostname` for all four combinations of wildcard
 and CN fallback settings. It covers SAN precedence by type, ambiguous CNs,

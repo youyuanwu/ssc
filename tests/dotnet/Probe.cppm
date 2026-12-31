@@ -12,8 +12,14 @@ using namespace ssc::x509;
 
 export void check_certificates(const provider_context&, std::span<char*> paths, bool exchanging);
 export void check_stores(const provider_context&);
-export void check_chains(const provider_context&);
+export void check_chains(const provider_context&, bool revocation = false);
 export void check_hostnames(const provider_context&);
+export void check_crls(const provider_context&);
+export void check_discovery(const provider_context&);
+export void check_tls(const provider_context&);
+#ifdef TEST_WINDOWS_TLS
+export void check_windows_tls(const provider_context&);
+#endif
 export void check_windows_keys(const provider_context&, std::string_view profile);
 #ifdef TEST_CNG
 export void check_windows_identities(const provider_context&, std::string_view profile);
@@ -91,6 +97,15 @@ bytes read_bytes(std::string_view name)
         hex.remove_prefix(2);
     }
     return value;
+}
+
+void read_store(const provider_context& ctx, std::string_view field, certificate_collection& store)
+{
+    for (;;) {
+        auto der = read_bytes(field);
+        if (der.empty()) return;
+        (void)store.add(certificate_loader::load(ctx, der).value()).value();
+    }
 }
 
 void send(std::string_view name, byte_view value)

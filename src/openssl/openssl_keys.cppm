@@ -17,6 +17,7 @@ result<key_ptr> import_openssl_key(provider_context ctx, const key_input& input,
 result<bool> openssl_verify(signature_scheme scheme, byte_view spki, byte_view digest, byte_view signature);
 
 result<void> sign_certificate(const private_key& signer, signature_scheme scheme, X509* certificate);
+result<void> sign_crl(const private_key& signer, signature_scheme scheme, X509_CRL* crl);
 
 }
 

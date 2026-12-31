@@ -52,6 +52,25 @@ if(SSC_ENABLE_OPENSSL AND OPENSSL_VERSION VERSION_LESS 4)
 endif()
 add_test(NAME ssc.x509 COMMAND ssc_x509_test WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 
+add_executable(ssc_tls_test Tls.Test.cpp)
+target_link_libraries(ssc_tls_test PRIVATE ssc::tls_modules ${ssc_ut})
+add_test(NAME ssc.tls COMMAND ssc_tls_test)
+
+if(SSC_ENABLE_TLS_SCHANNEL)
+    add_library(ssc_test_schannel OBJECT)
+    target_sources(ssc_test_schannel PUBLIC FILE_SET CXX_MODULES FILES SchannelEndpoint.cppm)
+    target_link_libraries(ssc_test_schannel PUBLIC ssc::tls_schannel_modules)
+    add_executable(ssc_tls_schannel_test TlsSchannel.Test.cpp)
+    target_link_libraries(ssc_tls_schannel_test PRIVATE ssc_test_schannel ${ssc_ut} crypt32)
+    add_test(NAME ssc.tls.schannel COMMAND ssc_tls_schannel_test)
+endif()
+
+if(SSC_ENABLE_TLS_OPENSSL)
+    add_executable(ssc_tls_openssl_test TlsOpenSSL.Test.cpp)
+    target_link_libraries(ssc_tls_openssl_test PRIVATE ssc::tls_openssl_modules ${ssc_ut})
+    add_test(NAME ssc.tls.openssl COMMAND ssc_tls_openssl_test)
+endif()
+
 add_executable(ssc_cms_test Cms.Test.cpp)
 target_link_libraries(ssc_cms_test PRIVATE ssc::cms_modules ssc_test_identity ${ssc_ut})
 if(SSC_ENABLE_OPENSSL)
@@ -68,10 +87,10 @@ endif()
 
 add_executable(ssc_dotnet_probe EXCLUDE_FROM_ALL
     dotnet/main.cpp dotnet/Identity.cpp dotnet/Certificates.cpp dotnet/Stores.cpp dotnet/Chains.cpp
-    dotnet/Hostnames.cpp dotnet/Enveloped.cpp dotnet/Signatures.cpp dotnet/Signed.cpp dotnet/Pkcs12.cpp
-    dotnet/WindowsKeys.cpp)
+    dotnet/Hostnames.cpp dotnet/Crls.cpp dotnet/Discovery.cpp dotnet/Enveloped.cpp dotnet/Signatures.cpp dotnet/Signed.cpp dotnet/Pkcs12.cpp
+    dotnet/Tls.cpp dotnet/WindowsKeys.cpp)
 target_sources(ssc_dotnet_probe PRIVATE FILE_SET CXX_MODULES FILES dotnet/Probe.cppm)
-target_link_libraries(ssc_dotnet_probe PRIVATE ssc::cms_modules)
+target_link_libraries(ssc_dotnet_probe PRIVATE ssc::cms_modules ssc::tls_modules)
 if(SSC_ENABLE_OPENSSL)
     target_compile_definitions(ssc_dotnet_probe PRIVATE TEST_OPENSSL)
     target_link_libraries(ssc_dotnet_probe PRIVATE OpenSSL::Crypto)
@@ -80,6 +99,11 @@ if(SSC_ENABLE_CNG)
     target_sources(ssc_dotnet_probe PRIVATE dotnet/WindowsIdentities.cpp)
     target_compile_definitions(ssc_dotnet_probe PRIVATE TEST_CNG)
     target_link_libraries(ssc_dotnet_probe PRIVATE ssc_x509_internal crypt32)
+endif()
+if(SSC_ENABLE_TLS_SCHANNEL AND SSC_ENABLE_TLS_OPENSSL)
+    target_sources(ssc_dotnet_probe PRIVATE dotnet/WindowsTls.cpp)
+    target_compile_definitions(ssc_dotnet_probe PRIVATE TEST_WINDOWS_TLS)
+    target_link_libraries(ssc_dotnet_probe PRIVATE ssc_test_schannel ssc::tls_openssl_modules)
 endif()
 
 add_custom_target(ssc_dotnet_check
@@ -92,5 +116,5 @@ add_custom_target(ssc_dotnet_check
     VERBATIM)
 
 add_executable(ssc_mixed_test Mixed.Test.cpp consumer/header.cpp consumer/module.cpp)
-target_link_libraries(ssc_mixed_test PRIVATE ssc::x509_modules ${ssc_ut})
+target_link_libraries(ssc_mixed_test PRIVATE ssc::tls_modules ${ssc_ut})
 add_test(NAME ssc.mixed COMMAND ssc_mixed_test WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")

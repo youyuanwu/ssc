@@ -3,6 +3,16 @@ export import :headers;
 
 export namespace ssc::native::openssl {
 
+#ifdef SSC_ENABLE_TLS_OPENSSL
+inline constexpr auto SSL_VERIFY_PEER = values::ssl_verify_peer;
+inline constexpr auto SSL_CTRL_MODE = values::ssl_ctrl_mode;
+inline constexpr auto SSL_MODE_NO_AUTO_CHAIN = values::ssl_mode_no_auto_chain;
+inline constexpr auto X509_PURPOSE_SSL_CLIENT = values::x509_purpose_ssl_client;
+inline constexpr auto X509_PURPOSE_SSL_SERVER = values::x509_purpose_ssl_server;
+inline constexpr auto X509_PURPOSE_ANY = values::x509_purpose_any;
+inline constexpr auto XKU_ANYEKU = values::xku_anyeku;
+#endif
+
 inline constexpr auto ERR_LIB_CMS = values::err_lib_cms;
 inline constexpr auto ERR_LIB_EVP = values::err_lib_evp;
 inline constexpr auto ERR_LIB_PROV = values::err_lib_prov;
@@ -20,6 +30,7 @@ inline constexpr auto EVP_MAX_MD_SIZE = values::evp_max_md_size;
 
 inline constexpr auto EVP_PKEY_EC = values::evp_pkey_ec;
 inline constexpr auto EVP_PKEY_RSA = values::evp_pkey_rsa;
+inline constexpr auto EVP_PKEY_RSA_PSS = values::evp_pkey_rsa_pss;
 inline constexpr auto RSA_PKCS1_OAEP_PADDING = values::rsa_pkcs1_oaep_padding;
 inline constexpr auto RSA_PKCS1_PADDING = values::rsa_pkcs1_padding;
 inline constexpr auto RSA_PKCS1_PSS_PADDING = values::rsa_pkcs1_pss_padding;
@@ -29,6 +40,7 @@ inline constexpr auto MBSTRING_UTF8 = values::mbstring_utf8;
 inline constexpr auto V_ASN1_BMPSTRING = values::v_asn1_bmpstring;
 inline constexpr auto V_ASN1_IA5STRING = values::v_asn1_ia5string;
 inline constexpr auto V_ASN1_NEG_INTEGER = values::v_asn1_neg_integer;
+inline constexpr auto V_ASN1_INTEGER = values::v_asn1_integer;
 inline constexpr auto V_ASN1_NUMERICSTRING = values::v_asn1_numericstring;
 inline constexpr auto V_ASN1_OCTET_STRING = values::v_asn1_octet_string;
 inline constexpr auto V_ASN1_PRINTABLESTRING = values::v_asn1_printablestring;
@@ -42,8 +54,13 @@ inline constexpr auto NID_aes_256_cbc = values::nid_aes_256_cbc;
 inline constexpr auto NID_X9_62_prime256v1 = values::nid_p256;
 inline constexpr auto NID_basic_constraints = values::nid_basic_constraints;
 inline constexpr auto NID_ext_key_usage = values::nid_ext_key_usage;
+inline constexpr auto NID_info_access = values::nid_info_access;
+inline constexpr auto NID_crl_distribution_points = values::nid_crl_distribution_points;
 inline constexpr auto NID_hmacWithSHA256 = values::nid_hmac_sha256;
 inline constexpr auto NID_key_usage = values::nid_key_usage;
+inline constexpr auto NID_crl_reason = values::nid_crl_reason;
+inline constexpr auto NID_crl_number = values::nid_crl_number;
+inline constexpr auto NID_authority_key_identifier = values::nid_authority_key_identifier;
 inline constexpr auto NID_subject_alt_name = values::nid_subject_alt_name;
 inline constexpr auto NID_subject_key_identifier = values::nid_subject_key_identifier;
 

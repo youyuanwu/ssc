@@ -30,6 +30,8 @@ struct certificate_impl {
         return std::unexpected(error{errc::not_supported, "acquire native decryption key"});
     }
     virtual result<byte_view> encoded_name(bool for_issuer) const = 0;
+    virtual result<bool> matches_name(bool for_issuer, byte_view candidate) const = 0;
+    virtual result<chain_status_flags> unknown_revocation_flags() const = 0;
     virtual result<distinguished_name> subject() const = 0;
     virtual result<distinguished_name> issuer() const = 0;
     virtual result<std::string> attribute(const char* oid, bool for_issuer) const = 0;
@@ -50,6 +52,31 @@ struct certificate_impl {
 };
 
 using certificate_ptr = std::shared_ptr<const certificate_impl>;
+
+struct crl_fields {
+    std::vector<revoked_certificate> entries;
+    bool has_next_update = false;
+    bool predates_filetime = false;
+    std::size_t signature_size = 0;
+};
+
+struct crl_impl {
+    explicit crl_impl(provider_context ctx) : context(ctx) {}
+    virtual ~crl_impl() = default;
+    virtual result<bool> verify_signature(const certificate& issuer) const = 0;
+    result<void> read_extensions(std::span<const extension> extensions, revoked_certificate* entry = nullptr);
+
+    provider_context context;
+    bytes encoded;
+    distinguished_name issuer;
+    std::optional<authority_key_identifier> authority;
+    std::optional<bytes> number;
+    std::chrono::sys_seconds this_update;
+    std::optional<std::chrono::sys_seconds> next_update;
+    std::vector<revoked_certificate> entries;
+};
+
+using crl_ptr = std::shared_ptr<const crl_impl>;
 
 struct store_impl {
     explicit store_impl(provider_context ctx) : context(ctx) {}
@@ -88,9 +115,25 @@ struct issuance {
     std::span<const std::pair<request_extension, bool>> extensions;
 };
 
+struct crl_issuance {
+    const certificate& issuer;
+    const crypto::private_key& signer;
+    crypto::signature_scheme scheme;
+    byte_view key_identifier;
+    byte_view number;
+    std::chrono::sys_seconds this_update;
+    std::chrono::sys_seconds next_update;
+    std::span<const revoked_certificate> entries;
+};
+
 struct backend {
     static const certificate_impl& native(const certificate& cert) { return *cert.impl_; }
+    static const crl_impl* native(const certificate_revocation_list& crl) { return crl.impl_.get(); }
     static certificate public_copy(const certificate& cert) { return certificate(cert.impl_); }
+    static result<void> check_chain_store(const certificate_collection& store, provider selected,
+        certificate_collection_limits& remaining);
+    static result<chain_result> finish_chain(result<chain_result> evaluated, const chain_policy& policy,
+        std::chrono::sys_seconds time);
 
     result<bytes> (*encode_pkcs7)(std::span<const certificate>);
     result<void> (*verify_pkcs12_mac)(byte_view, std::string_view);
@@ -104,9 +147,12 @@ struct backend {
     result<void> (*alt_names)(byte_view, subject_alternative_name&);
     result<void> (*subject_id)(byte_view, subject_key_identifier&);
     result<void> (*authority_id)(byte_view, authority_key_identifier&);
+    bool (*valid_utf8)(std::string_view text);
     result<bytes> (*encode_subject)(const subject_fields&);
     result<bytes> (*self_sign)(const issuance&);
+    result<bytes> (*sign_crl)(const crl_issuance&);
     result<chain_result> (*build_chain)(const certificate&, const chain_policy&, std::chrono::sys_seconds);
+    result<crl_ptr> (*load_crl)(provider_context, byte_view, crl_fields);
     result<store_ptr> (*open_memory)(provider_context);
     result<store_ptr> (*open_system)(provider_context, store_name, store_location, open_mode) = nullptr;
 };

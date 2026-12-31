@@ -2,7 +2,7 @@
 
 [Design index](README.md) | [Modules and headers](modules.md) | [Provider options](providers.md)
 
-SSC builds and installs `ssc.core`, `ssc.crypto` and `ssc.x509`. Both consumption paths
+SSC builds and installs `ssc.core`, `ssc.crypto`, `ssc.x509`, `ssc.cms` and `ssc.tls`. Both consumption paths
 expose the same C++23 targets. Choose one source of SSC per build.
 
 ## From an installed package
@@ -40,6 +40,8 @@ its public interface.
 
 For certificates, replace `ssc::crypto_modules` with `ssc::x509_modules`
 or `ssc::crypto` with `ssc::x509`. Both include their crypto dependencies.
+For [TLS certificate contexts](tls.md), use `ssc::tls_modules` or `ssc::tls`.
+These depend on X.509, not CMS or `libssl`.
 
 ## From a Git submodule
 
@@ -98,6 +100,18 @@ endif()
 Link `OpenSSL::Crypto` for cryptographic operations. Only the OpenSSL TLS
 binding requires `find_package(OpenSSL 3 MODULE REQUIRED COMPONENTS Crypto SSL)`
 and `OpenSSL::SSL`. Use one installation for all headers and libraries.
+Set `SSC_ENABLE_TLS_OPENSSL=ON` together with `SSC_ENABLE_OPENSSL=ON` to
+build it. The binding is off by default outside the OpenSSL development
+presets. Request `COMPONENTS tls_openssl` for `ssc::tls_openssl`, or
+`COMPONENTS modules tls_openssl` for `ssc::tls_openssl_modules`. Without
+that component the installed package requires only Crypto.
+
+`SSC_ENABLE_TLS_SCHANNEL=ON` requires `SSC_ENABLE_CNG=ON` and is enabled
+in both Windows CNG development presets. Request `COMPONENTS tls_schannel`
+for `ssc::tls_schannel`, or `COMPONENTS modules tls_schannel` for
+`ssc::tls_schannel_modules`. Only this adapter links `secur32`. It uses
+`SCH_CREDENTIALS` (Windows 10 version 1809 / Server 2019 or newer) and
+does not require OpenSSL.
 When embedded, honor the parent's system dependency checks. CMake module
 mode alone does not guarantee provenance: check the resolved include and
 library paths against the platform's system installation and fail on a

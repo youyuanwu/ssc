@@ -25,7 +25,7 @@ cmake --build build\windows-dev --target ssc_dotnet_check --parallel 1
 ```
 
 The [CMake target](../CMakeLists.txt) builds `ssc_dotnet_probe` and runs
-all seven deterministic suites with the seven public fixtures in [tests](..).
+all eleven deterministic suites with the seven public fixtures in [tests](..).
 To rerun one suite, use the built probe:
 
 ```powershell
@@ -33,12 +33,16 @@ $probe = 'build\windows-dev\tests\ssc_dotnet_probe.exe'
 dotnet run --project tests\dotnet -- $probe --suite pkcs12
 dotnet run --project tests\dotnet -- $probe --suite chains
 dotnet run --project tests\dotnet -- $probe --suite hostnames
+dotnet run --project tests\dotnet -- $probe --suite crls
+dotnet run --project tests\dotnet -- $probe --suite discovery
+dotnet run --project tests\dotnet -- $probe --suite revocation
+dotnet run --project tests\dotnet -- $probe --suite tls
 dotnet run --project tests\dotnet -- $probe --suite certificates tests\certificate.pem tests\authority.pem
 ```
 
 `dotnet run` rebuilds the C# project, **not the C++ probe**. After a native
 change, rebuild `ssc_dotnet_probe` or rerun `ssc_dotnet_check`. Passing
-certificate paths without `--suite` runs all seven suites with those fixtures.
+certificate paths without `--suite` runs all eleven suites with those fixtures.
 Supply only public certificates, one per file.
 
 | Suite | What it checks | Implementations |
@@ -46,6 +50,10 @@ Supply only public certificates, one per file.
 | `certificates` | Metadata, extensions, searches, collections, PEM and PKCS#7 | [C#](Certificates.cs) / [C++](Certificates.cpp) |
 | `chains` | Offline system and custom trust, application policy and EKU, mixed issuer stores, rotation, verification time, path order and rejection statuses | [C#](Chains.cs) / [C++](Chains.cpp) |
 | `hostnames` | DNS and IP SANs, wildcard and CN settings, malformed names and extensions | [C#](Hostnames.cs) / [C++](Hostnames.cpp) |
+| `crls` | Bidirectional CRL signing, inspection, signature verification, serial lookup, DER and PEM interoperability | [C#](Crls.cs) / [C++](Crls.cpp) |
+| `discovery` | AIA method filtering, CDP full-name URIs, raw DER and criticality in both directions | [C#](Discovery.cs) / [C++](Discovery.cpp) |
+| `revocation` | Offline status and scope against .NET, supplied CRLs, issuer authorization, time boundaries, conflicting evidence and [Linux cached CRLs](CachedRevocation.cs) | [C#](Revocation.cs) / [C++](Chains.cpp) |
+| `tls` | Offline local identity, key retention, ordered issuers and provider-specific root handling | [C#](Tls.cs) / [C++](Tls.cpp) |
 | `enveloped` | CMS encryption and decryption with two RSA recipients | [C#](Enveloped.cs) / [C++](Enveloped.cpp) |
 | `signatures` | Key interchange, raw signatures and self-signed certificates | [C#](Signatures.cs) / [C++](Signatures.cpp) |
 | `signed` | Attached and detached CMS signatures | [C#](Signed.cs) / [C++](Signed.cpp) |
@@ -66,6 +74,37 @@ this is never part of the default run.
 ```powershell
 dotnet run --project tests\dotnet -- $probe --windows-stores
 ```
+
+### Windows TLS handshakes
+
+**This opt-in check creates and deletes two disposable CurrentUser Software
+KSP keys.** It requires the `windows-dev` probe with both TLS adapters and
+Windows 11 or Server 2022 or newer with TLS 1.2 and 1.3 enabled. The normal
+aggregate target does not run it. Dual-provider Windows CI opts in explicitly.
+
+```powershell
+dotnet run --project tests\dotnet -- $probe --windows-tls
+```
+
+The provider header identifies the **client**. For each case, the
+[native probe](WindowsTls.cpp) connects the two SSC bindings. The
+[managed runner](WindowsTls.cs) then replaces the Schannel endpoint with
+`SslStream`, connecting to a new session on the same OpenSSL binding.
+Both runs must match the expected result. Successful handshakes check the
+negotiated protocol, peer identity and encrypted application data.
+
+The RSA server and P-256 client switch providers. Windows uses a self-signed
+identity with a fresh named key. The OpenSSL endpoint generates its own
+non-exportable key and sends its public key for .NET to issue a leaf under
+a disposable intermediate. No private key crosses the pipes. Only public
+certificates, key names, case settings and TLS records are exchanged. No
+network sockets or system certificate store writes are needed. As with
+the [key checks](#disposable-windows-keys), let cleanup finish.
+
+The matrix covers one-way and mutual authentication, Any EKU, wrong host
+and untrusted clients and servers. Windows clients additionally check a
+missing intermediate, Microsoft Application Policies overriding EKU, wildcard
+and trailing-dot CNs, and an IP CN alongside a DNS SAN.
 
 ### Disposable Windows keys
 
@@ -177,12 +216,49 @@ and `extra` lists and a `leaf` certificate. An empty field
 ends each list; an empty `verification-time` ends the provider's cases.
 Only public DER certificates cross the pipe for this suite.
 
+`revocation` uses the same exchange, adding `revocation-mode`, `revocation-flag`
+and a list of DER `crl` values terminated by an empty field before `leaf`.
+Each element also returns `revocation` (status or unknown reason, optionally
+followed by `:` and the zero-based evidence index). Without supplied evidence
+the reference uses .NET `Offline`. For SSC's explicit CRL collection, the
+reference checks the underlying path with `NoCheck` and the runner asserts
+the expected outcomes from the signed fixtures separately.
+
+On Linux the suite also checks `EntireChain` on a root against .NET 11
+`Offline` using the identical signed CRL. Each reference process gets
+a fresh temporary `HOME` containing only its test data, so neither a
+previous cache entry nor a machine trust change is needed. The cache
+filename follows .NET 11 `OpenSslCrlCache` for the fixed `CN=SSC Root`
+issuer and distribution point. Only the managed reference reads this
+cache; the SSC probe receives DER over the pipe.
+
 For `hostnames`, send a public DER `certificate` followed by `hostname`
 fields. An empty hostname ends the list; an empty certificate ends the
 provider. Each `matches` response gives four outcomes: defaults, no wildcards,
 no CN fallback, neither. `1` and `0` mean match and mismatch; `I` and `E`
 mean invalid input and certificate decoding error (SAN or CN). The probe
 checks OpenSSL error queue preservation on each call, including failures.
+
+For `tls`, send a PEM `leaf`, disposable `pkcs8` key, and the empty-terminated
+`root` and `extra` DER lists. Read `target`, its `signature`, `count` and that
+many `certificate` fields. An empty `leaf` ends the exchange. The Windows
+reference avoids [implicit CA store writes](../../docs/design/interop.md#coverage).
+
+For `discovery`, send a public DER `certificate`. Read `aia` and `cdp`,
+send the `method` OID, then read hex-encoded URI fields through `end-fields`.
+Send `issue=yes` to receive an
+SSC `issued` certificate for comparison, or `no` for inspection-only cases.
+After an empty `certificate`, send `malformed` certificates with invalid
+names in both extensions. An empty `malformed` ends the exchange.
+
+For `crls`, send a signed DER `crl`, the public `issuer` and a same-name
+`wrong-issuer` and an `incompatible-issuer` from the other key family.
+The probe checks signature verdicts and errors and returns DER, PEM,
+issuer and authority identifiers, CRL number, update times and the entries
+in order. An empty `crl` starts the reverse checks. For RSA PKCS#1, RSA-PSS
+and P-256, the probe sends `spki`, receives a subordinate CA certificate
+in the existing `leaf` field and returns `signed-crl`. The runner compares
+the signed fields with .NET and verifies the signature.
 
 Keep stdout reserved for the protocol. Send native diagnostics to stderr.
 Never log pipe contents or put private material on the command line. Use

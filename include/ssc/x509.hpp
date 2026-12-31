@@ -2,6 +2,7 @@
 
 #include <ssc/crypto.hpp>
 #include <chrono>
+#include <concepts>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -40,6 +41,7 @@ namespace ssc::x509 {
 namespace detail {
     struct backend;
     struct certificate_impl;
+    struct crl_impl;
     struct store_impl;
     struct directory_store;
 }
@@ -172,6 +174,30 @@ struct authority_key_identifier {
     std::optional<bytes> serial_number;
 };
 
+class authority_information_access {
+public:
+    static constexpr std::string_view oid = "1.3.6.1.5.5.7.1.1";
+    static constexpr std::string_view ocsp = "1.3.6.1.5.5.7.48.1";
+    static constexpr std::string_view ca_issuers = "1.3.6.1.5.5.7.48.2";
+
+    authority_information_access() = default;
+    authority_information_access(std::vector<std::string> ocsp_uris, std::vector<std::string> ca_issuers_uris);
+    [[nodiscard]] std::vector<std::string> enumerate_uris(std::string_view method_oid) const;
+    [[nodiscard]] auto enumerate_ocsp_uris() const { return enumerate_uris(ocsp); }
+    [[nodiscard]] auto enumerate_ca_issuers_uris() const { return enumerate_uris(ca_issuers); }
+    [[nodiscard]] const auto& uri_entries() const & noexcept { return entries_; }
+    const auto& uri_entries() const && = delete;
+
+private:
+    friend class extension_collection;
+    std::vector<std::pair<std::string, std::string>> entries_;
+};
+
+struct crl_distribution_points {
+    static constexpr std::string_view oid = "2.5.29.31";
+    std::vector<std::string> uris;
+};
+
 class extension_collection {
 public:
     [[nodiscard]] auto begin() const noexcept { return entries_.begin(); }
@@ -189,6 +215,7 @@ private:
     friend class certificate;
     friend class certificate_request;
     friend class chain;
+    friend struct detail::crl_impl;
     static bool valid_oid(std::string_view oid);
     static result<void> check_purpose_oids(std::span<const std::string> purposes);
     struct decoder {
@@ -220,6 +247,8 @@ private:
         result<void> decode(byte_view der, subject_alternative_name& value) const;
         result<void> decode(byte_view der, subject_key_identifier& value) const;
         result<void> decode(byte_view der, authority_key_identifier& value) const;
+        result<void> decode(byte_view der, authority_information_access& value) const;
+        result<void> decode(byte_view der, crl_distribution_points& value) const;
     } decoder_;
     std::vector<extension> entries_;
 };
@@ -268,6 +297,8 @@ public:
 
 private:
     friend class certificate_loader;
+    friend class certificate_revocation_list;
+    friend class certificate_revocation_list_builder;
     friend class certificate_collection;
     friend class chain;
     friend class certificate_store;
@@ -283,7 +314,7 @@ private:
 };
 
 using request_extension = std::variant<basic_constraints, key_usage, enhanced_key_usage,
-    subject_alternative_name, subject_key_identifier>;
+    subject_alternative_name, subject_key_identifier, authority_information_access, crl_distribution_points>;
 
 class certificate_request {
 public:
@@ -373,6 +404,98 @@ private:
         certificate_limits limits, bytes* storage = nullptr);
 };
 
+enum class revocation_reason {
+    unspecified = 0,
+    key_compromise = 1,
+    ca_compromise = 2,
+    affiliation_changed = 3,
+    superseded = 4,
+    cessation_of_operation = 5,
+    certificate_hold = 6,
+    remove_from_crl = 8,
+    privilege_withdrawn = 9,
+    aa_compromise = 10,
+    weak_algorithm_or_key = 11
+};
+
+struct revoked_certificate {
+    bytes serial_number;
+    std::chrono::sys_seconds revocation_time;
+    std::optional<revocation_reason> reason;
+};
+
+struct crl_limits {
+    std::size_t max_input_bytes = 16 * 1024 * 1024;
+    std::size_t max_der_bytes = 8 * 1024 * 1024;
+    std::size_t max_entries = 100'000;
+};
+
+class certificate_revocation_list {
+public:
+    [[nodiscard]] static result<certificate_revocation_list> load(byte_view input, crl_limits limits = {});
+    [[nodiscard]] static result<certificate_revocation_list> load(const provider_context& ctx, byte_view input,
+        crl_limits limits = {});
+    [[nodiscard]] static result<certificate_revocation_list> load_file(const std::filesystem::path& path,
+        crl_limits limits = {});
+    [[nodiscard]] static result<certificate_revocation_list> load_file(const provider_context& ctx,
+        const std::filesystem::path& path, crl_limits limits = {});
+
+    [[nodiscard]] provider selected_provider() const noexcept;
+    [[nodiscard]] std::string issuer() const;
+    [[nodiscard]] const distinguished_name& issuer_name() const & noexcept;
+    const distinguished_name& issuer_name() const && = delete;
+    [[nodiscard]] std::optional<x509::authority_key_identifier> authority_key_identifier() const;
+    [[nodiscard]] std::optional<bytes> number() const;
+    [[nodiscard]] std::chrono::sys_seconds this_update() const noexcept;
+    [[nodiscard]] std::optional<std::chrono::sys_seconds> next_update() const noexcept;
+    [[nodiscard]] std::span<const revoked_certificate> entries() const & noexcept;
+    std::span<const revoked_certificate> entries() const && = delete;
+    [[nodiscard]] std::optional<revoked_certificate> find(byte_view serial_number) const;
+    // Signature only. Does not establish issuer trust, coverage, freshness or revocation status.
+    [[nodiscard]] result<bool> verify_signature(const certificate& issuer) const;
+    [[nodiscard]] bytes export_der() const;
+    [[nodiscard]] result<std::string> export_pem() const;
+
+private:
+    friend struct detail::backend;
+    explicit certificate_revocation_list(std::shared_ptr<const detail::crl_impl> impl) : impl_(std::move(impl)) {}
+    std::shared_ptr<const detail::crl_impl> impl_;
+};
+
+class certificate_revocation_list_builder {
+public:
+    certificate_revocation_list_builder() = default;
+    certificate_revocation_list_builder(const certificate_revocation_list_builder&) = default;
+    certificate_revocation_list_builder& operator=(const certificate_revocation_list_builder&) = default;
+    certificate_revocation_list_builder(certificate_revocation_list_builder&& other) noexcept;
+    certificate_revocation_list_builder& operator=(certificate_revocation_list_builder&& other) noexcept;
+
+    [[nodiscard]] result<void> add_entry(const certificate& cert,
+        std::optional<std::chrono::sys_seconds> revocation_time = {}, std::optional<revocation_reason> reason = {});
+    [[nodiscard]] result<void> add_entry(byte_view serial_number,
+        std::optional<std::chrono::sys_seconds> revocation_time = {}, std::optional<revocation_reason> reason = {});
+    [[nodiscard]] bool remove_entry(byte_view serial_number);
+
+    // CRL numbers are unsigned big-endian magnitudes, unlike signed entry serials.
+    [[nodiscard]] result<certificate_revocation_list> build(const certificate& issuer, byte_view crl_number,
+        std::chrono::sys_seconds next_update, crypto::signature_scheme scheme,
+        std::optional<std::chrono::sys_seconds> this_update = {}) const;
+    [[nodiscard]] result<certificate_revocation_list> build(const certificate& issuer, std::uint64_t crl_number,
+        std::chrono::sys_seconds next_update, crypto::signature_scheme scheme,
+        std::optional<std::chrono::sys_seconds> this_update = {}) const;
+    [[nodiscard]] result<certificate_revocation_list> build(const certificate& issuer, std::signed_integral auto crl_number,
+        std::chrono::sys_seconds next_update, crypto::signature_scheme scheme,
+        std::optional<std::chrono::sys_seconds> this_update = {}) const
+    {
+        if (crl_number < 0) return std::unexpected(error{errc::invalid_argument, "CRL number"});
+        return build(issuer, static_cast<std::uint64_t>(crl_number), next_update, scheme, this_update);
+    }
+
+private:
+    std::vector<revoked_certificate> entries_;
+    std::size_t serial_bytes_ = 0;
+};
+
 struct by_fingerprint { crypto::digest id; };
 struct by_subject { distinguished_name name; };
 struct by_issuer { distinguished_name name; };
@@ -435,8 +558,10 @@ private:
 };
 
 enum class chain_trust_mode { system, custom_root_trust };
+enum class revocation_mode { no_check = 0, offline = 2 };
+enum class revocation_flag { end_certificate_only, entire_chain, exclude_root };
 
-// No issuer downloads or revocation checks in either trust mode.
+// No downloads or ambient revocation caches in either trust mode.
 struct chain_policy {
     chain_policy() = default;
     explicit chain_policy(const provider_context& ctx) : custom_trust_store(ctx), extra_store(ctx) {}
@@ -447,6 +572,9 @@ struct chain_policy {
     std::optional<std::chrono::sys_seconds> verification_time;
     // All requested application-purpose OIDs must be permitted by the path.
     std::vector<std::string> application_policy;
+    x509::revocation_mode revocation_mode = x509::revocation_mode::no_check;
+    x509::revocation_flag revocation_flag = x509::revocation_flag::exclude_root;
+    std::vector<certificate_revocation_list> crls;
 };
 
 enum class chain_status_flags : std::uint32_t {
@@ -456,11 +584,13 @@ enum class chain_status_flags : std::uint32_t {
     not_signature_valid = 0x8,
     not_valid_for_usage = 0x10,
     untrusted_root = 0x20,
+    revocation_status_unknown = 0x40,
     invalid_extension = 0x100,
     invalid_policy_constraints = 0x200,
     invalid_basic_constraints = 0x400,
     partial_chain = 0x10000,
     has_weak_signature = 0x100000,
+    offline_revocation = 0x01000000,
     explicit_distrust = 0x04000000,
     has_not_supported_critical_extension = 0x08000000,
     other = 0x80000000
@@ -476,10 +606,23 @@ constexpr chain_status_flags operator&(chain_status_flags a, chain_status_flags 
     return static_cast<chain_status_flags>(std::to_underlying(a) & std::to_underlying(b));
 }
 
+enum class revocation_status { not_checked, good, revoked, unknown };
+enum class revocation_failure {
+    none, missing_issuer, revoked_issuer, unauthorized_issuer, missing_evidence,
+    wrong_issuer, stale, not_yet_valid, missing_next_update, invalid_signature
+};
+
+struct revocation_result {
+    revocation_status status = revocation_status::not_checked;
+    revocation_failure failure = revocation_failure::none;
+    std::optional<std::size_t> crl_index{}; // Index in the supplied policy, for authenticated evidence.
+};
+
 struct chain_element {
     certificate cert;
     chain_status_flags status = chain_status_flags::none;
     std::uint32_t native_status = 0;
+    revocation_result revocation{};
 };
 
 struct chain_result {

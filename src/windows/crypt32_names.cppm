@@ -40,6 +40,12 @@ result<std::string> utf8(std::wstring_view value)
     return text;
 }
 
+bool valid_utf8(std::string_view text)
+{
+    return text.empty() || MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(),
+        static_cast<int>(text.size()), nullptr, 0) != 0;
+}
+
 result<std::string> hostname_cn(byte_view subject)
 {
     // X509_UNICODE_NAME rejects interior NULs even in unrelated attributes.
@@ -68,8 +74,7 @@ result<std::string> hostname_cn(byte_view subject)
     auto allowed = certificate_impl::check_hostname_cn(cn->tag, text);
     if (!allowed) return std::unexpected(allowed.error());
     if (!*allowed) return std::string{};
-    if (cn->tag == 0x0c && !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(),
-        static_cast<int>(text.size()), nullptr, 0)) {
+    if (cn->tag == 0x0c && !valid_utf8(text)) {
         return win_error("MultiByteToWideChar(CN)");
     }
     if (cn->tag != 0x1e) return std::string(text);
@@ -106,6 +111,46 @@ result<distinguished_name> decode_name(byte_view input)
         }
     }
     return certificate_impl::make_name(input, std::move(rdns));
+}
+
+// CertCompareCertificateName compares encoded bytes. Compare Crypt32-decoded
+// attributes instead, preserving RDN order but not order within an RDN set.
+static auto canonical_rdn(const relative_distinguished_name& rdn)
+{
+    std::vector<std::tuple<std::string_view, bool, std::string>> fields;
+    for (const auto& attr : rdn) {
+        auto tag = der::octet(attr.encoded_value.front());
+        if (!attr.text || (tag != 0x0c && tag != 0x13 && tag != 0x14 && tag != 0x16 &&
+            tag != 0x1a && tag != 0x1c && tag != 0x1e)) {
+            fields.emplace_back(attr.oid, false, std::string(reinterpret_cast<const char*>(attr.encoded_value.data()),
+                attr.encoded_value.size()));
+            continue;
+        }
+        std::string value;
+        bool space = false;
+        for (char c : *attr.text) {
+            if (c == ' ' || (c >= '\t' && c <= '\r')) {
+                space = !value.empty();
+                continue;
+            }
+            if (space) value.push_back(' ');
+            space = false;
+            value.push_back(c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c);
+        }
+        fields.emplace_back(attr.oid, true, std::move(value));
+    }
+    std::ranges::sort(fields);
+    return fields;
+}
+
+result<bool> same_name(byte_view encoded, byte_view candidate)
+{
+    if (std::ranges::equal(encoded, candidate)) return true;
+    auto left = decode_name(encoded);
+    if (!left) return std::unexpected(left.error());
+    auto right = decode_name(candidate);
+    if (!right) return std::unexpected(right.error());
+    return std::ranges::equal(left->rdns(), right->rdns(), std::ranges::equal_to{}, canonical_rdn, canonical_rdn);
 }
 
 }

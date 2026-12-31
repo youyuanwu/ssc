@@ -15,23 +15,26 @@
       "name": "windows-dev",
       "inherits": "dev",
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" },
-      "cacheVariables": { "SSC_ENABLE_OPENSSL": "ON", "SSC_ENABLE_CNG": "ON" }
+      "cacheVariables": {
+        "SSC_ENABLE_OPENSSL": "ON", "SSC_ENABLE_CNG": "ON",
+        "SSC_ENABLE_TLS_OPENSSL": "ON", "SSC_ENABLE_TLS_SCHANNEL": "ON"
+      }
     },
     {
       "name": "windows-cng",
       "inherits": "windows-dev",
-      "cacheVariables": { "SSC_ENABLE_OPENSSL": "OFF" }
+      "cacheVariables": { "SSC_ENABLE_OPENSSL": "OFF", "SSC_ENABLE_TLS_OPENSSL": "OFF" }
     },
     {
       "name": "windows-openssl",
       "inherits": "windows-dev",
-      "cacheVariables": { "SSC_ENABLE_CNG": "OFF" }
+      "cacheVariables": { "SSC_ENABLE_CNG": "OFF", "SSC_ENABLE_TLS_SCHANNEL": "OFF" }
     },
     {
       "name": "linux-dev",
       "inherits": "dev",
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" },
-      "cacheVariables": { "CMAKE_CXX_COMPILER": "clang++", "CMAKE_CXX_FLAGS": "-stdlib=libc++" }
+      "cacheVariables": { "CMAKE_CXX_COMPILER": "clang++", "CMAKE_CXX_FLAGS": "-stdlib=libc++", "SSC_ENABLE_TLS_OPENSSL": "ON" }
     }
   ]
 }

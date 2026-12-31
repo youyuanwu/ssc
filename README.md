@@ -9,10 +9,15 @@ headers. Available components:
 | `ssc.crypto` | `<ssc/crypto.hpp>` | Provider selection, one-shot and incremental SHA-256/384/512, HMAC-SHA256/512, ephemeral RSA and EC keys, named Windows keys, encrypted and plain PKCS#8, signatures, public key inspection, SPKI export and fingerprints |
 | `ssc.x509` | `<ssc/x509.hpp>` | Self-signed certificates, public DER/PEM certificates, private key association, names, validity, serials, version, signature OID, SHA-2 fingerprints, legacy SHA-1 lookup, raw and typed extensions, PEM and PKCS#7 collections, single-identity PFX, memory, directory and Windows system stores, typed searches |
 | `ssc.cms` | `<ssc/cms.hpp>` | Multi-recipient RSA-OAEP SHA-256/AES-256-CBC EnvelopedData and single-signer attached or detached SignedData |
+| `ssc.tls` | `<ssc/tls.hpp>` | Offline TLS certificate contexts with a retained local identity and ordered public issuers |
+| `ssc.tls.openssl` | `<ssc/tls/openssl.hpp>` | Optional client and server `SSL_CTX` bindings on Linux and Windows |
+| `ssc.tls.schannel` | `<ssc/tls/schannel.hpp>` | Optional Windows SSPI credentials and post-handshake peer verification |
 
 [Offline chain validation](docs/design/validation.md) supports system trust,
 custom roots and application policies. [Hostname matching](docs/design/identity.md#names)
-is a separate certificate operation. Revocation checking is planned.
+is a separate certificate operation. SSC can [build and sign](#sign-a-certificate-revocation-list),
+[inspect and verify CRLs](#inspect-a-certificate-revocation-list)
+or use them for [offline revocation checks](docs/design/revocation.md).
 See [intentional differences from .NET and OpenSF](docs/design/api-parity.md#intentional-differences)
 for certificate identity, lookup, store mutation and signing semantics.
 
@@ -103,7 +108,102 @@ contains public certificates in leaf-first order, including on rejected paths.
 trusts nothing in custom mode. Supplying custom roots in system mode is an
 error. `application_policy` is empty by default. Use `client_auth` instead
 for client certificates, or supply numeric OIDs. All requested purposes
-must be allowed by the chain. This does not verify a hostname or revocation.
+must be allowed by the chain. Check the hostname separately.
+
+Revocation defaults to `no_check`. To check the leaf and intermediate in
+the example, set these before building the chain:
+
+```cpp
+policy.revocation_mode = x509::revocation_mode::offline;
+policy.revocation_flag = x509::revocation_flag::exclude_root; // default scope
+policy.crls = {issuer_crl, root_crl};
+```
+
+Only supplied CRLs are used. There are no downloads or cache lookups for
+revocation. Inspect `elements[i].revocation` for the outcome at each depth.
+Missing or unusable evidence for a required issued certificate prevents trust.
+See [scope and trusted-root behavior](docs/design/revocation.md#offline-evaluation).
+
+To inspect advertised locations without retrieving anything, use
+`cert.get_extension<x509::authority_information_access>()` and
+`cert.get_extension<x509::crl_distribution_points>()`. See
+[reading and issuing discovery extensions](docs/design/extensions.md#discovery-extensions).
+
+## Prepare a local TLS certificate context
+
+Link `ssc::tls_modules` for `import ssc.tls;` or `ssc::tls` for the header.
+Neither requires CMS or a TLS protocol library.
+
+```cpp
+import ssc.tls;
+
+ssc::result<ssc::tls::certificate_context> prepare(
+    const ssc::x509::certificate& identity,
+    const ssc::x509::certificate_collection& candidates)
+{
+    return ssc::tls::certificate_context::create(identity, candidates);
+}
+```
+
+The context retains `target_certificate()` with its private key and exposes
+`intermediate_certificates()` as a borrowed, issuer-first span. Supply issuer
+candidates in any order. CNG retains the root; OpenSSL omits it on complete
+paths, including on Windows. Both keep the last issuer of a partial path.
+Like .NET's `SslStreamCertificateContext`, this prepares a local identity,
+**not a trust verdict**. An expired or untrusted identity can still produce
+a context. See [offline construction and custom trust](docs/design/tls.md).
+Handshakes remain the transport's responsibility.
+
+## Bind an identity to OpenSSL
+
+Build with `SSC_ENABLE_OPENSSL=ON` and `SSC_ENABLE_TLS_OPENSSL=ON`. The
+OpenSSL development presets enable both. For an installed package:
+
+```cmake
+find_package(ssc CONFIG REQUIRED COMPONENTS modules tls_openssl)
+target_link_libraries(app PRIVATE ssc::tls_openssl_modules)
+```
+
+For headers, omit `modules` and link `ssc::tls_openssl`. Include
+`<openssl/ssl.h>` for native calls. With a prepared OpenSSL certificate context:
+
+```cpp
+auto binding = ssc::tls::openssl::binding::prepare(context, ssc::tls::role::client);
+if (!binding) return 1;
+std::unique_ptr<SSL, decltype(&SSL_free)> connection(SSL_new(binding->native_handle()), SSL_free);
+if (!connection || X509_VERIFY_PARAM_set1_host(SSL_get0_param(connection.get()), "service.test", 0) != 1)
+    return 2;
+```
+
+Keep the binding alive while using its connections. Clients require a trusted
+server certificate. Missing issuers can come from the trust snapshot or
+system sources without becoming anchors. Any EKU permits either TLS role,
+subject to the other certificate checks. **Set the expected DNS name or IP on each connection**
+before the handshake. Servers do not request client certificates by default.
+See [peer verification and native handle ownership](docs/design/native-interop.md).
+
+## Bind credentials to Windows Schannel
+
+Enable `SSC_ENABLE_CNG=ON` and `SSC_ENABLE_TLS_SCHANNEL=ON`. Request the
+installed `tls_schannel` component and link `ssc::tls_schannel` for headers,
+or request `modules tls_schannel` and link `ssc::tls_schannel_modules`.
+
+```cpp
+import ssc.tls.schannel;
+
+auto server = ssc::tls::schannel::binding::prepare(context, ssc::tls::role::server);
+auto client = ssc::tls::schannel::binding::prepare_client(); // no client certificate
+```
+
+Check preparation results before borrowing `native_handle()` for SSPI.
+Local identities require a named Software KSP key. SSC never installs
+intermediates; selected intermediates must already be available to Windows.
+**SSPI negotiation is not peer verification.** Before exchanging application
+data, check `auto verified = client->verify_peer(connection, "service.test");`
+and reject on `!verified || !*verified`. For mutual TLS, also request and
+[verify the client certificate](docs/design/native-interop.md#schannel-windows).
+The opt-in [Windows handshake checker](tests/dotnet/README.md#windows-tls-handshakes)
+compares both TLS directions with .NET `SslStream` using disposable CurrentUser keys.
 
 ## Match a hostname
 
@@ -122,6 +222,54 @@ defaults both switches to `true`. The example allows single-label DNS
 wildcards but requires a subject alternative name (SAN). Without that last
 `false`, a missing SAN of the requested type permits a literal common-name
 match, including for IP addresses. See [matching rules](docs/design/identity.md#names).
+
+## Inspect a certificate revocation list
+
+```cpp
+import std;
+import ssc.x509;
+
+ssc::result<bool> check_crl_signature(const ssc::provider_context& ctx,
+    const std::filesystem::path& path, const ssc::x509::certificate& issuer)
+{
+    auto list = ssc::x509::certificate_revocation_list::load_file(ctx, path);
+    if (!list) return std::unexpected(list.error());
+    return list->verify_signature(issuer);
+}
+```
+
+Load one full, direct CRL from DER or `X509 CRL` PEM. `entries()` exposes
+the serial bytes, UTC revocation time and optional reason for each entry.
+Pass the exact bytes from `certificate::serial_number_bytes()` to `find`.
+A valid signature alone does not establish trust, freshness or coverage.
+A missing serial is **not** proof that the certificate is good. See
+[CRL inspection and limits](docs/design/revocation.md#crl-objects-and-verification).
+
+## Sign a certificate revocation list
+
+```cpp
+#include <chrono>
+#include <expected>
+import ssc.x509;
+
+namespace x509 = ssc::x509;
+
+ssc::result<x509::certificate_revocation_list> revoke(
+    const x509::certificate& ca, const x509::certificate& leaf,
+    std::chrono::sys_seconds now, ssc::crypto::signature_scheme scheme)
+{
+    x509::certificate_revocation_list_builder builder;
+    auto added = builder.add_entry(leaf, now, x509::revocation_reason::key_compromise);
+    if (!added) return std::unexpected(added.error());
+    return builder.build(ca, 1, now + std::chrono::hours{24}, scheme, now);
+}
+```
+
+This example creates the first full list for a CA. For subsequent lists,
+retain all applicable entries and increment the number. The CA must have
+an associated private key. `build` returns a signed snapshot; later edits
+do not change it. Use `export_der()` or `export_pem()` for publication.
+See [builder validation and limits](docs/design/revocation.md#building-and-signing).
 
 ## Inspect a certificate's public key
 
@@ -550,7 +698,8 @@ With tests enabled and the .NET 11 SDK installed, run the optional
 cmake --build build\windows-dev --target ssc_dotnet_check --parallel 2
 ```
 
-It compares public fixtures and custom-root chains and exchanges PFX identities, CMS envelopes and signatures with each enabled
+It compares public fixtures, custom-root chains and TLS certificate contexts
+and exchanges PFX identities, CMS envelopes and signatures with each enabled
 provider. The [checker README](tests/dotnet/README.md) explains the runner,
 native probe and exchange protocol. Rerun individual suites
 with `--suite`, for example:
@@ -564,7 +713,7 @@ nor the checker is needed to build, install or consume SSC.
 
 ## Building the implementation
 
-SSC always builds with C++23 modules. Core, crypto, X.509 and CMS import `std`
+SSC always builds with C++23 modules. Core, crypto, X.509, CMS and TLS import `std`
 and their public APIs internally. [Internal modules](docs/design/modules.md#private-implementation-units)
 own the shared key types, PEM and DER codecs, file access and provider
 contracts. Private `ssc.native.windows` and `ssc.native.openssl` modules

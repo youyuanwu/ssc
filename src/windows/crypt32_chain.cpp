@@ -1,6 +1,7 @@
 module ssc.x509.backend;
 import std;
 import ssc.native.windows;
+import ssc.x509.name_match;
 import :windows_names;
 import :windows_certificate;
 
@@ -30,12 +31,14 @@ static chain_status_flags chain_status(DWORD errors)
     using enum chain_status_flags;
     constexpr auto known = std::to_underlying(not_time_valid | revoked | not_signature_valid | not_valid_for_usage |
         untrusted_root | invalid_extension | invalid_policy_constraints | invalid_basic_constraints | partial_chain |
-        has_weak_signature | explicit_distrust | has_not_supported_critical_extension);
+        has_weak_signature | explicit_distrust | has_not_supported_critical_extension |
+        revocation_status_unknown | offline_revocation);
     auto flags = static_cast<chain_status_flags>(errors & known);
     return (errors & ~known) ? flags | other : flags;
 }
 
-result<chain_result> windows_chain(const certificate& leaf, const chain_policy& policy, std::chrono::sys_seconds time)
+static result<chain_result> build_chain(const certificate& leaf, const chain_policy& policy,
+    std::chrono::sys_seconds time, wchar_t* server_name)
 {
     auto extra = chain_store(policy.extra_store);
     if (!extra) return std::unexpected(extra.error());
@@ -88,6 +91,17 @@ result<chain_result> windows_chain(const certificate& leaf, const chain_policy& 
     if (!CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_BASE, path.get(), &base, &verdict)) {
         return win_error("CertVerifyCertificateChainPolicy", errc::provider_failure);
     }
+    if (server_name && !verdict.dwError && !path->TrustStatus.dwErrorStatus) {
+        // SslStream checks the name on this same path, not with X509Certificate2.MatchesHostname.
+        SSL_EXTRA_CERT_CHAIN_POLICY_PARA ssl{};
+        ssl.cbSize = sizeof(ssl);
+        ssl.dwAuthType = AUTHTYPE_SERVER;
+        ssl.pwszServerName = server_name;
+        base.pvExtraPolicyPara = &ssl;
+        if (!CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_SSL, path.get(), &base, &verdict)) {
+            return win_error("CertVerifyCertificateChainPolicy(SSL)", errc::provider_failure);
+        }
+    }
 
     chain_result result;
     result.native_status = path->TrustStatus.dwErrorStatus;
@@ -114,6 +128,30 @@ result<chain_result> windows_chain(const certificate& leaf, const chain_policy& 
         result.elements.push_back({std::move(*copy), chain_status(errors), errors});
     }
     return result;
+}
+
+result<chain_result> windows_chain(const certificate& leaf, const chain_policy& policy, std::chrono::sys_seconds time)
+{
+    return build_chain(leaf, policy, time, nullptr);
+}
+
+result<bool> windows_verify_server(const certificate& leaf, const chain_policy& policy, std::string_view host)
+{
+    const auto invalid = std::unexpected(error{errc::invalid_argument, "TLS expected host"});
+    if (host.size() > 254 || host.contains('\0')) return invalid;
+    while (host.ends_with('.')) host.remove_suffix(1);
+    if (host.contains(':')) {
+        std::array<std::byte, 16> address;
+        if (!parse_ipv6(std::string(host).c_str(), address)) return invalid;
+    } else if (!valid_dns(host, dns_usage::hostname)) {
+        return invalid;
+    }
+    std::wstring name(host.begin(), host.end());
+    auto now = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
+    auto path = build_chain(leaf, policy, now, name.data());
+    return backend::finish_chain(std::move(path), policy, now).transform([](const chain_result& result) {
+        return result.trusted;
+    });
 }
 
 }

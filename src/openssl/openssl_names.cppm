@@ -13,12 +13,22 @@ std::unexpected<error> failure(std::string_view operation,
     return std::unexpected(error{code, operation, error_source::openssl, ERR_peek_last_error()});
 }
 
+result<std::chrono::sys_seconds> read_time(const ASN1_TIME* time)
+{
+    using namespace std::chrono;
+    std::tm t{};
+    if (!time || ASN1_TIME_to_tm(time, &t) != 1) return failure("ASN1_TIME_to_tm");
+    // Widen before adding sub-day components: minutes can have a 32-bit representation.
+    sys_seconds date = sys_days(year{t.tm_year + 1900} / (t.tm_mon + 1) / t.tm_mday);
+    return date + hours(t.tm_hour) + minutes(t.tm_min) + seconds(t.tm_sec);
+}
+
 template<auto Encode, class T>
-result<bytes> encode_der(const T* value)
+result<bytes> encode_der(const T* value, std::size_t limit = certificate_limits{}.max_der_bytes)
 {
     int size = Encode(value, nullptr);
     if (size <= 0) return failure("OpenSSL certificate encoding", errc::provider_failure);
-    if (static_cast<std::size_t>(size) > certificate_limits{}.max_der_bytes) {
+    if (static_cast<std::size_t>(size) > limit) {
         return std::unexpected(error{errc::limit_exceeded, "OpenSSL certificate encoding"});
     }
     bytes output(size);

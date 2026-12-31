@@ -99,6 +99,49 @@ static result<void> check_application_policy(chain_result& path, std::span<const
     return {};
 }
 
+static result<bool> add_root(X509_STORE* roots, X509* cert)
+{
+    auto subject = openssl::name_der(X509_get_subject_name(cert));
+    if (!subject) return std::unexpected(subject.error());
+    auto issuer = openssl::name_der(X509_get_issuer_name(cert));
+    if (!issuer) return std::unexpected(issuer.error());
+    if (!std::ranges::equal(*subject, *issuer)) return false;
+    if (X509_STORE_add_cert(roots, cert) != 1) return openssl::failure("X509_STORE_add_cert", errc::provider_failure);
+    return true;
+}
+
+result<void> openssl_load_peer_trust(X509_STORE* roots, X509_stack* issuers,
+    const std::optional<certificate_collection>& trust)
+{
+    auto add = [&](X509* cert) -> result<void> {
+        auto added = add_root(roots, cert);
+        if (!added) return std::unexpected(added.error());
+        if (*added) return {};
+        // The TLS context outlives the temporary system collection. Keep
+        // non-roots off the trusted store even if a connection enables partial chains.
+        if (X509_up_ref(cert) != 1) return openssl::failure("X509_up_ref", errc::provider_failure);
+        if (sk_X509_push(issuers, cert) <= 0) {
+            X509_free(cert);
+            return openssl::failure("sk_X509_push", errc::provider_failure);
+        }
+        return {};
+    };
+    if (trust) {
+        for (const auto& cert : *trust) {
+            auto native = openssl_handle(cert);
+            if (!native) return std::unexpected(error{errc::provider_mismatch, "OpenSSL trust certificate"});
+            if (auto status = add(native); !status) return status;
+        }
+    } else {
+        auto system = openssl::system_certificates();
+        if (!system) return std::unexpected(system.error());
+        for (const auto& cert : *system) {
+            if (auto status = add(cert.get()); !status) return status;
+        }
+    }
+    return {};
+}
+
 result<chain_result> openssl_chain(const certificate& leaf, const chain_policy& policy, std::chrono::sys_seconds time)
 {
     using openssl::failure;
@@ -118,14 +161,9 @@ result<chain_result> openssl_chain(const certificate& leaf, const chain_policy& 
         // OpenSSL stops searching the untrusted stack at the first trusted
         // issuer. Keep non-self-issued CAs on that stack in both modes.
         if (trust_candidate) {
-            auto subject = openssl::name_der(X509_get_subject_name(cert));
-            if (!subject) return std::unexpected(subject.error());
-            auto issuer = openssl::name_der(X509_get_issuer_name(cert));
-            if (!issuer) return std::unexpected(issuer.error());
-            if (std::ranges::equal(*subject, *issuer)) {
-                if (X509_STORE_add_cert(roots.get(), cert) != 1) return failure("X509_STORE_add_cert", errc::provider_failure);
-                return {};
-            }
+            auto added = add_root(roots.get(), cert);
+            if (!added) return std::unexpected(added.error());
+            if (*added) return {};
         }
         if (sk_X509_push(extra.get(), cert) <= 0) return failure("sk_X509_push", errc::provider_failure);
         return {};

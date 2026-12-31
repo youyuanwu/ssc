@@ -109,6 +109,19 @@ result<certificate_request> certificate_request::create(const distinguished_name
     return certificate_request(bytes(der.begin(), der.end()), std::move(*key), scheme);
 }
 
+static result<void> check_locations(const auto& locations)
+{
+    if (locations.empty()) return bad_request("empty discovery extension");
+    if (locations.size() > 256) return std::unexpected(error{errc::limit_exceeded, "discovery URI count"});
+    std::size_t remaining = certificate_limits{}.max_der_bytes;
+    for (std::string_view text : locations) {
+        if (text.size() > remaining) return std::unexpected(error{errc::limit_exceeded, "discovery URI bytes"});
+        remaining -= text.size();
+        if (!std::ranges::all_of(text, [](unsigned char c) { return c < 128; })) return bad_request("discovery IA5String");
+    }
+    return {};
+}
+
 result<void> certificate_request::add_extension(request_extension value, bool critical)
 {
     if (!signer_) return std::unexpected(error{errc::invalid_state, "certificate_request::add_extension"});
@@ -149,9 +162,18 @@ result<void> certificate_request::add_extension(request_extension value, bool cr
             !std::ranges::all_of(san->ip_addresses, [](const bytes& ip) { return ip.size() == 4 || ip.size() == 16; })) {
             return bad_request("subject alternative name");
         }
-    } else {
-        auto size = std::get<subject_key_identifier>(value).key_identifier.size();
+    } else if (auto ski = std::get_if<subject_key_identifier>(&value)) {
+        auto size = ski->key_identifier.size();
         if (!size || size > 64) return bad_request("subject key identifier");
+    } else if (auto aia = std::get_if<authority_information_access>(&value)) {
+        if (auto status = check_locations(aia->uri_entries() | std::views::values); !status) return status;
+        for (const auto& [method, uri] : aia->uri_entries()) {
+            if (method != aia->ocsp && method != aia->ca_issuers) {
+                return std::unexpected(error{errc::not_supported, "AIA access method"});
+            }
+        }
+    } else if (auto cdp = std::get_if<crl_distribution_points>(&value)) {
+        if (auto status = check_locations(cdp->uris); !status) return status;
     }
     extensions_.emplace_back(std::move(value), critical);
     return {};

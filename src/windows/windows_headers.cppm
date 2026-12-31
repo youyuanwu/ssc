@@ -4,6 +4,7 @@ module;
 #define NOMINMAX
 #define WIN32_NO_STATUS
 #define CMSG_ENVELOPED_ENCODE_INFO_HAS_CMS_FIELDS
+#define CRYPT_OID_INFO_HAS_EXTRA_FIELDS
 #include <windows.h>
 #include <ws2tcpip.h>
 #include <sddl.h>
@@ -13,6 +14,13 @@ module;
 #include <ntstatus.h>
 #include <ncrypt.h>
 #include <wincrypt.h>
+#ifdef SSC_ENABLE_TLS_SCHANNEL
+#define SECURITY_WIN32
+#define SCHANNEL_USE_BLACKLISTS
+#include <winternl.h>
+#include <security.h>
+#include <schannel.h>
+#endif
 
 #if NTDDI_VERSION < NTDDI_WINTHRESHOLD
 #error SSC CNG requires a Windows 10 or Windows Server 2016 target or newer
@@ -38,6 +46,10 @@ inline void* SecureZeroMemory(void* data, SIZE_T size) noexcept { return RtlSecu
 #ifdef SSC_ENABLE_CNG
 using ::BOOL, ::BYTE, ::FILETIME, ::LPCSTR, ::LPCWSTR, ::LPSTR, ::NTSTATUS, ::PBYTE;
 using ::SECURITY_STATUS, ::ULONGLONG;
+#ifdef SSC_ENABLE_TLS_SCHANNEL
+using ::CredHandle, ::CtxtHandle, ::SCH_CREDENTIALS, ::TimeStamp;
+using ::AcquireCredentialsHandleW, ::FreeCredentialsHandle, ::QueryContextAttributesW;
+#endif
 using ::MultiByteToWideChar, ::WideCharToMultiByte;
 
 using ::BCRYPT_ALG_HANDLE, ::BCRYPT_HASH_HANDLE, ::BCRYPT_KEY_HANDLE, ::BCRYPT_ECCKEY_BLOB, ::BCRYPT_RSAKEY_BLOB;
@@ -66,8 +78,11 @@ using ::CertAddCertificateContextToStore, ::CertAddCertificateLinkToStore, ::Cer
 using ::CertCloseStore, ::CertControlStore;
 using ::HCERTCHAINENGINE, ::CERT_CHAIN_ENGINE_CONFIG, ::CERT_CHAIN_PARA, ::CERT_CHAIN_CONTEXT, ::PCCERT_CHAIN_CONTEXT;
 using ::CERT_CHAIN_POLICY_PARA, ::CERT_CHAIN_POLICY_STATUS, ::CertVerifyCertificateChainPolicy;
+using ::SSL_EXTRA_CERT_CHAIN_POLICY_PARA;
 using ::CertCreateCertificateChainEngine, ::CertFreeCertificateChainEngine, ::CertGetCertificateChain, ::CertFreeCertificateChain;
 using ::CertCreateCertificateContext, ::CertDeleteCertificateFromStore, ::CertDuplicateCertificateContext;
+using ::CRL_CONTEXT, ::CRL_ENTRY, ::CRL_INFO, ::CertCreateCRLContext, ::CertFreeCRLContext, ::CryptVerifyCertificateSignatureEx;
+using ::CryptFindOIDInfo, ::CryptGetObjectUrl;
 using ::CertEnumCertificateContextProperties, ::CertEnumCertificatesInStore, ::CertFindCertificateInStore;
 using ::CertFindExtension, ::CertFreeCertificateContext, ::CertGetCertificateContextProperty, ::CertGetNameStringW;
 using ::CertGetPublicKeyLength, ::CertOpenStore, ::CertSaveStore, ::CertSetCertificateContextProperty;
@@ -94,6 +109,22 @@ inline constexpr auto max_path = MAX_PATH;
 inline constexpr auto file_persistent_acls = FILE_PERSISTENT_ACLS;
 inline const auto invalid_handle_value = INVALID_HANDLE_VALUE;
 
+#ifdef SSC_ENABLE_TLS_SCHANNEL
+inline constexpr auto unisp_name_w = UNISP_NAME_W;
+inline constexpr auto sch_credentials_version = SCH_CREDENTIALS_VERSION;
+inline constexpr auto sch_cred_cache_only_url_retrieval_on_create = SCH_CRED_CACHE_ONLY_URL_RETRIEVAL_ON_CREATE;
+inline constexpr auto sch_cred_cache_only_url_retrieval = SCH_CRED_CACHE_ONLY_URL_RETRIEVAL;
+inline constexpr auto sch_cred_manual_cred_validation = SCH_CRED_MANUAL_CRED_VALIDATION;
+inline constexpr auto sch_cred_no_default_creds = SCH_CRED_NO_DEFAULT_CREDS;
+inline constexpr auto sch_cred_no_system_mapper = SCH_CRED_NO_SYSTEM_MAPPER;
+inline constexpr auto sch_send_aux_record = SCH_SEND_AUX_RECORD;
+inline constexpr auto sch_use_strong_crypto = SCH_USE_STRONG_CRYPTO;
+inline constexpr auto secpkg_cred_inbound = SECPKG_CRED_INBOUND;
+inline constexpr auto secpkg_cred_outbound = SECPKG_CRED_OUTBOUND;
+inline constexpr auto secpkg_attr_remote_cert_context = SECPKG_ATTR_REMOTE_CERT_CONTEXT;
+inline constexpr auto sec_e_no_credentials = SEC_E_NO_CREDENTIALS;
+#endif
+
 #ifdef SSC_ENABLE_CNG
 inline constexpr auto cp_utf8 = CP_UTF8;
 inline constexpr auto cert_chain_disable_aia = CERT_CHAIN_DISABLE_AIA;
@@ -101,6 +132,8 @@ inline constexpr auto cert_chain_disable_auth_root_auto_update = CERT_CHAIN_DISA
 inline constexpr auto cert_chain_cache_only_url_retrieval = CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL;
 inline constexpr auto usage_match_type_and = USAGE_MATCH_TYPE_AND;
 inline const auto cert_chain_policy_base = CERT_CHAIN_POLICY_BASE;
+inline const auto cert_chain_policy_ssl = CERT_CHAIN_POLICY_SSL;
+inline constexpr auto authtype_server = AUTHTYPE_SERVER;
 inline constexpr auto mb_err_invalid_chars = MB_ERR_INVALID_CHARS;
 inline constexpr auto wc_err_invalid_chars = WC_ERR_INVALID_CHARS;
 inline constexpr auto error_success = ERROR_SUCCESS;
@@ -178,6 +211,9 @@ inline constexpr auto ncrypt_pad_pkcs1_flag = NCRYPT_PAD_PKCS1_FLAG;
 inline constexpr auto ncrypt_pad_pss_flag = NCRYPT_PAD_PSS_FLAG;
 inline constexpr auto ncrypt_silent_flag = NCRYPT_SILENT_FLAG;
 inline constexpr auto nte_bad_data = NTE_BAD_DATA;
+inline constexpr auto nte_bad_signature = NTE_BAD_SIGNATURE;
+inline constexpr auto crypt_verify_cert_sign_subject_crl = CRYPT_VERIFY_CERT_SIGN_SUBJECT_CRL;
+inline constexpr auto crypt_verify_cert_sign_issuer_pubkey = CRYPT_VERIFY_CERT_SIGN_ISSUER_PUBKEY;
 inline constexpr auto nte_bad_keyset = NTE_BAD_KEYSET;
 inline constexpr auto nte_bad_len = NTE_BAD_LEN;
 inline constexpr auto nte_invalid_parameter = NTE_INVALID_PARAMETER;
@@ -194,7 +230,14 @@ inline constexpr auto crypt_encode_alloc_flag = CRYPT_ENCODE_ALLOC_FLAG;
 inline constexpr auto crypt_encode_no_signature_byte_reversal_flag = CRYPT_ENCODE_NO_SIGNATURE_BYTE_REVERSAL_FLAG;
 inline constexpr auto crypt_e_exists = CRYPT_E_EXISTS;
 inline constexpr auto crypt_e_not_found = CRYPT_E_NOT_FOUND;
+inline constexpr auto crypt_get_url_from_extension = CRYPT_GET_URL_FROM_EXTENSION;
+inline const auto url_oid_certificate_ocsp_and_crl_dist_point = URL_OID_CERTIFICATE_OCSP_AND_CRL_DIST_POINT;
 inline constexpr auto crypt_oid_info_pubkey_sign_key_flag = CRYPT_OID_INFO_PUBKEY_SIGN_KEY_FLAG;
+inline constexpr auto crypt_oid_info_oid_key = CRYPT_OID_INFO_OID_KEY;
+inline constexpr auto crypt_sign_alg_oid_group_id = CRYPT_SIGN_ALG_OID_GROUP_ID;
+inline constexpr auto crypt_oid_disable_search_ds_flag = CRYPT_OID_DISABLE_SEARCH_DS_FLAG;
+inline constexpr auto crypt_oid_info_ecc_parameters_algorithm = CRYPT_OID_INFO_ECC_PARAMETERS_ALGORITHM;
+inline constexpr auto error_invalid_data = ERROR_INVALID_DATA;
 inline constexpr auto crypt_string_base64 = CRYPT_STRING_BASE64;
 inline constexpr auto crypt_string_nocr = CRYPT_STRING_NOCR;
 inline constexpr auto crypt_string_strict = CRYPT_STRING_STRICT;
@@ -215,6 +258,8 @@ inline const auto x509_authority_key_id2 = X509_AUTHORITY_KEY_ID2;
 inline const auto x509_basic_constraints2 = X509_BASIC_CONSTRAINTS2;
 inline const auto x509_cert = X509_CERT;
 inline const auto x509_cert_to_be_signed = X509_CERT_TO_BE_SIGNED;
+inline const auto x509_cert_crl_to_be_signed = X509_CERT_CRL_TO_BE_SIGNED;
+inline const auto x509_enumerated = X509_ENUMERATED;
 inline const auto x509_ecc_private_key = X509_ECC_PRIVATE_KEY;
 inline const auto x509_ecc_signature = X509_ECC_SIGNATURE;
 inline const auto x509_enhanced_key_usage = X509_ENHANCED_KEY_USAGE;
@@ -228,6 +273,9 @@ inline const auto x509_sequence_of_any = X509_SEQUENCE_OF_ANY;
 inline const auto x509_unicode_name = X509_UNICODE_NAME;
 
 inline constexpr char oid_country_name[] = szOID_COUNTRY_NAME;
+inline constexpr char oid_crl_number[] = szOID_CRL_NUMBER;
+inline constexpr char oid_crl_reason_code[] = szOID_CRL_REASON_CODE;
+inline constexpr char oid_authority_key_identifier2[] = szOID_AUTHORITY_KEY_IDENTIFIER2;
 inline constexpr char oid_ecc_curve_p256[] = szOID_ECC_CURVE_P256;
 inline constexpr char oid_ecc_public_key[] = szOID_ECC_PUBLIC_KEY;
 inline constexpr char oid_ecdsa_sha256[] = szOID_ECDSA_SHA256;
@@ -277,6 +325,7 @@ inline constexpr auto cert_system_store_current_user = CERT_SYSTEM_STORE_CURRENT
 inline constexpr auto cert_system_store_local_machine = CERT_SYSTEM_STORE_LOCAL_MACHINE;
 inline constexpr auto cert_v1 = CERT_V1;
 inline constexpr auto cert_v3 = CERT_V3;
+inline constexpr auto crl_v2 = CRL_V2;
 
 inline constexpr auto cert_id_issuer_serial_number = CERT_ID_ISSUER_SERIAL_NUMBER;
 inline constexpr auto cert_id_key_identifier = CERT_ID_KEY_IDENTIFIER;
