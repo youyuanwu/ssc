@@ -8,7 +8,8 @@ needs to load the other's libraries.
 For public certificates the runner compares individual fields. For randomized
 outputs such as signatures and PFX files, each side reads what the other
 produced and checks the result, not whether the encoded bytes are identical.
-Only the chain suite evaluates trust, using its own disposable roots.
+The chain suite uses disposable roots. The opt-in Windows store check
+also compares trust in an existing root without installing certificates.
 
 ## Run the checks
 
@@ -42,15 +43,22 @@ Supply only public certificates, one per file.
 | Suite | What it checks | Implementations |
 | --- | --- | --- |
 | `certificates` | Metadata, extensions, searches, collections, PEM and PKCS#7 | [C#](Certificates.cs) / [C++](Certificates.cpp) |
-| `chains` | Offline custom trust, mixed issuer stores, rotation, verification time, path order and rejection statuses | [C#](Chains.cs) / [C++](Chains.cpp) |
+| `chains` | Offline system and custom trust, mixed issuer stores, rotation, verification time, path order and rejection statuses | [C#](Chains.cs) / [C++](Chains.cpp) |
 | `enveloped` | CMS encryption and decryption with two RSA recipients | [C#](Enveloped.cs) / [C++](Enveloped.cpp) |
 | `signatures` | Key interchange, raw signatures and self-signed certificates | [C#](Signatures.cs) / [C++](Signatures.cpp) |
 | `signed` | Attached and detached CMS signatures | [C#](Signed.cs) / [C++](Signed.cpp) |
 | `pkcs12` | PFX exchange, key association, PFX and encrypted PEM files, resource limits and rejection cases | [C#](Pkcs12.cs) / [C++](Pkcs12.cpp) |
 
+The chain suite sets `SSL_CERT_FILE` and `SSL_CERT_DIR` only for its native
+child, checking empty paths, mixed bundles, plain PEM files, hashed names
+and preservation of the caller's OpenSSL error queue.
+No machine or user trust settings are changed.
+
 The [Windows store check](Stores.cs) is separate. Its [native half](Stores.cpp)
 requires CNG. Both sides open existing `Root` and `CA` stores read-only for
-CurrentUser and LocalMachine. Store contents can change between reads, so
+CurrentUser and LocalMachine. The checker compares system trust and status
+flags for each current-user root and CA certificate, and verifies that empty
+custom trust rejects trusted system roots. Store contents can change between reads, so
 this is never part of the default run.
 
 ```powershell
@@ -161,8 +169,8 @@ replies on the probe's stdin only after seeing the expected request.
 | `end-fields` | End the variable-length certificate field list. |
 | `done` | All native checks for this provider passed. |
 
-For `chains`, each case sends `verification-time` as Unix seconds, then
-the `root` and `extra` lists and a `leaf` certificate. An empty field
+For `chains`, each case sends `verification-time` as Unix seconds, `trust-mode`
+(`System` or `CustomRootTrust`), the `root` and `extra` lists and a `leaf` certificate. An empty field
 ends each list; an empty `verification-time` ends the provider's cases.
 Only public DER certificates cross the pipe for this suite.
 

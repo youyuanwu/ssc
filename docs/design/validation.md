@@ -2,17 +2,43 @@
 
 [Design index](README.md) | [Interfaces](modules.md) | `import ssc.x509;` or `#include <ssc/x509.hpp>`
 
-`chain::build(leaf, policy)` evaluates a certificate against explicit roots.
+`chain::build(leaf, policy)` evaluates a certificate against system or custom roots.
 It returns `ssc::result<chain_result>`. A successful call means evaluation
 completed, **not** that the certificate is trusted.
 
-## Implemented: offline custom root trust
+## Implemented: offline system and custom root trust
 
-Construct `chain_policy` with the leaf's provider context (or use the default
-provider). Add trusted roots to `custom_trust_store` and untrusted issuer
-candidates to `extra_store`. Together they may contain up to 4,096 certificates
-and 64 MiB of DER. See the [example](../../README.md#validate-a-chain-against-custom-roots).
-An empty trust store trusts nothing. A non-self-issued intermediate in
+`chain::build(leaf)` uses `chain_trust_mode::system`, matching the
+[.NET default](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.x509certificates.x509chainpolicy.trustmode?view=net-11.0).
+The leaf's provider selects the trust source:
+
+- CNG uses Crypt32's current-user chain engine, including locally available
+  issuers and system roots. SSC disables AIA and automatic root updates.
+- OpenSSL uses its default CA bundle and directories. `SSL_CERT_FILE` and
+  `SSL_CERT_DIR` override them independently. Separate directories with `:`
+  on Linux or `;` on Windows. Empty settings disable the corresponding
+  sources. With no anchors, validation returns an untrusted path, not an
+  operational error. There is no fallback to Windows or .NET user stores.
+
+**Use only trusted CA directories.** Like [.NET on Unix](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslCachedSystemStoreProvider.cs#L202),
+SSC reads regular files nonrecursively, including ordinary filenames and
+hashed links. A file does not need a particular extension or an OpenSSL
+hash to supply a root. Unavailable files are skipped. SSC reads ordinary
+PEM certificates until the first decoding failure in each file, retaining
+the valid prefix. Non-self-issued certificates are untrusted intermediates.
+The system snapshot is separate from the policy collections and bounded
+to 4,096 files, 128 MiB input, 4,096 certificates and 64 MiB DER per build.
+
+In either mode, add untrusted issuer candidates to `extra_store`. Use the
+leaf's provider context to construct `chain_policy` for non-default providers.
+The two policy collections together may contain up to 4,096 certificates
+and 64 MiB of DER. See the [example](../../README.md#validate-a-chain).
+
+**Migration:** callers that populate `custom_trust_store` must now set
+`policy.trust_mode = chain_trust_mode::custom_root_trust`. Like .NET, SSC
+returns `invalid_argument` for a nonempty custom trust store in system mode.
+Custom mode replaces system trust, even when the custom store is empty.
+A non-self-issued intermediate in
 `custom_trust_store` is an issuer candidate, not a trust anchor. Like
 [.NET on Unix](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslX509ChainProcessor.cs#L159),
 SSC compares the encoded subject and issuer names and places non-matching
@@ -24,12 +50,12 @@ evaluation, or leave it unset for the current time. Years outside 1950-9999
 are invalid. A provider unable to represent a time (notably some Windows
 OpenSSL 3 builds) returns `not_supported`. At the exact `notAfter` second,
 OpenSSL 3 reports expiration while Crypt32 and OpenSSL 4 accept that second.
-SSC does not adjust the requested time. This profile corresponds to .NET `CustomRootTrust`, `NoCheck` and
+SSC does not adjust the requested time. Both modes correspond to .NET `NoCheck` and
 `DisableCertificateDownloads = true`. It does **not** check revocation,
 hostname or TLS application purpose.
 
-Crypt32 uses an exclusive root store, disables AIA and automatic root
-updates, and runs the base chain policy. Its exclusive engine cannot also
+In custom mode, Crypt32 uses an exclusive root store and runs the same
+offline base chain policy. Its exclusive engine cannot also
 restrict the intermediate store, so SSC stops at any unsupplied issuer and
 reports `partial_chain`. OpenSSL uses a fresh `X509_STORE` without default
 paths or partial-chain trust. Both require an exact DER match to a supplied
@@ -47,7 +73,9 @@ both the result and elements. `not_time_valid` covers early and expired
 certificates. An unsupported critical extension can also set `invalid_extension`
 on Crypt32. A CA missing `keyCertSign` can yield `invalid_basic_constraints`
 on OpenSSL and `not_valid_for_usage` on Crypt32, as in .NET.
-Unmapped errors set `other`, never success. `native_status`
+`revoked`, `explicit_distrust` and `has_weak_signature` preserve native
+findings even with network checks disabled. Absence of `revoked` does not
+prove revocation was checked. Unmapped errors set `other`, never success. `native_status`
 retains the Crypt32 error mask (or a standalone base policy error) or the
 OpenSSL verification code. Crypt32 can report multiple failures and may
 report `partial_chain` only on the path. OpenSSL normally reports its first

@@ -5,6 +5,7 @@ export namespace ssc::native::windows {
 
 inline constexpr auto BCRYPT_USE_SYSTEM_PREFERRED_RNG = values::bcrypt_use_system_preferred_rng;
 inline constexpr auto SDDL_REVISION_1 = values::sddl_revision_1;
+inline constexpr auto ERROR_ENVVAR_NOT_FOUND = values::error_envvar_not_found;
 inline constexpr auto GENERIC_WRITE = values::generic_write;
 inline constexpr auto DELETE = values::delete_access;
 inline constexpr auto CREATE_NEW = values::create_new;

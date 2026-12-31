@@ -2,6 +2,7 @@ module;
 #include <cerrno>
 #include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -14,6 +15,13 @@ namespace ssc::x509::detail {
 namespace fs = std::filesystem;
 
 const error_source file_error_source = error_source::posix;
+const fs::path::value_type path_list_separator = ':';
+
+result<fs::path::string_type> path_setting(const char* variable, const char* fallback)
+{
+    const char* value = secure_getenv(variable);
+    return std::string(value ? value : fallback);
+}
 
 std::error_code last_file_error() noexcept
 {

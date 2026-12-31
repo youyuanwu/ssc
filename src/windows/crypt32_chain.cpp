@@ -28,27 +28,36 @@ static chain_status_flags chain_status(DWORD errors)
 {
     // These portable flags use the corresponding .NET and CERT_TRUST_STATUS bits.
     using enum chain_status_flags;
-    constexpr auto known = std::to_underlying(not_time_valid | not_signature_valid | not_valid_for_usage |
-        untrusted_root | invalid_extension | invalid_basic_constraints | partial_chain | has_not_supported_critical_extension);
+    constexpr auto known = std::to_underlying(not_time_valid | revoked | not_signature_valid | not_valid_for_usage |
+        untrusted_root | invalid_extension | invalid_basic_constraints | partial_chain | has_weak_signature |
+        explicit_distrust | has_not_supported_critical_extension);
     auto flags = static_cast<chain_status_flags>(errors & known);
     return (errors & ~known) ? flags | other : flags;
 }
 
 result<chain_result> windows_chain(const certificate& leaf, const chain_policy& policy, std::chrono::sys_seconds time)
 {
-    auto roots = chain_store(policy.custom_trust_store);
-    if (!roots) return std::unexpected(roots.error());
     auto extra = chain_store(policy.extra_store);
     if (!extra) return std::unexpected(extra.error());
-    CERT_CHAIN_ENGINE_CONFIG config{};
-    config.cbSize = sizeof(config);
-    config.hExclusiveRoot = roots->get();
-    config.dwFlags = CERT_CHAIN_DISABLE_AIA | CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL;
-    HCERTCHAINENGINE raw_engine = nullptr;
-    if (!CertCreateCertificateChainEngine(&config, &raw_engine)) {
-        return win_error("CertCreateCertificateChainEngine", errc::provider_failure);
+    constexpr DWORD offline = CERT_CHAIN_DISABLE_AIA | CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL;
+    const bool custom = policy.trust_mode == chain_trust_mode::custom_root_trust;
+    store_handle roots;
+    // A null engine selects the current user's system chain engine.
+    std::unique_ptr<void, decltype(&CertFreeCertificateChainEngine)> engine(nullptr, CertFreeCertificateChainEngine);
+    if (custom) {
+        auto store = chain_store(policy.custom_trust_store);
+        if (!store) return std::unexpected(store.error());
+        roots = std::move(*store);
+        CERT_CHAIN_ENGINE_CONFIG config{};
+        config.cbSize = sizeof(config);
+        config.hExclusiveRoot = roots.get();
+        config.dwFlags = offline;
+        HCERTCHAINENGINE raw_engine = nullptr;
+        if (!CertCreateCertificateChainEngine(&config, &raw_engine)) {
+            return win_error("CertCreateCertificateChainEngine", errc::provider_failure);
+        }
+        engine.reset(raw_engine);
     }
-    std::unique_ptr<void, decltype(&CertFreeCertificateChainEngine)> engine(raw_engine, CertFreeCertificateChainEngine);
 
     // A system-store leaf must not bring its original store or context properties into the evaluation.
     auto source = windows_handle(leaf);
@@ -60,11 +69,11 @@ result<chain_result> windows_chain(const certificate& leaf, const chain_policy& 
     parameters.cbSize = sizeof(parameters);
     PCCERT_CHAIN_CONTEXT raw_chain = nullptr;
     if (!CertGetCertificateChain(engine.get(), target.get(), &at, extra->get(), &parameters,
-        config.dwFlags | CERT_CHAIN_DISABLE_AUTH_ROOT_AUTO_UPDATE, nullptr, &raw_chain)) {
+        offline | CERT_CHAIN_DISABLE_AUTH_ROOT_AUTO_UPDATE, nullptr, &raw_chain)) {
         return win_error("CertGetCertificateChain", errc::provider_failure);
     }
     std::unique_ptr<const CERT_CHAIN_CONTEXT, decltype(&CertFreeCertificateChain)> path(raw_chain, CertFreeCertificateChain);
-    if (path->cChain != 1 || !path->rgpChain[0]->cElement) {
+    if (!path->cChain || (custom && path->cChain != 1) || !path->rgpChain[0]->cElement) {
         return std::unexpected(error{errc::provider_failure, "Crypt32 simple chain", error_source::crypt32});
     }
     CERT_CHAIN_POLICY_PARA base{};
@@ -87,9 +96,9 @@ result<chain_result> windows_chain(const certificate& leaf, const chain_policy& 
         const auto& entry = *simple.rgpElement[i];
         const auto& cert = *entry.pCertContext;
         auto der = std::as_bytes(std::span(cert.pbCertEncoded, cert.cbCertEncoded));
-        // Exclusive roots cannot be combined with hRestrictedOther. Never accept a cached issuer.
+        // Exclusive roots cannot be combined with hRestrictedOther. Reject unsupplied issuers in custom mode.
         auto matches = [&](const certificate& input) { return std::ranges::equal(input.raw_data(), der); };
-        if (i && !std::ranges::any_of(policy.extra_store, matches) &&
+        if (custom && i && !std::ranges::any_of(policy.extra_store, matches) &&
             !std::ranges::any_of(policy.custom_trust_store, matches)) {
             result.status = result.status | chain_status_flags::partial_chain;
             break;

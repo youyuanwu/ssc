@@ -1,3 +1,8 @@
+module;
+#ifdef TEST_OPENSSL
+#include <openssl/err.h>
+#endif
+
 module ssc.tests.dotnet;
 import std;
 import ssc.cms;
@@ -23,10 +28,24 @@ void check_chains(const provider_context& ctx)
         if (ec != std::errc{} || end != time.data() + time.size()) throw std::runtime_error("Invalid chain time");
         chain_policy policy(ctx);
         policy.verification_time = sys_seconds{seconds{timestamp}};
+        auto mode = read_text("trust-mode");
+        if (mode == "CustomRootTrust") policy.trust_mode = chain_trust_mode::custom_root_trust;
+        else if (mode != "System") throw std::runtime_error("Invalid chain trust mode");
         read_store("root", policy.custom_trust_store);
         read_store("extra", policy.extra_store);
         auto target = certificate_loader::load(ctx, read_bytes("leaf")).value();
+#ifdef TEST_OPENSSL
+        if (ctx.selected_provider() == provider::openssl) ERR_raise(ERR_LIB_USER, 42);
+#endif
         auto path = chain::build(target, policy).value();
+#ifdef TEST_OPENSSL
+        if (ctx.selected_provider() == provider::openssl) {
+            auto saved = ERR_get_error();
+            if (ERR_GET_LIB(saved) != ERR_LIB_USER || ERR_GET_REASON(saved) != 42 || ERR_peek_error() != 0) {
+                throw std::runtime_error("Chain validation changed the caller's OpenSSL error queue");
+            }
+        }
+#endif
         std::cout << "trusted=" << path.trusted << "\nstatus=" << std::to_underlying(path.status)
             << "\ncount=" << path.elements.size() << std::endl;
         for (const auto& element : path.elements) {

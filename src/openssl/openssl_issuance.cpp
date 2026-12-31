@@ -2,6 +2,7 @@ module ssc.x509.backend;
 import std;
 import ssc.native.openssl;
 import ssc.crypto.openssl;
+import :openssl_names;
 
 using namespace ssc::native::openssl;
 
@@ -10,17 +11,6 @@ namespace ssc::x509::detail {
 static std::unexpected<error> issuance_error(std::string_view operation)
 {
     return std::unexpected(error{errc::provider_failure, operation, error_source::openssl, ERR_peek_last_error()});
-}
-
-template<auto Encode, class T>
-static result<bytes> encode_der(const T* value)
-{
-    int size = Encode(value, nullptr);
-    if (size <= 0) return issuance_error("OpenSSL certificate encoding");
-    bytes output(size);
-    auto cursor = reinterpret_cast<unsigned char*>(output.data());
-    if (Encode(value, &cursor) != size) return issuance_error("OpenSSL certificate encoding");
-    return output;
 }
 
 result<bytes> openssl_subject(const subject_fields& fields)
@@ -34,7 +24,7 @@ result<bytes> openssl_subject(const subject_fields& fields)
                 error_source::openssl, ERR_peek_last_error()});
         }
     }
-    return encode_der<i2d_X509_NAME>(name.get());
+    return openssl::encode_der<i2d_X509_NAME>(name.get());
 }
 
 static result<void> add_names(X509* cert, const subject_alternative_name& value, bool critical)
@@ -147,7 +137,7 @@ result<bytes> openssl_self_sign(const issuance& request)
     }
     auto status = crypto::detail::sign_certificate(request.signer, request.scheme, cert.get());
     if (!status) return std::unexpected(status.error());
-    return encode_der<i2d_X509>(cert.get());
+    return openssl::encode_der<i2d_X509>(cert.get());
 }
 
 }

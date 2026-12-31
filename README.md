@@ -10,8 +10,8 @@ headers. Available components:
 | `ssc.x509` | `<ssc/x509.hpp>` | Self-signed certificates, public DER/PEM certificates, private key association, names, validity, serials, version, signature OID, SHA-2 fingerprints, legacy SHA-1 lookup, raw and typed extensions, PEM and PKCS#7 collections, single-identity PFX, memory, directory and Windows system stores, typed searches |
 | `ssc.cms` | `<ssc/cms.hpp>` | Multi-recipient RSA-OAEP SHA-256/AES-256-CBC EnvelopedData and single-signer attached or detached SignedData |
 
-[Offline chain validation](docs/design/validation.md) supports custom roots.
-System trust, TLS peer identity checks and revocation are planned.
+[Offline chain validation](docs/design/validation.md) supports system trust
+and custom roots. TLS peer identity checks and revocation are planned.
 See [intentional differences from .NET and OpenSF](docs/design/api-parity.md#intentional-differences)
 for certificate identity, lookup, store mutation and signing semantics.
 
@@ -68,7 +68,15 @@ uppercase hex, `serial_number_bytes()` includes the ASN.1 sign byte, and
 `normalized_serial_number()` returns the unsigned magnitude. `raw_data()`
 borrows DER from the certificate; `export_der()` makes an owning copy.
 
-## Validate a chain against custom roots
+## Validate a chain
+
+`ssc::x509::chain::build(leaf)` defaults to the leaf provider's system trust:
+the current user's Windows chain engine for CNG, or OpenSSL's default CA
+file and directories. Only use trusted CA directories: ordinary PEM files
+as well as hashed links can supply roots. OpenSSL on Windows does not use the Windows root store.
+Use `extra_store` to supply untrusted intermediates in either mode.
+
+To replace system trust, explicitly select `custom_root_trust`:
 
 ```cpp
 #include <expected>
@@ -80,6 +88,7 @@ ssc::result<x509::chain_result> evaluate(const ssc::provider_context& ctx,
     const x509::certificate& leaf, const x509::certificate& issuer, const x509::certificate& root)
 {
     x509::chain_policy policy(ctx);
+    policy.trust_mode = x509::chain_trust_mode::custom_root_trust;
     if (auto added = policy.custom_trust_store.add(root); !added) return std::unexpected(added.error());
     if (auto added = policy.extra_store.add(issuer); !added) return std::unexpected(added.error());
     return x509::chain::build(leaf, policy);
@@ -89,7 +98,8 @@ ssc::result<x509::chain_result> evaluate(const ssc::provider_context& ctx,
 Check `result->trusted` after checking the operation succeeded. `elements`
 contains public certificates in leaf-first order, including on rejected paths.
 `verification_time` defaults to the current time. An empty custom trust store
-trusts nothing. This checks the path, not hostname, TLS purpose or revocation.
+trusts nothing in custom mode. Supplying custom roots in system mode is an
+error. This checks the path, not hostname, TLS purpose or revocation.
 
 ## Inspect a certificate's public key
 

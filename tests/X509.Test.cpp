@@ -215,7 +215,7 @@ int main()
         }
     };
 
-    "chains_use_only_explicit_roots_and_return_public_certificates"_test = [] {
+    "chains_keep_extra_certificates_untrusted_and_return_public_certificates"_test = [] {
         for (auto choice : {provider::cng, provider::openssl}) {
             if (!provider_context::available(choice)) continue;
             auto ctx = checked(provider_context::create(choice));
@@ -228,6 +228,9 @@ int main()
                 chain_policy policy(ctx);
                 policy.verification_time = start + 12h;
                 checked(policy.extra_store.add(leaf));
+                auto system = checked(chain::build(leaf, policy));
+                expect(!system.trusted && system.status == chain_status_flags::untrusted_root);
+                policy.trust_mode = chain_trust_mode::custom_root_trust;
                 auto denied = checked(chain::build(leaf, policy));
                 expect(!denied.trusted && denied.status == chain_status_flags::untrusted_root);
                 expect(denied.native_status != 0);
@@ -268,6 +271,7 @@ int main()
             auto ctx = checked(provider_context::create(choice));
             auto cert = checked(certificate_loader::load_file(ctx, "certificate.pem"));
             chain_policy policy(ctx);
+            policy.trust_mode = chain_trust_mode::custom_root_trust;
             policy.verification_time = sys_days{year{2026}/January/1};
             checked(policy.custom_trust_store.add(cert));
             auto path = checked(chain::build(cert, policy));
@@ -278,9 +282,22 @@ int main()
         }
     };
 
+    "chain_policy_rejects_invalid_and_mixed_trust_modes"_test = [] {
+        auto cert = checked(certificate_loader::load_file("authority.pem"));
+        chain_policy policy;
+        checked(policy.custom_trust_store.add(cert));
+        auto mixed = chain::build(cert, policy);
+        expect(!mixed && mixed.error().code == errc::invalid_argument);
+        policy.custom_trust_store.clear();
+        policy.trust_mode = static_cast<chain_trust_mode>(-1);
+        auto invalid = chain::build(cert, policy);
+        expect(!invalid && invalid.error().code == errc::invalid_argument);
+    };
+
     "chain_policy_rejects_foreign_providers_and_excess_certificates"_test = [] {
         auto cert = checked(certificate_loader::load_file("authority.pem"));
         chain_policy policy;
+        policy.trust_mode = chain_trust_mode::custom_root_trust;
         checked(policy.custom_trust_store.add(cert));
         auto other = cert.selected_provider() == provider::cng ? provider::openssl : provider::cng;
         if (provider_context::available(other)) {
@@ -311,6 +328,7 @@ int main()
             auto boundary = request.create_self_signed(first, last).value();
             expect(boundary.not_before().value() == first && boundary.not_after().value() == last);
             chain_policy policy(ctx);
+            policy.trust_mode = chain_trust_mode::custom_root_trust;
             checked(policy.custom_trust_store.add(boundary));
             for (auto time : {first + 1s, last - 1s}) {
                 policy.verification_time = time;

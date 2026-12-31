@@ -120,7 +120,7 @@ shared only within its owning module:
   native codec needs the private key or certificate implementation.
 - `ssc.x509.backend` re-exports its `:types` interface partition. Its
   provider units import `:windows_names`, `:windows_extensions`,
-  `:openssl_names` or `:openssl_extensions` as needed. The Windows store and
+  `:openssl_names`, `:openssl_extensions` or [the system trust reader](../../src/openssl/openssl_trust.cppm) as needed. The Windows store and
   certificate loader also share `:windows_certificate` for context ownership.
   None of these implementation partitions is re-exported.
 

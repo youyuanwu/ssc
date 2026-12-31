@@ -25,6 +25,7 @@ export namespace ssc::native::windows {
 // OS randomness and private file publication also apply to OpenSSL-only builds.
 using ::PUCHAR, ::ULONG, ::BCryptGenRandom;
 using ::DWORD, ::GetLastError, ::LocalFree, ::CloseHandle;
+using ::GetEnvironmentVariableW, ::SetLastError;
 using ::SECURITY_ATTRIBUTES, ::ConvertStringSecurityDescriptorToSecurityDescriptorW;
 using ::CreateFileW, ::WriteFile, ::FlushFileBuffers, ::GetVolumeInformationByHandleW;
 using ::SetFileInformationByHandle, ::FILE_RENAME_INFO, ::FileRenameInfo, ::FILE_DISPOSITION_INFO, ::FileDispositionInfo;
@@ -82,6 +83,7 @@ namespace ssc::native::windows::values {
 
 inline constexpr auto bcrypt_use_system_preferred_rng = BCRYPT_USE_SYSTEM_PREFERRED_RNG;
 inline constexpr auto sddl_revision_1 = SDDL_REVISION_1;
+inline constexpr auto error_envvar_not_found = ERROR_ENVVAR_NOT_FOUND;
 inline constexpr auto generic_write = GENERIC_WRITE;
 inline constexpr auto delete_access = DELETE;
 inline constexpr auto create_new = CREATE_NEW;

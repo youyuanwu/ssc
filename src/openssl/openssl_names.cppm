@@ -13,6 +13,20 @@ std::unexpected<error> failure(std::string_view operation,
     return std::unexpected(error{code, operation, error_source::openssl, ERR_peek_last_error()});
 }
 
+template<auto Encode, class T>
+result<bytes> encode_der(const T* value)
+{
+    int size = Encode(value, nullptr);
+    if (size <= 0) return failure("OpenSSL certificate encoding", errc::provider_failure);
+    if (static_cast<std::size_t>(size) > certificate_limits{}.max_der_bytes) {
+        return std::unexpected(error{errc::limit_exceeded, "OpenSSL certificate encoding"});
+    }
+    bytes output(size);
+    auto cursor = reinterpret_cast<unsigned char*>(output.data());
+    if (Encode(value, &cursor) != size) return failure("OpenSSL certificate encoding", errc::provider_failure);
+    return output;
+}
+
 template<auto Decode, auto Free>
 auto decode(byte_view input)
 {

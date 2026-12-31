@@ -39,6 +39,7 @@ export namespace ssc::x509 {
     using ::ssc::x509::by_serial_number;
     using ::ssc::x509::valid_at;
     using ::ssc::x509::certificate_collection;
+    using ::ssc::x509::chain_trust_mode;
     using ::ssc::x509::chain_policy;
     using ::ssc::x509::chain_status_flags;
     using ::ssc::x509::chain_element;

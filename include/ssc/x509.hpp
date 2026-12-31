@@ -426,11 +426,14 @@ private:
     std::vector<certificate> entries_;
 };
 
-// Custom root trust only. No issuer downloads or revocation checks.
+enum class chain_trust_mode { system, custom_root_trust };
+
+// No issuer downloads or revocation checks in either trust mode.
 struct chain_policy {
     chain_policy() = default;
     explicit chain_policy(const provider_context& ctx) : custom_trust_store(ctx), extra_store(ctx) {}
 
+    chain_trust_mode trust_mode = chain_trust_mode::system;
     certificate_collection custom_trust_store;
     certificate_collection extra_store;
     std::optional<std::chrono::sys_seconds> verification_time;
@@ -439,12 +442,15 @@ struct chain_policy {
 enum class chain_status_flags : std::uint32_t {
     none = 0,
     not_time_valid = 0x1,
+    revoked = 0x4,
     not_signature_valid = 0x8,
     not_valid_for_usage = 0x10,
     untrusted_root = 0x20,
     invalid_extension = 0x100,
     invalid_basic_constraints = 0x400,
     partial_chain = 0x10000,
+    has_weak_signature = 0x100000,
+    explicit_distrust = 0x04000000,
     has_not_supported_critical_extension = 0x08000000,
     other = 0x80000000
 };
@@ -474,7 +480,7 @@ struct chain_result {
 
 class chain {
 public:
-    [[nodiscard]] static result<chain_result> build(const certificate& leaf, const chain_policy& policy);
+    [[nodiscard]] static result<chain_result> build(const certificate& leaf, const chain_policy& policy = {});
 };
 
 enum class store_name { my, root, certificate_authority };

@@ -2,6 +2,7 @@ module ssc.x509.backend;
 import std;
 import ssc.native.openssl;
 import :openssl_names;
+import :openssl_trust;
 
 using namespace ssc::native::openssl;
 
@@ -14,6 +15,9 @@ static chain_status_flags chain_status(int code)
     case X509_V_OK: return none;
     case X509_V_ERR_CERT_NOT_YET_VALID:
     case X509_V_ERR_CERT_HAS_EXPIRED: return not_time_valid;
+    case X509_V_ERR_CERT_REVOKED: return revoked;
+    case X509_V_ERR_CERT_REJECTED: return explicit_distrust;
+    case X509_V_ERR_CA_MD_TOO_WEAK: return has_weak_signature;
     case X509_V_ERR_CERT_SIGNATURE_FAILURE: return not_signature_valid;
     case X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT:
     case X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY:
@@ -42,28 +46,40 @@ result<chain_result> openssl_chain(const certificate& leaf, const chain_policy& 
     }
     std::unique_ptr<X509_STORE, decltype(&X509_STORE_free)> roots(X509_STORE_new(), X509_STORE_free);
     if (!roots) return failure("X509_STORE_new", errc::provider_failure);
+    const bool system = policy.trust_mode == chain_trust_mode::system;
+    std::vector<openssl::trust_certificate> system_certs;
     std::unique_ptr<X509_stack, decltype(&sk_X509_free)> extra(sk_X509_new_null(), sk_X509_free);
     if (!extra) return failure("sk_X509_new_null", errc::provider_failure);
+    auto add = [&](X509* cert, bool trust_candidate) -> result<void> {
+        // OpenSSL stops searching the untrusted stack at the first trusted
+        // issuer. Keep non-self-issued CAs on that stack in both modes.
+        if (trust_candidate) {
+            auto subject = openssl::name_der(X509_get_subject_name(cert));
+            if (!subject) return std::unexpected(subject.error());
+            auto issuer = openssl::name_der(X509_get_issuer_name(cert));
+            if (!issuer) return std::unexpected(issuer.error());
+            if (std::ranges::equal(*subject, *issuer)) {
+                if (X509_STORE_add_cert(roots.get(), cert) != 1) return failure("X509_STORE_add_cert", errc::provider_failure);
+                return {};
+            }
+        }
+        if (sk_X509_push(extra.get(), cert) <= 0) return failure("sk_X509_push", errc::provider_failure);
+        return {};
+    };
+    if (system) {
+        auto loaded = openssl::system_certificates();
+        if (!loaded) return std::unexpected(loaded.error());
+        system_certs = std::move(*loaded);
+        for (const auto& cert : system_certs) {
+            if (auto status = add(cert.get(), true); !status) return std::unexpected(status.error());
+        }
+    }
     std::unordered_map<X509*, const certificate*> inputs{{openssl_handle(leaf), &leaf}};
     for (auto store : {&policy.custom_trust_store, &policy.extra_store}) {
         for (const auto& input : *store) {
             auto cert = openssl_handle(input);
-            bool anchor = false;
-            if (store == &policy.custom_trust_store) {
-                // Like .NET, keep non-self-issued entries on the untrusted stack. OpenSSL
-                // stops searching that stack once it finds an issuer in the trusted store.
-                const auto& native = backend::native(input);
-                auto subject = native.encoded_name(false);
-                if (!subject) return std::unexpected(subject.error());
-                auto issuer = native.encoded_name(true);
-                if (!issuer) return std::unexpected(issuer.error());
-                anchor = std::ranges::equal(*subject, *issuer);
-            }
-            if (anchor) {
-                if (X509_STORE_add_cert(roots.get(), cert) != 1) return failure("X509_STORE_add_cert", errc::provider_failure);
-            } else if (sk_X509_push(extra.get(), cert) <= 0) {
-                return failure("sk_X509_push", errc::provider_failure);
-            }
+            auto status = add(cert, store == &policy.custom_trust_store);
+            if (!status) return std::unexpected(status.error());
             inputs.emplace(cert, &input);
         }
     }
@@ -91,14 +107,23 @@ result<chain_result> openssl_chain(const certificate& leaf, const chain_policy& 
     result.native_status = static_cast<std::uint32_t>(code);
     result.status = chain_status(code);
     for (int i = 0; i < count; ++i) {
-        auto found = inputs.find(sk_X509_value(path, i));
-        if (found == inputs.end()) return failure("unexpected chain certificate", errc::provider_failure);
-        chain_element element{backend::public_copy(*found->second)};
+        auto cert = sk_X509_value(path, i);
+        auto found = inputs.find(cert);
+        if (found != inputs.end()) {
+            result.elements.push_back({backend::public_copy(*found->second)});
+        } else {
+            if (!system || !cert) return failure("unexpected chain certificate", errc::provider_failure);
+            auto der = openssl::encode_der<i2d_X509>(cert);
+            if (!der) return std::unexpected(der.error());
+            auto copy = certificate_loader::load(backend::native(leaf).context, *der);
+            if (!copy) return std::unexpected(copy.error());
+            result.elements.push_back({std::move(*copy)});
+        }
         if (i == depth) {
+            auto& element = result.elements.back();
             element.status = result.status;
             element.native_status = result.native_status;
         }
-        result.elements.push_back(std::move(element));
     }
     return result;
 }

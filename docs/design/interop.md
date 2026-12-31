@@ -43,6 +43,14 @@ without an authority key identifier, including [provider differences](validation
 Crypt32 reports partial chains at path level; OpenSSL also identifies the
 final available element.
 
+For system trust, both providers reject a disposable root supplied only in
+`ExtraStore`. The OpenSSL child uses isolated default paths to check empty
+settings, a mixed CA bundle, plain and hashed filenames, and valid PEM
+certificates before a malformed suffix. Compare the resulting path to .NET
+with the same root explicitly trusted. The probe also verifies that an
+existing OpenSSL error survives evaluation. Empty custom trust must still
+reject a system root.
+
 The checker restores `System.Security.Cryptography.Pkcs` for .NET 11 and
 exchanges `EnvelopedCms` messages in both directions. It checks two RSA
 recipients (2048 and 3072 bits), both recipient identifier forms, DER set
@@ -153,8 +161,10 @@ dotnet run --project tests\dotnet -- build\windows-dev\tests\ssc_dotnet_probe.ex
 SSC and .NET open existing `Root` and `CA` stores read-only for CurrentUser
 and LocalMachine. The check compares counts, a digest of the sorted SHA-256
 thumbprints (including duplicates) and the number of matches for the first
-sorted thumbprint in each nonempty store. No individual certificates or
-thumbprints are printed. The stores can change between reads, so this is
+sorted thumbprint in each nonempty store. For each current-user root and CA
+certificate, compare the system trust verdict and aggregate status with .NET.
+Empty custom trust must reject the system's trusted roots. No individual
+certificates or thumbprints are printed. The stores can change between reads, so this is
 not part of the deterministic fixture suite. The [mutation tests](../../tests/WindowsStore.Test.cpp)
 use a private Crypt32 collection backed by memory, never a real personal
 or trust store.

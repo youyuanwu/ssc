@@ -37,8 +37,9 @@ static partial class Checks
         var keyed = Request("Keyed", leafKey, null);
         keyed.CertificateExtensions.Add(X509AuthorityKeyIdentifierExtension.CreateFromCertificate(issuer, true, false));
         using var keyedLeaf = keyed.Create(signer, start, start.AddDays(1), new byte[] { 7 });
+        using var unrelated = Request("Unrelated", previousKey, 0).CreateSelfSigned(from, until);
 
-        Probe.Run(executable, "chains", [], probe =>
+        void Check(Probe probe, string? systemCase = null)
         {
             using var chain = new X509Chain();
             var policy = chain.ChainPolicy;
@@ -52,14 +53,18 @@ static partial class Checks
                 probe.Send(field, "");
             }
             void Compare(string label, X509Certificate2 target, X509ChainStatusFlags expected,
-                (X509ChainStatusFlags Status, int Depth, X509Certificate2? Issuer)? openssl = null)
+                (X509ChainStatusFlags Status, int Depth, X509Certificate2? Issuer)? openssl = null,
+                bool useDefaultBundle = false, X509Certificate2? systemIssuer = null)
             {
                 bool trusted = chain.Build(target);
                 var status = chain.ChainStatus.Aggregate(X509ChainStatusFlags.NoError, (s, x) => s | x.Status);
                 var timestamp = new DateTimeOffset(policy.VerificationTime).ToUnixTimeSeconds();
                 probe.Send("verification-time", timestamp.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                SendStore("root", policy.CustomTrustStore);
-                SendStore("extra", policy.ExtraStore);
+                probe.Send("trust-mode", useDefaultBundle ? "System" : policy.TrustMode.ToString());
+                if (useDefaultBundle) probe.Send("root", "");
+                else SendStore("root", policy.CustomTrustStore);
+                if (systemIssuer == null) SendStore("extra", policy.ExtraStore);
+                else SendStore("extra", new X509Certificate2Collection(systemIssuer));
                 probe.Send("leaf", target.RawData);
                 var actualTrusted = probe.Read("trusted");
                 var actual = (X509ChainStatusFlags)uint.Parse(probe.Read("status"));
@@ -92,10 +97,34 @@ static partial class Checks
                         throw new InvalidDataException($"{label} depth {i}: expected {expectedFlags}, SSC {flags}");
                 }
             }
+            if (systemCase != null)
+            {
+                if (probe.Provider == "openssl")
+                {
+                    policy.ExtraStore.Add(issuer);
+                    if (systemCase == "empty paths")
+                    {
+                        Compare(systemCase, leaf, X509ChainStatusFlags.PartialChain, useDefaultBundle: true);
+                    }
+                    else
+                    {
+                        policy.CustomTrustStore.Add(root);
+                        policy.ExtraStore.Add(lower);
+                        Compare(systemCase, deepLeaf, X509ChainStatusFlags.NoError, useDefaultBundle: true, systemIssuer: issuer);
+                    }
+                }
+                probe.Send("verification-time", "");
+                return;
+            }
             policy.CustomTrustStore.Add(root);
             Compare("missing issuer", leaf, X509ChainStatusFlags.PartialChain);
             policy.ExtraStore.Add(issuer);
             Compare("trusted", leaf, X509ChainStatusFlags.NoError);
+            if (probe.Provider == "openssl")
+            {
+                // Only the native child sees the default CA file. .NET uses the same root explicitly.
+                Compare("OpenSSL system trust", leaf, X509ChainStatusFlags.NoError, useDefaultBundle: true);
+            }
             Compare("signature", invalid, X509ChainStatusFlags.NotSignatureValid);
             policy.VerificationTime = start.AddSeconds(-1).UtcDateTime;
             Compare("early", leaf, X509ChainStatusFlags.NotTimeValid);
@@ -132,7 +161,36 @@ static partial class Checks
             policy.CustomTrustStore.Clear();
             policy.ExtraStore.Add(root);
             Compare("untrusted", leaf, X509ChainStatusFlags.UntrustedRoot);
+            policy.ExtraStore.Clear();
+            policy.TrustMode = X509ChainTrustMode.System;
+            policy.ExtraStore.Add(unrelated);
+            Compare("system rejects extra root", unrelated, X509ChainStatusFlags.UntrustedRoot);
             probe.Send("verification-time", "");
-        });
+        }
+
+        var directory = Directory.CreateTempSubdirectory("ssc-chain-");
+        string bundle = Path.Combine(directory.FullName, "roots.pem");
+        string plain = Path.Combine(directory.FullName, "issuer.crt");
+        // openssl x509 -subject_hash for the fixed CN=SSC Root subject.
+        string hashed = Path.Combine(directory.FullName, "41662d41.0");
+        try
+        {
+            File.WriteAllText(bundle, root.ExportCertificatePem());
+            Probe.Run(executable, "chains", [], probe => Check(probe), bundle);
+            Probe.Run(executable, "chains", [], probe => Check(probe, "empty paths"), "", "");
+            File.WriteAllText(bundle, root.ExportCertificatePem() + "\n" + lower.ExportCertificatePem() + "\n");
+            Probe.Run(executable, "chains", [], probe => Check(probe, "mixed CA bundle"), bundle, "");
+            File.Delete(bundle);
+            File.WriteAllText(plain, lower.ExportCertificatePem() + "\n-----BEGIN CERTIFICATE-----\nbad\n-----END CERTIFICATE-----\n");
+            File.WriteAllText(hashed, root.ExportCertificatePem());
+            Probe.Run(executable, "chains", [], probe => Check(probe, "CA directory"), "", directory.FullName);
+        }
+        finally
+        {
+            File.Delete(hashed);
+            File.Delete(plain);
+            File.Delete(bundle);
+            directory.Delete();
+        }
     }
 }

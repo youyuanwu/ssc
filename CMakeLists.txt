@@ -165,7 +165,8 @@ if(SSC_ENABLE_OPENSSL)
     target_sources(ssc_x509 PRIVATE
         src/openssl/openssl_certificate.cpp src/openssl/openssl_issuance.cpp src/openssl/openssl_pkcs12.cpp
         src/openssl/openssl_store.cpp src/openssl/openssl_chain.cpp
-        PRIVATE FILE_SET CXX_MODULES FILES src/openssl/openssl_names.cppm src/openssl/openssl_extensions.cppm)
+        PRIVATE FILE_SET CXX_MODULES FILES src/openssl/openssl_names.cppm src/openssl/openssl_extensions.cppm
+        src/openssl/openssl_trust.cppm)
     target_sources(ssc_cms PRIVATE src/openssl/openssl_cms.cpp)
     target_link_libraries(ssc_cms PRIVATE OpenSSL::Crypto)
     set_property(TARGET ssc_crypto ssc_x509_internal ssc_cms APPEND PROPERTY COMPILE_DEFINITIONS SSC_ENABLE_OPENSSL)

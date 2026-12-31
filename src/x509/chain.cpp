@@ -8,6 +8,12 @@ result<chain_result> chain::build(const certificate& leaf, const chain_policy& p
 {
     using namespace std::chrono;
     if (!leaf.impl_) return std::unexpected(error{errc::invalid_state, "chain leaf"});
+    if (policy.trust_mode != chain_trust_mode::system && policy.trust_mode != chain_trust_mode::custom_root_trust) {
+        return std::unexpected(error{errc::invalid_argument, "chain trust mode"});
+    }
+    if (policy.trust_mode == chain_trust_mode::system && !policy.custom_trust_store.empty()) {
+        return std::unexpected(error{errc::invalid_argument, "custom trust store in system mode"});
+    }
     const auto time = policy.verification_time.value_or(floor<seconds>(system_clock::now()));
     if (time < sys_days{year{1950}/January/1} || time >= sys_days{year{10000}/January/1}) {
         return std::unexpected(error{errc::invalid_argument, "chain verification time"});
@@ -35,15 +41,14 @@ result<chain_result> chain::build(const certificate& leaf, const chain_policy& p
     for (const auto& element : evaluated->elements) {
         evaluated->status = evaluated->status | element.status;
     }
-    if (evaluated->status == chain_status_flags::none) {
+    if (evaluated->status == chain_status_flags::none && policy.trust_mode == chain_trust_mode::custom_root_trust) {
         auto anchored = policy.custom_trust_store.contains(evaluated->elements.back().cert);
         if (!anchored) return std::unexpected(anchored.error());
         if (!*anchored) {
             evaluated->status = evaluated->elements.back().status = chain_status_flags::untrusted_root;
-        } else {
-            evaluated->trusted = true;
         }
     }
+    evaluated->trusted = evaluated->status == chain_status_flags::none;
     return evaluated;
 }
 
