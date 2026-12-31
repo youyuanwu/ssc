@@ -70,7 +70,7 @@ using ::CERT_CHAIN_POLICY_PARA, ::CERT_CHAIN_POLICY_STATUS, ::CertVerifyCertific
 using ::CertCreateCertificateChainEngine, ::CertFreeCertificateChainEngine, ::CertGetCertificateChain, ::CertFreeCertificateChain;
 using ::CertCreateCertificateContext, ::CertDeleteCertificateFromStore, ::CertDuplicateCertificateContext;
 using ::CRL_CONTEXT, ::CertCreateCRLContext, ::CertFreeCRLContext, ::CryptVerifyCertificateSignatureEx;
-using ::CryptFindOIDInfo;
+using ::CryptFindOIDInfo, ::CryptGetObjectUrl;
 using ::CertEnumCertificateContextProperties, ::CertEnumCertificatesInStore, ::CertFindCertificateInStore;
 using ::CertFindExtension, ::CertFreeCertificateContext, ::CertGetCertificateContextProperty, ::CertGetNameStringW;
 using ::CertGetPublicKeyLength, ::CertOpenStore, ::CertSaveStore, ::CertSetCertificateContextProperty;
@@ -200,6 +200,8 @@ inline constexpr auto crypt_encode_alloc_flag = CRYPT_ENCODE_ALLOC_FLAG;
 inline constexpr auto crypt_encode_no_signature_byte_reversal_flag = CRYPT_ENCODE_NO_SIGNATURE_BYTE_REVERSAL_FLAG;
 inline constexpr auto crypt_e_exists = CRYPT_E_EXISTS;
 inline constexpr auto crypt_e_not_found = CRYPT_E_NOT_FOUND;
+inline constexpr auto crypt_get_url_from_extension = CRYPT_GET_URL_FROM_EXTENSION;
+inline const auto url_oid_certificate_ocsp_and_crl_dist_point = URL_OID_CERTIFICATE_OCSP_AND_CRL_DIST_POINT;
 inline constexpr auto crypt_oid_info_pubkey_sign_key_flag = CRYPT_OID_INFO_PUBKEY_SIGN_KEY_FLAG;
 inline constexpr auto crypt_oid_info_oid_key = CRYPT_OID_INFO_OID_KEY;
 inline constexpr auto crypt_sign_alg_oid_group_id = CRYPT_SIGN_ALG_OID_GROUP_ID;

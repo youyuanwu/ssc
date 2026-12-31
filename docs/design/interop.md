@@ -42,6 +42,18 @@ rejects modified signatures and out-of-range RSA values without changing
 the OpenSSL error queue. Native fixtures cover the Windows epoch boundary,
 duplicate CRL numbers and unsupported indirect lists.
 
+The [revocation suite](../../tests/dotnet/Revocation.cs) compares `X509Chain`
+offline verdicts and per-depth flags for a disposable hierarchy without
+cached evidence, with and without advertised CRL and OCSP URLs. .NET has
+no per-build CRL collection. For supplied evidence the suite compares the
+underlying path with `NoCheck`, then checks SSC's evidence selection,
+diagnostics and trust against explicit expectations using .NET-signed lists.
+On Linux, [cached root checks](../../tests/dotnet/CachedRevocation.cs)
+also run .NET `Offline` with the same signed CRLs under a fresh temporary
+home per list. These cover equivalent name encodings, future entries,
+expired and not-yet-current lists, and omitted `nextUpdate`. No system or
+user store is modified.
+
 The [hostname suite](../../tests/dotnet/Hostnames.cs) compares each provider
 to `X509Certificate2.MatchesHostname` for all four combinations of wildcard
 and CN fallback settings. It covers SAN precedence by type, ambiguous CNs,

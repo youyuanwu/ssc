@@ -30,7 +30,8 @@ static chain_status_flags chain_status(DWORD errors)
     using enum chain_status_flags;
     constexpr auto known = std::to_underlying(not_time_valid | revoked | not_signature_valid | not_valid_for_usage |
         untrusted_root | invalid_extension | invalid_policy_constraints | invalid_basic_constraints | partial_chain |
-        has_weak_signature | explicit_distrust | has_not_supported_critical_extension);
+        has_weak_signature | explicit_distrust | has_not_supported_critical_extension |
+        revocation_status_unknown | offline_revocation);
     auto flags = static_cast<chain_status_flags>(errors & known);
     return (errors & ~known) ? flags | other : flags;
 }

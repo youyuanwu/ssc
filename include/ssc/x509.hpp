@@ -429,6 +429,7 @@ public:
     [[nodiscard]] result<std::string> export_pem() const;
 
 private:
+    friend struct detail::backend;
     explicit certificate_revocation_list(std::shared_ptr<const detail::crl_impl> impl) : impl_(std::move(impl)) {}
     std::shared_ptr<const detail::crl_impl> impl_;
 };
@@ -495,8 +496,10 @@ private:
 };
 
 enum class chain_trust_mode { system, custom_root_trust };
+enum class revocation_mode { no_check = 0, offline = 2 };
+enum class revocation_flag { end_certificate_only, entire_chain, exclude_root };
 
-// No issuer downloads or revocation checks in either trust mode.
+// No downloads or ambient revocation caches in either trust mode.
 struct chain_policy {
     chain_policy() = default;
     explicit chain_policy(const provider_context& ctx) : custom_trust_store(ctx), extra_store(ctx) {}
@@ -507,6 +510,9 @@ struct chain_policy {
     std::optional<std::chrono::sys_seconds> verification_time;
     // All requested application-purpose OIDs must be permitted by the path.
     std::vector<std::string> application_policy;
+    x509::revocation_mode revocation_mode = x509::revocation_mode::no_check;
+    x509::revocation_flag revocation_flag = x509::revocation_flag::exclude_root;
+    std::vector<certificate_revocation_list> crls;
 };
 
 enum class chain_status_flags : std::uint32_t {
@@ -516,11 +522,13 @@ enum class chain_status_flags : std::uint32_t {
     not_signature_valid = 0x8,
     not_valid_for_usage = 0x10,
     untrusted_root = 0x20,
+    revocation_status_unknown = 0x40,
     invalid_extension = 0x100,
     invalid_policy_constraints = 0x200,
     invalid_basic_constraints = 0x400,
     partial_chain = 0x10000,
     has_weak_signature = 0x100000,
+    offline_revocation = 0x01000000,
     explicit_distrust = 0x04000000,
     has_not_supported_critical_extension = 0x08000000,
     other = 0x80000000
@@ -536,10 +544,23 @@ constexpr chain_status_flags operator&(chain_status_flags a, chain_status_flags 
     return static_cast<chain_status_flags>(std::to_underlying(a) & std::to_underlying(b));
 }
 
+enum class revocation_status { not_checked, good, revoked, unknown };
+enum class revocation_failure {
+    none, missing_issuer, revoked_issuer, unauthorized_issuer, missing_evidence,
+    wrong_issuer, stale, not_yet_valid, missing_next_update, invalid_signature
+};
+
+struct revocation_result {
+    revocation_status status = revocation_status::not_checked;
+    revocation_failure failure = revocation_failure::none;
+    std::optional<std::size_t> crl_index{}; // Index in the supplied policy, for authenticated evidence.
+};
+
 struct chain_element {
     certificate cert;
     chain_status_flags status = chain_status_flags::none;
     std::uint32_t native_status = 0;
+    revocation_result revocation{};
 };
 
 struct chain_result {

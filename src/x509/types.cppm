@@ -30,6 +30,8 @@ struct certificate_impl {
         return std::unexpected(error{errc::not_supported, "acquire native decryption key"});
     }
     virtual result<byte_view> encoded_name(bool for_issuer) const = 0;
+    virtual result<bool> matches_name(bool for_issuer, byte_view candidate) const = 0;
+    virtual result<chain_status_flags> unknown_revocation_flags() const = 0;
     virtual result<distinguished_name> subject() const = 0;
     virtual result<distinguished_name> issuer() const = 0;
     virtual result<std::string> attribute(const char* oid, bool for_issuer) const = 0;
@@ -115,6 +117,7 @@ struct issuance {
 
 struct backend {
     static const certificate_impl& native(const certificate& cert) { return *cert.impl_; }
+    static const crl_impl* native(const certificate_revocation_list& crl) { return crl.impl_.get(); }
     static certificate public_copy(const certificate& cert) { return certificate(cert.impl_); }
 
     result<bytes> (*encode_pkcs7)(std::span<const certificate>);

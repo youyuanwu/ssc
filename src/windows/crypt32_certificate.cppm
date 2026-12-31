@@ -50,6 +50,19 @@ struct windows_certificate final : certificate_impl {
         : certificate_impl(ctx, limits, crypt32_backend), cert_(std::move(cert)) {}
 
     PCCERT_CONTEXT get() const noexcept { return cert_.get(); }
+    result<chain_status_flags> unknown_revocation_flags() const override
+    {
+        // Crypt32 distinguishes no advertised source from an unavailable one.
+        // Query the URL array size from the extensions only; never retrieve a URL.
+        DWORD size = 0;
+        if (CryptGetObjectUrl(URL_OID_CERTIFICATE_OCSP_AND_CRL_DIST_POINT, const_cast<CERT_CONTEXT*>(get()),
+            CRYPT_GET_URL_FROM_EXTENSION, nullptr, &size, nullptr, nullptr, nullptr)) {
+            return chain_status_flags::revocation_status_unknown | chain_status_flags::offline_revocation;
+        }
+        if (GetLastError() == static_cast<DWORD>(CRYPT_E_NOT_FOUND)) return chain_status_flags::revocation_status_unknown;
+        return win_error("CryptGetObjectUrl", errc::provider_failure);
+    }
+
     bool has_native_key() const noexcept override { return has_key_property(get()); }
     result<crypto::private_key> acquire_native_key(crypto::signature_scheme scheme, unsigned bits,
         byte_view spki) const override
@@ -102,6 +115,11 @@ struct windows_certificate final : certificate_impl {
     {
         const auto& name = for_issuer ? cert_->pCertInfo->Issuer : cert_->pCertInfo->Subject;
         return std::as_bytes(std::span(name.pbData, name.cbData));
+    }
+
+    result<bool> matches_name(bool for_issuer, byte_view candidate) const override
+    {
+        return encoded_name(for_issuer).and_then([&](byte_view name) { return same_name(name, candidate); });
     }
 
     result<distinguished_name> subject() const override { return encoded_name(false).and_then(decode_name); }

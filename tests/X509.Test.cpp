@@ -282,11 +282,25 @@ int main()
             expect(entry && !entry->reason && entry->revocation_time == issued - 1s);
             expect(!list.find(as_bytes("\x00\x01"sv)) && !list.find(as_bytes("\x02"sv)));
             auto other = choice == provider::cng ? provider::openssl : provider::cng;
+            chain_policy policy(ctx);
+            policy.revocation_mode = revocation_mode::offline;
+            policy.crls = {list};
             if (provider_context::available(other)) {
                 auto issuer = checked(certificate_loader::load_file(checked(provider_context::create(other)), "rsa.pem"));
                 auto status = list.verify_signature(issuer);
                 expect(!status && status.error().code == errc::provider_mismatch);
+                auto mismatch = chain::build(issuer, policy);
+                expect(!mismatch && mismatch.error().code == errc::provider_mismatch);
             }
+            auto cert = checked(certificate_loader::load_file(ctx, "rsa.pem"));
+            policy.crls.assign(129, list);
+            auto excessive = chain::build(cert, policy);
+            expect(!excessive && excessive.error().code == errc::limit_exceeded);
+            policy.crls.clear();
+            policy.crls.push_back(std::move(list));
+            policy.crls.push_back(list);
+            auto empty = chain::build(cert, policy);
+            expect(!empty && empty.error().code == errc::invalid_state);
             auto limited = crl::load(ctx, input, {.max_entries = 0});
             expect(!limited && limited.error().code == errc::limit_exceeded);
             auto file_limit = crl::load_file(ctx, path, {.max_input_bytes = input.size() - 1});
@@ -457,6 +471,29 @@ int main()
             policy.verification_time = start + 12h;
             policy.application_policy.clear();
             expect(checked(chain::build(cert, policy)).trusted);
+        }
+    };
+
+    "chain_revocation_does_not_treat_a_partial_path_as_a_trusted_root"_test = [] {
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = checked(provider_context::create(choice));
+            auto cert = checked(certificate_loader::load_file(ctx, "dotnet.pem"));
+            chain_policy policy(ctx);
+            policy.trust_mode = chain_trust_mode::custom_root_trust;
+            policy.revocation_mode = static_cast<revocation_mode>(1);
+            auto mode = chain::build(cert, policy);
+            expect(!mode && mode.error().code == errc::invalid_argument);
+            policy.revocation_mode = revocation_mode::offline;
+            policy.revocation_flag = static_cast<revocation_flag>(-1);
+            auto scope = chain::build(cert, policy);
+            expect(!scope && scope.error().code == errc::invalid_argument);
+            policy.revocation_flag = revocation_flag::exclude_root;
+            auto path = checked(chain::build(cert, policy));
+            using enum chain_status_flags;
+            auto expected = partial_chain | revocation_status_unknown;
+            expect(!path.trusted && (path.status & expected) == expected);
+            expect(path.elements.at(0).revocation.failure == revocation_failure::missing_issuer);
         }
     };
 

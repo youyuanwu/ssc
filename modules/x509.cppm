@@ -44,6 +44,11 @@ export namespace ssc::x509 {
     using ::ssc::x509::valid_at;
     using ::ssc::x509::certificate_collection;
     using ::ssc::x509::chain_trust_mode;
+    using ::ssc::x509::revocation_mode;
+    using ::ssc::x509::revocation_flag;
+    using ::ssc::x509::revocation_status;
+    using ::ssc::x509::revocation_failure;
+    using ::ssc::x509::revocation_result;
     using ::ssc::x509::chain_policy;
     using ::ssc::x509::chain_status_flags;
     using ::ssc::x509::chain_element;

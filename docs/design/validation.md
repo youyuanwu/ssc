@@ -50,8 +50,10 @@ evaluation, or leave it unset for the current time. Years outside 1950-9999
 are invalid. A provider unable to represent a time (notably some Windows
 OpenSSL 3 builds) returns `not_supported`. At the exact `notAfter` second,
 OpenSSL 3 reports expiration while Crypt32 and OpenSSL 4 accept that second.
-SSC does not adjust the requested time. Both modes correspond to .NET `NoCheck` and
-`DisableCertificateDownloads = true`. Neither mode checks revocation or hostname.
+SSC does not adjust the requested time. Both trust modes default to .NET
+`NoCheck` and `DisableCertificateDownloads = true`. Set `revocation_mode`
+to `offline` and supply [full CRLs](revocation.md) to check the selected
+path at the same time. Hostname verification is separate.
 For a named server, also require a positive
 [`leaf.matches_hostname(expected_host)`](identity.md#names) result. Pass
 `true, false` after the host to allow wildcards but require SANs.
@@ -139,10 +141,7 @@ ssc::result<bool> trusted_server(
     auto policy = x509::chain_policy::tls_server(
         expected_dns_name, x509::revocation_mode::offline);
     if (!policy) return std::unexpected(policy.error());
-    for (const auto& crl : crls) {
-        if (auto added = policy->crls.add(crl); !added)
-            return std::unexpected(added.error());
-    }
+    policy->crls.assign(crls.begin(), crls.end());
 
     auto evaluated = x509::chain::build(leaf, *policy);
     if (!evaluated) return std::unexpected(evaluated.error());
@@ -159,17 +158,18 @@ ssc::result<bool> trusted_server(
 | Verification time | Current UTC time unless supplied, allowing repeatable tests. |
 | Purpose | Check key usage, EKU and path constraints. Keep required application EKU OIDs separate from issuance policy OIDs. A server policy requires an expected host and server-auth purpose; client authentication uses a separate purpose. |
 | Host identity | Use SSC's [DNS/IP matcher](identity.md) with the caller's expected identifier, not a CN substring, store filter or name read from the peer certificate. |
-| [Revocation](revocation.md) | Choose `disabled`, `offline` or `online` explicitly. Select `end_certificate_only`, `exclude_root` (default) or `entire_chain` independently. |
+| [Revocation](revocation.md) | Choose `no_check` (default) or `offline`. Select `end_certificate_only`, `exclude_root` (default) or `entire_chain` independently. |
 
 OpenSSL on Windows does not implicitly use the Windows chain engine. Load
 custom roots and intermediates with the same backend as the leaf. Never
 retry a failed validation using the other provider's trust source.
 
-Offline checks default to `revocation_evidence::supplied_only`. [Supply CRLs
+Offline checks use only caller-supplied evidence. [Supply CRLs
 directly](revocation.md) for every checked issuer. Online revocation and issuer
 downloads require separate opt-ins and bounded timeouts. Report missing or
-stale evidence as unknown, not good. Under a required check, `revoked` and
-`revocation_unknown` both prevent trust. If a backend cannot enforce a policy
+stale evidence as unknown, not good. A checked revocation prevents trust.
+Unknown also prevents trust except at the trusted anchor, as in .NET.
+If a backend cannot enforce a policy
 or network restriction, return `not_supported` rather than approximating it.
 
 ### Results and pins

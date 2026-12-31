@@ -12,8 +12,8 @@ headers. Available components:
 
 [Offline chain validation](docs/design/validation.md) supports system trust,
 custom roots and application policies. [Hostname matching](docs/design/identity.md#names)
-is a separate certificate operation. SSC can [inspect and verify CRLs](#inspect-a-certificate-revocation-list);
-chain builds do not yet check revocation.
+is a separate certificate operation. SSC can [inspect and verify CRLs](#inspect-a-certificate-revocation-list)
+or use them for [offline revocation checks](docs/design/revocation.md).
 See [intentional differences from .NET and OpenSF](docs/design/api-parity.md#intentional-differences)
 for certificate identity, lookup, store mutation and signing semantics.
 
@@ -104,7 +104,21 @@ contains public certificates in leaf-first order, including on rejected paths.
 trusts nothing in custom mode. Supplying custom roots in system mode is an
 error. `application_policy` is empty by default. Use `client_auth` instead
 for client certificates, or supply numeric OIDs. All requested purposes
-must be allowed by the chain. This does not verify a hostname or revocation.
+must be allowed by the chain. Check the hostname separately.
+
+Revocation defaults to `no_check`. To check the leaf and intermediate in
+the example, set these before building the chain:
+
+```cpp
+policy.revocation_mode = x509::revocation_mode::offline;
+policy.revocation_flag = x509::revocation_flag::exclude_root; // default scope
+policy.crls = {issuer_crl, root_crl};
+```
+
+Only supplied CRLs are used. There are no downloads or cache lookups for
+revocation. Inspect `elements[i].revocation` for the outcome at each depth.
+Missing or unusable evidence for a required issued certificate prevents trust.
+See [scope and trusted-root behavior](docs/design/revocation.md#offline-evaluation).
 
 ## Match a hostname
 

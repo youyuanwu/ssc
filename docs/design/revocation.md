@@ -2,30 +2,30 @@
 
 [Design index](README.md) | [Interfaces](modules.md) | `import ssc.x509;` or `#include <ssc/x509.hpp>`
 
-**Implemented:** [CRL loading, inspection, export and signature verification](#crl-objects-and-verification).
-Chain integration, retrieval, OCSP and CRL generation are proposed.
+**Implemented:** [CRL loading, inspection, export and signature verification](#crl-objects-and-verification)
+and [offline chain evaluation](#offline-evaluation). Retrieval, OCSP and CRL generation are proposed.
 Revocation is part of [chain validation](validation.md), not a
 separate module or a property of a certificate in isolation. A Certificate
 Revocation List (CRL) covers certificates within an issuer's stated scope.
 An Online Certificate Status Protocol (OCSP) response reports status for
 specific certificate identifiers. Neither establishes trust in an issuer.
 
-## Proposed policy and .NET equivalents
+## Policy and .NET equivalents
 
 Keep **where to get evidence** independent of **which certificates to check**.
 
 | SSC setting on `chain_policy` | .NET equivalent | Meaning |
 | --- | --- | --- |
-| `revocation_mode::disabled` | `X509RevocationMode.NoCheck` | Skip revocation; report `not_checked`, never `good`. |
-| `revocation_mode::offline` | `X509RevocationMode.Offline` | Use supplied evidence only by default. No network requests. |
-| `revocation_mode::online` | `X509RevocationMode.Online` | Try local evidence first, then allow bounded retrieval if needed. |
-| `revocation_scope::end_certificate_only` | `X509RevocationFlag.EndCertificateOnly` | Check the leaf. |
-| `revocation_scope::exclude_root` | `X509RevocationFlag.ExcludeRoot` | Check the leaf and intermediates, excluding the trust anchor. |
-| `revocation_scope::entire_chain` | `X509RevocationFlag.EntireChain` | Include the trust anchor. Do not silently reduce this to `exclude_root`. |
+| `revocation_mode::no_check` | `X509RevocationMode.NoCheck` | Default. Skip revocation; report `not_checked`, never `good`. |
+| `revocation_mode::offline` | `X509RevocationMode.Offline` | Use only supplied CRLs. No network requests or ambient revocation caches. |
+| `revocation_flag::end_certificate_only` | `X509RevocationFlag.EndCertificateOnly` | Check the leaf. |
+| `revocation_flag::exclude_root` | `X509RevocationFlag.ExcludeRoot` | Default. Check the leaf and intermediates, excluding the trust anchor. |
+| `revocation_flag::entire_chain` | `X509RevocationFlag.EntireChain` | Include the trust anchor. Reject a known revocation but tolerate unknown status at the anchor. |
 
 [.NET's policy reset](https://github.com/dotnet/runtime/blob/cb0d02446afbdd8820f4097752ddc5cf375ecf6b/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/X509ChainPolicy.cs)
 selects `Online` and `ExcludeRoot`. SSC keeps `exclude_root` as the default
-scope but requires an explicit mode. Unlike .NET, SSC also accepts a
+scope but preserves its existing no-check default. Online mode is not
+implemented. Unlike .NET, SSC also accepts a
 per-evaluation collection of CRLs. Neither `ExtraStore` nor `CustomTrustStore`
 in .NET is a CRL collection.
 
@@ -34,15 +34,15 @@ The .NET references are [X509ChainPolicy](https://learn.microsoft.com/en-us/dotn
 and [X509RevocationFlag](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.x509certificates.x509revocationflag?view=net-11.0).
 `DisableCertificateDownloads` controls issuer discovery via Authority
 Information Access (AIA), not all revocation traffic. SSC disables issuer
-downloads by default; `online` alone does not enable them.
+downloads in both modes.
 
-## Proposed example: check a server using supplied CRLs
+## Example: check a chain using supplied CRLs
 
 ```cpp
 #include <expected>
 #include <filesystem>
 #include <span>
-#include <string_view>
+#include <utility>
 import ssc.x509;
 
 namespace x509 = ssc::x509;
@@ -50,21 +50,18 @@ namespace x509 = ssc::x509;
 ssc::result<x509::chain_result> check_offline(
     const ssc::provider_context& ctx,
     const x509::certificate& leaf,
-    std::string_view host,
     std::span<const std::filesystem::path> crl_files)
 {
-    auto policy = x509::chain_policy::tls_server(host, x509::revocation_mode::offline);
-    if (!policy) return std::unexpected(policy.error());
-    policy->scope = x509::revocation_scope::exclude_root;
-    policy->evidence = x509::revocation_evidence::supplied_only;
+    x509::chain_policy policy(ctx);
+    policy.revocation_mode = x509::revocation_mode::offline;
+    policy.revocation_flag = x509::revocation_flag::exclude_root;
 
     for (const auto& path : crl_files) {
         auto crl = x509::certificate_revocation_list::load_file(ctx, path);
         if (!crl) return std::unexpected(crl.error());
-        if (auto added = policy->crls.add(*crl); !added)
-            return std::unexpected(added.error());
+        policy.crls.push_back(std::move(*crl));
     }
-    return x509::chain::build(leaf, *policy);
+    return x509::chain::build(leaf, policy);
 }
 ```
 
@@ -72,11 +69,10 @@ The caller must check both the result and `result->trusted`. For a leaf
 issued by an intermediate, supply the intermediate's CRL covering the leaf
 **and** the root's CRL covering the intermediate. Excluding the root means
 not checking the root itself, not ignoring evidence signed by it.
-`supplied_only` is the offline default on every backend. An empty collection
-does not enable OS caches: a required check without evidence returns
-`revocation_unknown`. This restriction does not replace configured trust
-anchors. Once caching is implemented, `supplied_and_cached` explicitly
-admits SSC-managed local evidence, never ambient OS revocation caches.
+An empty collection does not enable OS caches. `chain::build` validates
+the policy before native evaluation: at most 128 CRLs and 64 MiB of total
+CRL DER, all using the leaf's provider. These limits are separate from
+the certificate limits. Supplying evidence does not switch on checking.
 
 ## CRL objects and verification
 
@@ -123,29 +119,50 @@ same provider. A mismatched RSA/ECDSA key family returns
 the expected family returns `false`; operational errors are separate.
 There are no downloads, store changes or implicit chain builds.
 
-## Proposed offline evaluation
+## Offline evaluation
 
-Initially support full, direct CRLs. Use one SSC evaluator on both backends.
-Build and validate the path with native revocation processing off, preserving
-all other required checks. In offline mode prohibit network retrieval,
-including automatic issuer and root downloads. Bind the evidence evaluation
-to the selected path and verification time, not another path built later.
-Use the provider to verify signatures. For each selected chain element:
+The [shared evaluator](../../src/x509/chain.cpp) uses the native path and
+its exact verification time. It never rebuilds the chain, downloads issuers
+or consults a revocation cache. It supports only full, direct CRLs.
 
-1. Match the issuing certificate, authority key identifier when present,
-   distribution point and coverage. Verify the signature and the signer's
-   authorization, including `cRLSign` when key usage is present. Do not match
-   by issuer display name or serial alone.
-2. Require `thisUpdate <= verification_time < nextUpdate` for a usable full
-   CRL. Without `nextUpdate` the initial policy cannot establish freshness.
-   Never infer good status from stale, future, partial or inapplicable data.
-3. Use the newest applicable authenticated list for the same issuer and
-   scope. Check the certificate serial and effective revocation time. A valid
-   revocation takes precedence over conflicting good evidence.
-4. Never treat a delta CRL as a complete list. Reject unsupported indirect,
-   partitioned or delta semantics rather than treating uncovered entries as
-   good. A missing or unusable source may be replaced by other permitted
-   evidence, not by weakening policy.
+1. Use the next certificate on the selected path as issuer. Match the
+   certificate issuer, CRL issuer and signer subject as distinguished names,
+   not display strings or just DER. OpenSSL uses `X509_NAME_cmp`. On Windows
+   `CertCompareCertificateName` distinguishes equivalent string encodings,
+   so SSC compares Crypt32-decoded attributes with ASCII case and whitespace
+   normalization, preserving attribute OIDs, RDN order and grouping.
+2. Compare the CRL AKI key identifier with the issuer's SKI when both exist.
+   An absent SKI is not a mismatch. An AKI issuer/serial pair must match the
+   signer's issuer name and exact serial. Require `cRLSign` if KeyUsage is
+   present. Always verify the signature with the selected issuer's key.
+3. As in .NET on Unix, an authenticated matching serial means **revoked**,
+   even on an expired or not-yet-current list, without `nextUpdate`, or with
+   a future entry date. The date is metadata, not a filter. A different list
+   omitting the serial cannot clear a revocation. Only a **good** outcome
+   requires `thisUpdate <= verification_time < nextUpdate`. SSC deliberately
+   requires both bounds for good status, even where .NET accepts a list
+   without a deadline. Among equivalent outcomes prefer the latest
+   `thisUpdate`; ties keep input order.
+4. Work from the anchor toward the leaf. As in .NET on Unix, a revoked
+   issuer makes its checked descendants unknown. Unknown status at the root
+   adds no error, including when the root is also the leaf. A self-issued
+   untrusted root remains `untrusted_root`. An authenticated revocation of a
+   checked root still fails. Never exempt the last certificate of a partial path.
+
+`chain_element::revocation` contains a `status` (`not_checked`, `good`,
+`revoked` or `unknown`), a `failure` reason for unknown status, and the
+optional `crl_index` in the original policy for authenticated evidence.
+Reasons distinguish missing or revoked issuers, unauthorized signers,
+missing evidence, wrong authority identifiers, invalid signatures, stale
+or future lists and missing update deadlines.
+
+Issued certificates with unknown status set `revocation_status_unknown`.
+OpenSSL also sets `offline_revocation`, as in .NET on Unix. With Windows
+native crypto the extra bit indicates an advertised CRL or OCSP source:
+`CryptGetObjectUrl` inspects extensions only, without fetching. Neither
+flag proves a network failure. `revoked` and required unknown results make
+`trusted` false without clearing existing chain errors or changing native
+status codes. Operational failures and invalid policies return API errors.
 
 ## Retrieval, caching and OCSP
 
@@ -170,7 +187,7 @@ reproduce every platform-specific outcome:
 
 - **Windows native:** [ChainPal.Windows.BuildChain.cs](https://github.com/dotnet/runtime/blob/cb0d02446afbdd8820f4097752ddc5cf375ecf6b/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/ChainPal.Windows.BuildChain.cs)
   maps scope and cache-only flags to Crypt32 `CertGetCertificateChain`.
-  CNG handles keys, not chain policy. Cache-only is not `supplied_only`;
+  CNG handles keys, not chain policy. Cache-only is not supplied-only;
   evaluate explicit CRLs against the selected path without ambient evidence.
 - **OpenSSL on Linux and Windows:** [.NET's OpenSslCrlCache](https://github.com/dotnet/runtime/blob/cb0d02446afbdd8820f4097752ddc5cf375ecf6b/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslCrlCache.cs)
   looks up distribution points and cached lists before downloading.
@@ -179,18 +196,7 @@ reproduce every platform-specific outcome:
   for unresolved status. SSC must not assume an OpenSSL flag alone implements
   `exclude_root`, downloading or OCSP.
 
-## Results and rollout
-
-Report `not_checked`, `good`, `revoked` or `revocation_unknown` per element,
-with evidence source and an explicit reason for unknown status. Distinguish
-`missing_evidence`, `retrieval_offline`, `stale`, `invalid_signature`,
-`wrong_issuer`, `insufficient_scope` and `responder_unknown`. If the cause
-cannot be isolated, use `indeterminate`, not `retrieval_offline`. Map .NET's
-[Revoked, RevocationStatusUnknown and OfflineRevocation](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.x509certificates.x509chainstatusflags?view=net-11.0)
-to a revoked verdict, unknown verdict and offline diagnostic respectively.
-Required checks that are revoked or unknown yield `trusted == false`.
-An invalid policy or an unsupported guarantee returns an API error, not a
-trust verdict. Never switch providers to complete a check.
+## Rollout
 
 | Stage | Deliverable and acceptance |
 | --- | --- |

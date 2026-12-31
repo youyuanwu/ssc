@@ -25,7 +25,7 @@ cmake --build build\windows-dev --target ssc_dotnet_check --parallel 1
 ```
 
 The [CMake target](../CMakeLists.txt) builds `ssc_dotnet_probe` and runs
-all eight deterministic suites with the seven public fixtures in [tests](..).
+all nine deterministic suites with the seven public fixtures in [tests](..).
 To rerun one suite, use the built probe:
 
 ```powershell
@@ -34,12 +34,13 @@ dotnet run --project tests\dotnet -- $probe --suite pkcs12
 dotnet run --project tests\dotnet -- $probe --suite chains
 dotnet run --project tests\dotnet -- $probe --suite hostnames
 dotnet run --project tests\dotnet -- $probe --suite crls
+dotnet run --project tests\dotnet -- $probe --suite revocation
 dotnet run --project tests\dotnet -- $probe --suite certificates tests\certificate.pem tests\authority.pem
 ```
 
 `dotnet run` rebuilds the C# project, **not the C++ probe**. After a native
 change, rebuild `ssc_dotnet_probe` or rerun `ssc_dotnet_check`. Passing
-certificate paths without `--suite` runs all eight suites with those fixtures.
+certificate paths without `--suite` runs all nine suites with those fixtures.
 Supply only public certificates, one per file.
 
 | Suite | What it checks | Implementations |
@@ -48,6 +49,7 @@ Supply only public certificates, one per file.
 | `chains` | Offline system and custom trust, application policy and EKU, mixed issuer stores, rotation, verification time, path order and rejection statuses | [C#](Chains.cs) / [C++](Chains.cpp) |
 | `hostnames` | DNS and IP SANs, wildcard and CN settings, malformed names and extensions | [C#](Hostnames.cs) / [C++](Hostnames.cpp) |
 | `crls` | CRL inspection, signature verification, serial lookup, DER and PEM interoperability | [C#](Crls.cs) / [C++](Crls.cpp) |
+| `revocation` | Offline status and scope against .NET, supplied CRLs, issuer authorization, time boundaries, conflicting evidence and [Linux cached CRLs](CachedRevocation.cs) | [C#](Revocation.cs) / [C++](Chains.cpp) |
 | `enveloped` | CMS encryption and decryption with two RSA recipients | [C#](Enveloped.cs) / [C++](Enveloped.cpp) |
 | `signatures` | Key interchange, raw signatures and self-signed certificates | [C#](Signatures.cs) / [C++](Signatures.cpp) |
 | `signed` | Attached and detached CMS signatures | [C#](Signed.cs) / [C++](Signed.cpp) |
@@ -178,6 +180,22 @@ For `chains`, each case sends `verification-time` as Unix seconds, `trust-mode`
 and `extra` lists and a `leaf` certificate. An empty field
 ends each list; an empty `verification-time` ends the provider's cases.
 Only public DER certificates cross the pipe for this suite.
+
+`revocation` uses the same exchange, adding `revocation-mode`, `revocation-flag`
+and a list of DER `crl` values terminated by an empty field before `leaf`.
+Each element also returns `revocation` (status or unknown reason, optionally
+followed by `:` and the zero-based evidence index). Without supplied evidence
+the reference uses .NET `Offline`. For SSC's explicit CRL collection, the
+reference checks the underlying path with `NoCheck` and the runner asserts
+the expected outcomes from the signed fixtures separately.
+
+On Linux the suite also checks `EntireChain` on a root against .NET 11
+`Offline` using the identical signed CRL. Each reference process gets
+a fresh temporary `HOME` containing only its test data, so neither a
+previous cache entry nor a machine trust change is needed. The cache
+filename follows .NET 11 `OpenSslCrlCache` for the fixed `CN=SSC Root`
+issuer and distribution point. Only the managed reference reads this
+cache; the SSC probe receives DER over the pipe.
 
 For `hostnames`, send a public DER `certificate` followed by `hostname`
 fields. An empty hostname ends the list; an empty certificate ends the

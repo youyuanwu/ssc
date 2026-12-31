@@ -26,7 +26,7 @@ jobs:
           cmakeVersion: '4.3.1'
           ninjaVersion: '1.13.2'
       - uses: actions/setup-dotnet@v6
-        if: matrix.preset == 'windows-dev'
+        if: matrix.preset == 'windows-dev' || matrix.preset == 'linux-dev'
         with:
           dotnet-version: '11.0.x'
       - name: Install Clang module dependencies
@@ -59,6 +59,9 @@ jobs:
           ctest --test-dir $dir --output-on-failure --no-tests=error
           if ('${{ matrix.preset }}' -eq 'windows-dev') {
               cmake --build $dir --target ssc_dotnet_check
+          } elseif ('${{ matrix.preset }}' -eq 'linux-dev') {
+              cmake --build $dir --target ssc_dotnet_probe
+              dotnet run --project tests/dotnet --artifacts-path "$dir/tests/dotnet" -- "$dir/tests/ssc_dotnet_probe" --suite revocation
           }
           cmake --install $dir --prefix $prefix
           cmake -G Ninja -S tests/consumer -B build/consumer "-DCMAKE_PREFIX_PATH=$prefix" -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DUSE_MODULES=${{ matrix.consumer_modules }}

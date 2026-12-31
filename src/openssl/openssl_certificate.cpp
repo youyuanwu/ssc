@@ -51,9 +51,28 @@ struct openssl_certificate final : certificate_impl {
         if (bits <= 0) return failure("EVP_PKEY_get_bits", errc::provider_failure);
         return static_cast<unsigned>(bits);
     }
+    result<chain_status_flags> unknown_revocation_flags() const override
+    {
+        return chain_status_flags::revocation_status_unknown | chain_status_flags::offline_revocation;
+    }
     result<byte_view> encoded_name(bool for_issuer) const override
     {
         return name_der(for_issuer ? X509_get_issuer_name(cert_.get()) : X509_get_subject_name(cert_.get()));
+    }
+    result<bool> matches_name(bool for_issuer, byte_view candidate) const override
+    {
+        auto name = for_issuer ? X509_get_issuer_name(cert_.get()) : X509_get_subject_name(cert_.get());
+        const bool marked = ERR_set_mark() == 1;
+        auto other = decode<d2i_X509_NAME, X509_NAME_free>(candidate);
+        int comparison = other ? X509_NAME_cmp(name, other.get()) : -2;
+        auto code = ERR_peek_last_error();
+        if (marked) ERR_pop_to_mark();
+        else ERR_clear_error();
+        if (comparison == -2) {
+            return std::unexpected(error{errc::provider_failure, other ? "X509_NAME_cmp" : "d2i_X509_NAME",
+                error_source::openssl, code});
+        }
+        return comparison == 0;
     }
     result<distinguished_name> subject() const override { return read_name(X509_get_subject_name(cert_.get())); }
     result<distinguished_name> issuer() const override { return read_name(X509_get_issuer_name(cert_.get())); }

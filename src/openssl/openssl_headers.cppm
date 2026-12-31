@@ -64,7 +64,7 @@ using ::X509_CRL_get0_lastUpdate, ::X509_CRL_get0_nextUpdate, ::X509_CRL_get_REV
 using ::X509_CRL_get_ext_count, ::X509_CRL_get_ext, ::X509_REVOKED, ::X509_REVOKED_get0_revocationDate;
 using ::X509_REVOKED_get_ext_count, ::X509_REVOKED_get_ext;
 using ::X509_NAME, ::X509_NAME_ENTRY_get_data, ::X509_NAME_ENTRY_get_object, ::X509_NAME_ENTRY_set;
-using ::X509_NAME_add_entry_by_txt, ::X509_NAME_entry_count, ::X509_NAME_free, ::X509_NAME_get0_der;
+using ::X509_NAME_add_entry_by_txt, ::X509_NAME_cmp, ::X509_NAME_entry_count, ::X509_NAME_free, ::X509_NAME_get0_der;
 using ::X509_NAME_get_entry, ::X509_NAME_get_index_by_NID, ::X509_NAME_new;
 using ::d2i_X509, ::d2i_X509_NAME, ::i2d_X509, ::i2d_X509_NAME, ::i2d_X509_SIG;
 using ::AUTHORITY_KEYID_free, ::BASIC_CONSTRAINTS, ::BASIC_CONSTRAINTS_free, ::BASIC_CONSTRAINTS_new;

@@ -23,8 +23,11 @@ bool mixed_round_trip()
     if (invalid_crl || invalid_crl.error().code != ssc::x509::certificate_errc::invalid_encoding) return false;
     ssc::x509::chain_policy policy;
     policy.trust_mode = ssc::x509::chain_trust_mode::custom_root_trust;
+    policy.revocation_mode = ssc::x509::revocation_mode::offline;
+    policy.revocation_flag = ssc::x509::revocation_flag::end_certificate_only;
     auto path = ssc::x509::chain::build(matches->at(0), policy);
     if (!path || path->trusted || path->status == ssc::x509::chain_status_flags::none) return false;
+    if (path->elements.at(0).revocation.status != ssc::x509::revocation_status::unknown) return false;
     auto memory = ssc::x509::certificate_store::open_memory();
     if (!memory) return false;
     auto install = memory->import_identity(matches->at(0), "unused");
