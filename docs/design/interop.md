@@ -43,6 +43,14 @@ without an authority key identifier, including [provider differences](validation
 Crypt32 reports partial chains at path level; OpenSSL also identifies the
 final available element.
 
+Application policy comparisons cover client/server and private OIDs, multiple
+required purposes, absent, empty and wildcard EKUs, root and intermediate
+restrictions and their inherited error depths. They also check Microsoft
+Application Policies precedence, opaque qualifiers, and the structure of
+issuance policies, mappings, constraints and Inhibit Any Policy. Malformed
+extensions are tested without a purpose and with matching and nonmatching
+EKUs, including the combined error flags and affected certificate depth.
+
 For system trust, both providers reject a disposable root supplied only in
 `ExtraStore`. The OpenSSL child uses isolated default paths to check empty
 settings, a mixed CA bundle, plain and hashed filenames, and valid PEM

@@ -18,6 +18,7 @@ inline constexpr auto CP_UTF8 = values::cp_utf8;
 inline constexpr auto CERT_CHAIN_DISABLE_AIA = values::cert_chain_disable_aia;
 inline constexpr auto CERT_CHAIN_DISABLE_AUTH_ROOT_AUTO_UPDATE = values::cert_chain_disable_auth_root_auto_update;
 inline constexpr auto CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL = values::cert_chain_cache_only_url_retrieval;
+inline constexpr auto USAGE_MATCH_TYPE_AND = values::usage_match_type_and;
 inline const auto& CERT_CHAIN_POLICY_BASE = values::cert_chain_policy_base;
 inline constexpr auto MB_ERR_INVALID_CHARS = values::mb_err_invalid_chars;
 inline constexpr auto WC_ERR_INVALID_CHARS = values::wc_err_invalid_chars;

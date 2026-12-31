@@ -41,8 +41,7 @@ static partial class Checks
 
         void Check(Probe probe, string? systemCase = null)
         {
-            using var chain = new X509Chain();
-            var policy = chain.ChainPolicy;
+            var policy = new X509ChainPolicy();
             policy.TrustMode = X509ChainTrustMode.CustomRootTrust;
             policy.RevocationMode = X509RevocationMode.NoCheck;
             policy.DisableCertificateDownloads = true;
@@ -54,13 +53,17 @@ static partial class Checks
             }
             void Compare(string label, X509Certificate2 target, X509ChainStatusFlags expected,
                 (X509ChainStatusFlags Status, int Depth, X509Certificate2? Issuer)? openssl = null,
-                bool useDefaultBundle = false, X509Certificate2? systemIssuer = null)
+                bool useDefaultBundle = false, X509Certificate2? systemIssuer = null, string[]? purposes = null)
             {
+                using var chain = new X509Chain { ChainPolicy = policy.Clone() };
+                foreach (var id in purposes ?? []) chain.ChainPolicy.ApplicationPolicy.Add(new Oid(id));
                 bool trusted = chain.Build(target);
                 var status = chain.ChainStatus.Aggregate(X509ChainStatusFlags.NoError, (s, x) => s | x.Status);
                 var timestamp = new DateTimeOffset(policy.VerificationTime).ToUnixTimeSeconds();
                 probe.Send("verification-time", timestamp.ToString(System.Globalization.CultureInfo.InvariantCulture));
                 probe.Send("trust-mode", useDefaultBundle ? "System" : policy.TrustMode.ToString());
+                foreach (Oid purpose in chain.ChainPolicy.ApplicationPolicy) probe.Send("application-policy", purpose.Value!);
+                probe.Send("application-policy", "");
                 if (useDefaultBundle) probe.Send("root", "");
                 else SendStore("root", policy.CustomTrustStore);
                 if (systemIssuer == null) SendStore("extra", policy.ExtraStore);
@@ -86,7 +89,8 @@ static partial class Checks
                     if (probe.Provider == "openssl")
                     {
                         // Crypt32 reports PartialChain only on the path; OpenSSL identifies the last element.
-                        if (expected == X509ChainStatusFlags.PartialChain && i == count - 1) expectedFlags = expected;
+                        if (expected.HasFlag(X509ChainStatusFlags.PartialChain) && i == count - 1)
+                            expectedFlags |= X509ChainStatusFlags.PartialChain;
                         if (openssl is { } alternate)
                         {
                             if (i == 1 && alternate.Issuer != null) expectedCert = alternate.Issuer;
@@ -120,6 +124,7 @@ static partial class Checks
             Compare("missing issuer", leaf, X509ChainStatusFlags.PartialChain);
             policy.ExtraStore.Add(issuer);
             Compare("trusted", leaf, X509ChainStatusFlags.NoError);
+            CheckApplications();
             if (probe.Provider == "openssl")
             {
                 // Only the native child sees the default CA file. .NET uses the same root explicitly.
@@ -166,6 +171,112 @@ static partial class Checks
             policy.ExtraStore.Add(unrelated);
             Compare("system rejects extra root", unrelated, X509ChainStatusFlags.UntrustedRoot);
             probe.Send("verification-time", "");
+
+            void CheckApplications()
+            {
+                const string server = "1.3.6.1.5.5.7.3.1", client = "1.3.6.1.5.5.7.3.2";
+                const string any = "2.5.29.37.0", custom = "1.3.6.1.4.1.55555.1";
+                const X509ChainStatusFlags ok = X509ChainStatusFlags.NoError, denied = X509ChainStatusFlags.NotValidForUsage;
+                static X509EnhancedKeyUsageExtension Eku(params string[] ids)
+                {
+                    var oids = new OidCollection();
+                    foreach (var id in ids) oids.Add(new Oid(id));
+                    return new X509EnhancedKeyUsageExtension(oids, false);
+                }
+                X509Certificate2 Issue(byte serial, params X509Extension[] extensions)
+                {
+                    var request = Request("Leaf", leafKey, null);
+                    foreach (var extension in extensions) request.CertificateExtensions.Add(extension);
+                    return request.Create(signer, start, start.AddDays(1), new byte[] { serial });
+                }
+                using var serverLeaf = Issue(8, Eku(server));
+                using var multi = Issue(9, Eku(client, server, custom));
+                using var wildcard = Issue(10, Eku(any));
+                Compare("absent EKU", leaf, ok, purposes: [client, custom]);
+                Compare("server auth", serverLeaf, ok, purposes: [server]);
+                Compare("client auth denied", serverLeaf, denied, purposes: [client]);
+                Compare("all required", serverLeaf, denied, purposes: [server, client]);
+                Compare("all present", multi, ok, purposes: [client, custom, server]);
+                Compare("any EKU extension", wildcard, ok, purposes: [custom, client]);
+                Compare("any EKU requested", serverLeaf, denied, purposes: [any]);
+                using var empty = Issue(13, new X509Extension("2.5.29.37", new byte[] { 0x30, 0 }, false));
+                Compare("empty EKU", empty, denied, purposes: [server]);
+                if (probe.Provider == "openssl")
+                    Compare("system application policy", serverLeaf, denied, useDefaultBundle: true, purposes: [client]);
+                const string applications = "1.3.6.1.4.1.311.21.10";
+                const X509ChainStatusFlags invalidPolicy = X509ChainStatusFlags.InvalidExtension |
+                    X509ChainStatusFlags.InvalidPolicyConstraints;
+                static X509Extension Policies(string extension, string purpose, bool qualifier = false)
+                {
+                    var writer = new AsnWriter(AsnEncodingRules.DER);
+                    writer.PushSequence();
+                    writer.PushSequence();
+                    writer.WriteObjectIdentifier(purpose);
+                    if (qualifier)
+                    {
+                        // .NET treats the optional qualifier as opaque, even for a known qualifier OID.
+                        writer.PushSequence();
+                        writer.PushSequence();
+                        writer.WriteObjectIdentifier("1.3.6.1.5.5.7.2.1");
+                        writer.WriteCharacterString(UniversalTagNumber.UTF8String, "informational");
+                        writer.PopSequence();
+                        writer.PopSequence();
+                    }
+                    writer.PopSequence();
+                    writer.PopSequence();
+                    return new X509Extension(extension, writer.Encode(), false);
+                }
+                using var overridden = Issue(11, Eku(server), Policies(applications, client));
+                Compare("application policy permits", overridden, ok, purposes: [client]);
+                Compare("application policy overrides EKU", overridden, denied, purposes: [server]);
+                using var malformed = Issue(14, Eku(server), new X509Extension(applications, new byte[] { 5, 0 }, false));
+                Compare("malformed application policy", malformed, invalidPolicy, purposes: [server]);
+                using var qualified = Issue(15, Eku(client), Policies(applications, server, qualifier: true));
+                Compare("opaque qualifier", qualified, ok);
+                Compare("qualified policy permits", qualified, ok, purposes: [server]);
+                Compare("qualified policy denies", qualified, denied, purposes: [client]);
+                byte serial = 16;
+                foreach (var oid in new[] { "2.5.29.32", "2.5.29.33", "2.5.29.36", "2.5.29.54" })
+                {
+                    using var invalid = Issue(serial++, Eku(server), new X509Extension(oid, new byte[] { 5, 0 }, false));
+                    Compare($"malformed {oid}", invalid, invalidPolicy);
+                    Compare($"malformed {oid}, matching EKU", invalid, invalidPolicy, purposes: [server]);
+                    Compare($"malformed {oid}, wrong EKU", invalid, invalidPolicy | denied, purposes: [client]);
+                }
+                using var issuance = Issue(20, Eku(server), Policies("2.5.29.32", client, qualifier: true));
+                Compare("issuance policy does not restrict EKU", issuance, ok, purposes: [server]);
+                Compare("issuance policy does not grant EKU", issuance, denied, purposes: [client]);
+                using var valid = Issue(21, Eku(server),
+                    new X509Extension("2.5.29.33", Convert.FromHexString("300A300806022A0306022A04"), false),
+                    new X509Extension("2.5.29.36", Convert.FromHexString("3006800101810102"), false),
+                    new X509Extension("2.5.29.54", Convert.FromHexString("020101"), false));
+                Compare("valid issuance policy fields", valid, ok, purposes: [server]);
+                using var missingSubject = Issue(22, Policies("2.5.29.33", custom));
+                Compare("incomplete policy mapping", missingSubject, invalidPolicy, purposes: [server]);
+                using var badOrder = Issue(23, new X509Extension("2.5.29.36", Convert.FromHexString("3006810102800101"), false));
+                Compare("out-of-order policy constraints", badOrder, invalidPolicy);
+                using var trailing = Issue(24, new X509Extension(applications, Convert.FromHexString("300A300806022A0305000500"), false));
+                Compare("multiple qualifier fields", trailing, invalidPolicy);
+
+                var original = policy;
+                policy = original.Clone();
+                policy.ExtraStore.Clear();
+                Compare("missing issuer and wrong usage", serverLeaf, denied | X509ChainStatusFlags.PartialChain, purposes: [client]);
+                var ca = Request("Issuer", issuerKey, 1);
+                ca.CertificateExtensions.Add(Eku(client));
+                using var restrictedIssuer = ca.Create(root, from, until, new byte[] { 12 });
+                policy.ExtraStore.Add(restrictedIssuer);
+                Compare("issuer constraint", multi, denied, purposes: [server]);
+                Compare("issuer permits", multi, ok, purposes: [client]);
+                policy = original.Clone();
+                var anchor = Request("Root", rootKey, 2);
+                anchor.CertificateExtensions.Add(Eku(server));
+                using var restrictedRoot = anchor.CreateSelfSigned(from, until);
+                policy.CustomTrustStore.Clear();
+                policy.CustomTrustStore.Add(restrictedRoot);
+                Compare("root constraint", multi, denied, purposes: [client]);
+                policy = original;
+            }
         }
 
         var directory = Directory.CreateTempSubdirectory("ssc-chain-");

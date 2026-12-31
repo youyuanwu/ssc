@@ -29,8 +29,8 @@ static chain_status_flags chain_status(DWORD errors)
     // These portable flags use the corresponding .NET and CERT_TRUST_STATUS bits.
     using enum chain_status_flags;
     constexpr auto known = std::to_underlying(not_time_valid | revoked | not_signature_valid | not_valid_for_usage |
-        untrusted_root | invalid_extension | invalid_basic_constraints | partial_chain | has_weak_signature |
-        explicit_distrust | has_not_supported_critical_extension);
+        untrusted_root | invalid_extension | invalid_policy_constraints | invalid_basic_constraints | partial_chain |
+        has_weak_signature | explicit_distrust | has_not_supported_critical_extension);
     auto flags = static_cast<chain_status_flags>(errors & known);
     return (errors & ~known) ? flags | other : flags;
 }
@@ -67,6 +67,11 @@ result<chain_result> windows_chain(const certificate& leaf, const chain_policy& 
     auto at = file_time(time);
     CERT_CHAIN_PARA parameters{};
     parameters.cbSize = sizeof(parameters);
+    auto purposes = purpose_ids(policy.application_policy);
+    if (!purposes.empty()) {
+        parameters.RequestedUsage.dwType = USAGE_MATCH_TYPE_AND;
+        parameters.RequestedUsage.Usage = {static_cast<DWORD>(purposes.size()), purposes.data()};
+    }
     PCCERT_CHAIN_CONTEXT raw_chain = nullptr;
     if (!CertGetCertificateChain(engine.get(), target.get(), &at, extra->get(), &parameters,
         offline | CERT_CHAIN_DISABLE_AUTH_ROOT_AUTO_UPDATE, nullptr, &raw_chain)) {

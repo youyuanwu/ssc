@@ -1,6 +1,7 @@
 module ssc.x509.backend:openssl_extensions;
 import std;
 import ssc.native.openssl;
+import ssc.x509.der;
 import :types;
 import :openssl_names;
 
@@ -63,6 +64,78 @@ result<void> purposes(byte_view input, enhanced_key_usage& value)
         auto id = oid(sk_ASN1_OBJECT_value(eku.get(), i));
         if (!id) return std::unexpected(id.error());
         value.purposes.push_back(std::move(*id));
+    }
+    return {};
+}
+
+static result<void> policy_id(der::reader& fields, enhanced_key_usage* usage)
+{
+    auto field = fields.take();
+    if (!field || field->tag != 0x06) return der::invalid("policy identifier");
+    auto object = decode<d2i_ASN1_OBJECT, ASN1_OBJECT_free>(field->encoded);
+    if (!object) return failure("d2i_ASN1_OBJECT");
+    if (usage) {
+        auto id = oid(object.get());
+        if (!id) return std::unexpected(id.error());
+        usage->purposes.push_back(std::move(*id));
+    }
+    return {};
+}
+
+// .NET decodes SkipCerts as a DER Int32, including for the implicit [0] and [1] tags.
+static bool policy_integer(byte_view value)
+{
+    if (value.empty() || value.size() > sizeof(std::int32_t)) return false;
+    if (value.size() == 1) return true;
+    const auto first = der::octet(value[0]);
+    const auto second = der::octet(value[1]);
+    return !(first == 0 && second < 128) && !(first == 255 && second >= 128);
+}
+
+result<void> policy_encoding(const extension& entry, certificate_limits limits, enhanced_key_usage* usage = nullptr)
+{
+    der::reader input(entry.value);
+    auto outer = input.take();
+    if (!outer || !input.empty()) return der::invalid("policy extension");
+    if (entry.oid == "2.5.29.54") {
+        if (outer->tag != 0x02 || !policy_integer(outer->value)) return der::invalid("inhibit any policy");
+        return {};
+    }
+    if (outer->tag != 0x30) return der::invalid("policy sequence");
+    der::reader entries(outer->value);
+    if (entry.oid == "2.5.29.36") {
+        unsigned next = 0x80;
+        while (!entries.empty()) {
+            auto field = entries.take();
+            if (!field || field->tag < next || field->tag > 0x81 || !policy_integer(field->value)) {
+                return der::invalid("policy constraints");
+            }
+            next = field->tag + 1;
+        }
+        return {};
+    }
+
+    const bool mappings = entry.oid == "2.5.29.33";
+    std::size_t elements = 1;
+    while (!entries.empty()) {
+        auto item = entries.take();
+        if (!item || item->tag != 0x30) return der::invalid("policy entry");
+        der::reader fields(item->value);
+        if (auto status = policy_id(fields, usage); !status) return status;
+        elements += 2;
+        if (mappings) {
+            if (auto status = policy_id(fields, nullptr); !status) return status;
+            ++elements;
+        } else if (!fields.empty()) {
+            // PolicyInformation has one optional opaque value. OpenSSL's
+            // CERTIFICATEPOLICIES decoder also interprets its qualifiers.
+            if (!fields.take()) return der::invalid("policy qualifiers");
+            ++elements;
+        }
+        if (!fields.empty()) return der::invalid("trailing policy fields");
+        if (elements > limits.max_elements || limits.max_depth < 3) {
+            return std::unexpected(error{errc::limit_exceeded, "policy structure"});
+        }
     }
     return {};
 }

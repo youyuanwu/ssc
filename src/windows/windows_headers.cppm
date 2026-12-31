@@ -96,6 +96,7 @@ inline constexpr auto cp_utf8 = CP_UTF8;
 inline constexpr auto cert_chain_disable_aia = CERT_CHAIN_DISABLE_AIA;
 inline constexpr auto cert_chain_disable_auth_root_auto_update = CERT_CHAIN_DISABLE_AUTH_ROOT_AUTO_UPDATE;
 inline constexpr auto cert_chain_cache_only_url_retrieval = CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL;
+inline constexpr auto usage_match_type_and = USAGE_MATCH_TYPE_AND;
 inline const auto cert_chain_policy_base = CERT_CHAIN_POLICY_BASE;
 inline constexpr auto mb_err_invalid_chars = MB_ERR_INVALID_CHARS;
 inline constexpr auto wc_err_invalid_chars = WC_ERR_INVALID_CHARS;

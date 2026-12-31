@@ -1,7 +1,9 @@
 module ssc.x509.backend;
 import std;
 import ssc.native.openssl;
+import ssc.x509.der;
 import :openssl_names;
+import :openssl_extensions;
 import :openssl_trust;
 
 using namespace ssc::native::openssl;
@@ -33,6 +35,68 @@ static chain_status_flags chain_status(int code)
     case X509_V_ERR_UNHANDLED_CRITICAL_EXTENSION: return has_not_supported_critical_extension;
     default: return other;
     }
+}
+
+static result<bool> permits_application(const certificate& cert, std::span<const std::string> requested)
+{
+    // Microsoft Application Policies takes precedence over EKU, including an empty list.
+    auto found = cert.find_extension("1.3.6.1.4.1.311.21.10");
+    if (!found) return std::unexpected(found.error());
+    const bool application = found->has_value();
+    if (!application) {
+        found = cert.find_extension(enhanced_key_usage::oid);
+        if (!found) return std::unexpected(found.error());
+        if (!*found) return true;
+    }
+    const auto& entry = **found;
+    const auto limits = backend::native(cert).limits;
+    enhanced_key_usage usage;
+    if (application) {
+        if (auto status = openssl::policy_encoding(entry, limits, &usage); !status) return std::unexpected(status.error());
+    } else {
+        if (auto status = der::check(entry.value, limits); !status) return std::unexpected(status.error());
+        if (auto status = openssl::purposes(entry.value, usage); !status) return std::unexpected(status.error());
+    }
+    auto allows = [&](std::string_view id) { return std::ranges::contains(usage.purposes, id); };
+    return allows(enhanced_key_usage::any) || std::ranges::all_of(requested, allows);
+}
+
+static result<void> check_issuance_encoding(const certificate& cert)
+{
+    for (auto id : {"2.5.29.32", "2.5.29.33", "2.5.29.36", "2.5.29.54"}) {
+        auto found = cert.find_extension(id);
+        if (!found) return std::unexpected(found.error());
+        if (*found) {
+            auto status = openssl::policy_encoding(**found, backend::native(cert).limits);
+            if (!status) return status;
+        }
+    }
+    return {};
+}
+
+static result<void> check_application_policy(chain_result& path, std::span<const std::string> requested)
+{
+    // As in .NET's Unix chain processor, an issuer's restriction applies to every descendant.
+    bool denied = false;
+    for (auto& element : path.elements | std::views::reverse) {
+        const bool marked = ERR_set_mark() == 1;
+        auto encoding = check_issuance_encoding(element.cert);
+        auto allowed = permits_application(element.cert, requested);
+        if (marked) ERR_pop_to_mark();
+        else ERR_clear_error();
+        auto malformed = [](const error& e) {
+            return e.code == certificate_errc::invalid_encoding || e.code == certificate_errc::duplicate_extension;
+        };
+        if (!encoding && !malformed(encoding.error())) return std::unexpected(encoding.error());
+        if (!allowed && !malformed(allowed.error())) return std::unexpected(allowed.error());
+        if (!encoding || !allowed) {
+            element.status = element.status | chain_status_flags::invalid_extension |
+                chain_status_flags::invalid_policy_constraints;
+        }
+        if (allowed && !*allowed) denied = true;
+        if (denied) element.status = element.status | chain_status_flags::not_valid_for_usage;
+    }
+    return {};
 }
 
 result<chain_result> openssl_chain(const certificate& leaf, const chain_policy& policy, std::chrono::sys_seconds time)
@@ -125,6 +189,8 @@ result<chain_result> openssl_chain(const certificate& leaf, const chain_policy& 
             element.native_status = result.native_status;
         }
     }
+    auto status = check_application_policy(result, policy.application_policy);
+    if (!status) return std::unexpected(status.error());
     return result;
 }
 

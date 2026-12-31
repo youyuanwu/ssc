@@ -10,6 +10,15 @@ using namespace ssc::native::windows;
 
 namespace ssc::x509::detail::windows {
 
+std::vector<LPSTR> purpose_ids(std::span<const std::string> purposes)
+{
+    // Crypt32 borrows the OID strings but declares its input array as LPSTR*.
+    std::vector<LPSTR> ids;
+    ids.reserve(purposes.size());
+    for (const auto& oid : purposes) ids.push_back(const_cast<char*>(oid.c_str()));
+    return ids;
+}
+
 FILETIME file_time(std::chrono::sys_seconds time)
 {
     using namespace std::chrono;

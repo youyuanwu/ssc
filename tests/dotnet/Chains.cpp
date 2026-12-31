@@ -31,6 +31,11 @@ void check_chains(const provider_context& ctx)
         auto mode = read_text("trust-mode");
         if (mode == "CustomRootTrust") policy.trust_mode = chain_trust_mode::custom_root_trust;
         else if (mode != "System") throw std::runtime_error("Invalid chain trust mode");
+        for (;;) {
+            auto oid = read_text("application-policy");
+            if (oid.empty()) break;
+            policy.application_policy.push_back(std::move(oid));
+        }
         read_store("root", policy.custom_trust_store);
         read_store("extra", policy.extra_store);
         auto target = certificate_loader::load(ctx, read_bytes("leaf")).value();

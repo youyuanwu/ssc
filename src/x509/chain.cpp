@@ -14,6 +14,9 @@ result<chain_result> chain::build(const certificate& leaf, const chain_policy& p
     if (policy.trust_mode == chain_trust_mode::system && !policy.custom_trust_store.empty()) {
         return std::unexpected(error{errc::invalid_argument, "custom trust store in system mode"});
     }
+    if (auto status = extension_collection::check_purpose_oids(policy.application_policy); !status) {
+        return std::unexpected(status.error());
+    }
     const auto time = policy.verification_time.value_or(floor<seconds>(system_clock::now()));
     if (time < sys_days{year{1950}/January/1} || time >= sys_days{year{10000}/January/1}) {
         return std::unexpected(error{errc::invalid_argument, "chain verification time"});

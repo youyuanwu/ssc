@@ -144,6 +144,9 @@ struct key_usage {
 
 struct enhanced_key_usage {
     static constexpr std::string_view oid = "2.5.29.37";
+    static constexpr char server_auth[] = "1.3.6.1.5.5.7.3.1";
+    static constexpr char client_auth[] = "1.3.6.1.5.5.7.3.2";
+    static constexpr char any[] = "2.5.29.37.0";
     std::vector<std::string> purposes;
 };
 
@@ -185,7 +188,9 @@ public:
 private:
     friend class certificate;
     friend class certificate_request;
+    friend class chain;
     static bool valid_oid(std::string_view oid);
+    static result<void> check_purpose_oids(std::span<const std::string> purposes);
     struct decoder {
         certificate_limits limits;
         const detail::backend* backend = nullptr;
@@ -437,6 +442,8 @@ struct chain_policy {
     certificate_collection custom_trust_store;
     certificate_collection extra_store;
     std::optional<std::chrono::sys_seconds> verification_time;
+    // All requested application-purpose OIDs must be permitted by the path.
+    std::vector<std::string> application_policy;
 };
 
 enum class chain_status_flags : std::uint32_t {
@@ -447,6 +454,7 @@ enum class chain_status_flags : std::uint32_t {
     not_valid_for_usage = 0x10,
     untrusted_root = 0x20,
     invalid_extension = 0x100,
+    invalid_policy_constraints = 0x200,
     invalid_basic_constraints = 0x400,
     partial_chain = 0x10000,
     has_weak_signature = 0x100000,

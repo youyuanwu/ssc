@@ -145,12 +145,10 @@ result<void> certificate_request::add_extension(request_extension value, bool cr
         }
     } else if (auto eku = std::get_if<enhanced_key_usage>(&value)) {
         if (eku->purposes.empty()) return bad_request("empty EKU");
-        if (eku->purposes.size() > 128) return std::unexpected(error{errc::limit_exceeded, "EKU count"});
+        if (auto status = extension_collection::check_purpose_oids(eku->purposes); !status) return status;
         std::set<std::string_view> seen;
         for (const auto& oid : eku->purposes) {
-            if (oid.size() > 128 || !extension_collection::valid_oid(oid) || !seen.insert(oid).second) {
-                return bad_request("EKU OID");
-            }
+            if (!seen.insert(oid).second) return bad_request("EKU OID");
         }
     } else if (auto san = std::get_if<subject_alternative_name>(&value)) {
         if (!san->other_names.empty() || !san->uris.empty() || !san->emails.empty()) {

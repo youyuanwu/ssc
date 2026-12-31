@@ -75,6 +75,7 @@ the caller has permission to use the key.
 | --- | --- | --- | --- |
 | `MatchesHostname` | `SecurityContextSsl::VerifyAsServerAuthCert` | [DNS/IP matching](identity.md); CN fallback opt-in | Planned |
 | `X509Chain`, `X509ChainPolicy`, `X509ChainTrustMode`, `X509ChainStatusFlags` | `GetCertificateChain`, `VerifyCertificate` | [System and custom root trust, extra intermediates, verification time and per-element status](validation.md) | Partial |
+| `X509ChainPolicy.ApplicationPolicy` | `GetCertChainContext`, `CertCheckEnhancedKeyUsage` | [All requested EKUs, including client/server purposes and issuer restrictions](validation.md#application-policy) | Supported |
 | `X509RevocationMode`, `X509RevocationFlag` | `ApplyCrlCheckingFlag` | [Explicit mode, independent scope, offline CRLs](revocation.md) | Planned |
 | `X509VerificationFlags` (revocation exceptions) | `IgnoreCrlOfflineError` | [Stage and depth diagnostics](validation.md); only OpenSF decides exceptions | Planned |
 | Online revocation and caching | CRL availability diagnostics | [Bounded CRL retrieval and OCSP](revocation.md) | Planned |

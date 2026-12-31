@@ -51,8 +51,7 @@ are invalid. A provider unable to represent a time (notably some Windows
 OpenSSL 3 builds) returns `not_supported`. At the exact `notAfter` second,
 OpenSSL 3 reports expiration while Crypt32 and OpenSSL 4 accept that second.
 SSC does not adjust the requested time. Both modes correspond to .NET `NoCheck` and
-`DisableCertificateDownloads = true`. It does **not** check revocation,
-hostname or TLS application purpose.
+`DisableCertificateDownloads = true`. Neither mode checks revocation or hostname.
 
 In custom mode, Crypt32 uses an exclusive root store and runs the same
 offline base chain policy. Its exclusive engine cannot also
@@ -80,6 +79,42 @@ retains the Crypt32 error mask (or a standalone base policy error) or the
 OpenSSL verification code. Crypt32 can report multiple failures and may
 report `partial_chain` only on the path. OpenSSL normally reports its first
 failure at a specific depth. A clean element alone is not a trust verdict.
+
+## Application policy
+
+`chain_policy::application_policy` corresponds to
+[X509ChainPolicy.ApplicationPolicy](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.x509certificates.x509chainpolicy.applicationpolicy?view=net-11.0).
+An empty list requests no particular purpose. Supply up to 128 canonical
+numeric OIDs of at most 128 bytes each. Use `enhanced_key_usage::server_auth`
+or `enhanced_key_usage::client_auth` for the two TLS roles. Listing both
+requires **both**, not either. Use distinct OIDs: Crypt32 and .NET on Unix
+can disagree on duplicate requests.
+
+- Each certificate, including the root, must permit every requested OID.
+  A missing EKU is unrestricted. A present, empty EKU permits no requested
+  purpose. `enhanced_key_usage::any` (`2.5.29.37.0`) in a certificate permits
+  all purposes. Requesting that OID does not disable checking.
+- Microsoft Application Policies (`1.3.6.1.4.1.311.21.10`) takes precedence
+  over EKU on the same certificate. Like .NET, SSC reads the policy
+  identifier and checks the framing of one optional qualifier field without
+  interpreting its contents.
+- A mismatch sets `not_valid_for_usage` on the restricting certificate and
+  its descendants, preserving other errors.
+
+Even with no requested application purpose, chain validation checks the
+encoding of Certificate Policies (`2.5.29.32`), Policy Mappings (`2.5.29.33`),
+Policy Constraints (`2.5.29.36`) and Inhibit Any Policy (`2.5.29.54`).
+Malformed policy data sets `invalid_policy_constraints` and `invalid_extension`
+on the affected certificate and prevents trust. A usage mismatch can be
+reported alongside these flags. This is a structural check, not issuance-policy
+matching: issuance policy OIDs neither grant nor restrict application purposes.
+
+Crypt32 receives `USAGE_MATCH_TYPE_AND` during path construction. Like
+[.NET on Unix](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/CertificatePolicy.cs#L249),
+SSC checks application policies on the path selected by OpenSSL. A policy
+mismatch alone therefore leaves the native OpenSSL verification code at
+zero. Check `trusted`, not `native_status`. This is not a complete TLS
+credential, KeyUsage, or peer identity check.
 
 ## Planned: peer validation
 

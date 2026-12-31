@@ -44,7 +44,7 @@ using ::ASN1_OCTET_STRING, ::ASN1_OCTET_STRING_free, ::ASN1_OCTET_STRING_new, ::
 using ::ASN1_STRING, ::ASN1_STRING_get0_data, ::ASN1_STRING_length, ::ASN1_STRING_set;
 using ::ASN1_STRING_to_UTF8, ::ASN1_STRING_type, ::ASN1_STRING_type_new;
 using ::ASN1_TIME, ::ASN1_TIME_adj, ::ASN1_TIME_check, ::ASN1_TIME_to_tm;
-using ::OBJ_obj2txt, ::OBJ_txt2nid, ::OBJ_txt2obj, ::d2i_ASN1_BIT_STRING, ::d2i_ASN1_OCTET_STRING;
+using ::OBJ_obj2txt, ::OBJ_txt2nid, ::OBJ_txt2obj, ::d2i_ASN1_BIT_STRING, ::d2i_ASN1_OBJECT, ::d2i_ASN1_OCTET_STRING;
 
 using ::X509, ::X509_free, ::X509_new, ::X509_add1_ext_i2d, ::X509_get_ext, ::X509_get_ext_by_OBJ, ::X509_get_ext_count;
 using ::X509_get0_notAfter, ::X509_get0_notBefore, ::X509_get0_pubkey, ::X509_get0_serialNumber;

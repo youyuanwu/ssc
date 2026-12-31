@@ -265,6 +265,49 @@ int main()
         }
     };
 
+    "chain_application_policy_checks_all_purposes_and_keeps_time_errors"_test = [] {
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = checked(provider_context::create(choice));
+            auto signer = checked(crypto::private_key::generate_ec(ctx, crypto::ec_curve::nist_p256));
+            auto request = checked(certificate_request::create("CN=SSC EKU", signer,
+                crypto::signature_scheme::ecdsa_p256_sha256));
+            request.add_extension(enhanced_key_usage{{enhanced_key_usage::server_auth, "1.2.3.4"}}, true).value();
+            auto start = sys_days{year{2025}/January/1};
+            auto cert = checked(request.create_self_signed(start, start + 24h));
+            chain_policy policy(ctx);
+            policy.trust_mode = chain_trust_mode::custom_root_trust;
+            checked(policy.custom_trust_store.add(cert));
+            policy.verification_time = start + 12h;
+            policy.application_policy = {"1.2.3.4", enhanced_key_usage::server_auth};
+            expect(checked(chain::build(cert, policy)).trusted);
+            policy.application_policy.push_back(enhanced_key_usage::client_auth);
+            auto denied = checked(chain::build(cert, policy));
+            expect(!denied.trusted && denied.status == chain_status_flags::not_valid_for_usage);
+            expect(denied.elements.at(0).status == denied.status);
+            policy.verification_time = start + 25h;
+            auto expired = checked(chain::build(cert, policy));
+            expect(!expired.trusted && expired.status ==
+                (chain_status_flags::not_valid_for_usage | chain_status_flags::not_time_valid));
+            policy.verification_time = start + 12h;
+            policy.application_policy.clear();
+            expect(checked(chain::build(cert, policy)).trusted);
+        }
+    };
+
+    "chain_rejects_invalid_application_policy_before_native_evaluation"_test = [] {
+        auto cert = checked(certificate_loader::load_file("authority.pem"));
+        chain_policy policy;
+        for (auto id : {""sv, "serverAuth"sv, "1.40.1"sv, "1.2.03"sv, "1.2.3\0.4"sv}) {
+            policy.application_policy = {std::string(id)};
+            auto invalid = chain::build(cert, policy);
+            expect(!invalid && invalid.error().code == errc::invalid_argument);
+        }
+        policy.application_policy.assign(129, enhanced_key_usage::server_auth);
+        auto excessive = chain::build(cert, policy);
+        expect(!excessive && excessive.error().code == errc::limit_exceeded);
+    };
+
     "chains_report_unsupported_critical_extensions_on_the_certificate"_test = [] {
         for (auto choice : {provider::cng, provider::openssl}) {
             if (!provider_context::available(choice)) continue;

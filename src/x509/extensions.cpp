@@ -23,6 +23,15 @@ bool extension_collection::valid_oid(std::string_view oid)
     }
 }
 
+result<void> extension_collection::check_purpose_oids(std::span<const std::string> purposes)
+{
+    if (purposes.size() > 128) return std::unexpected(error{errc::limit_exceeded, "EKU count"});
+    for (const auto& oid : purposes) {
+        if (oid.size() > 128 || !valid_oid(oid)) return std::unexpected(error{errc::invalid_argument, "EKU OID"});
+    }
+    return {};
+}
+
 result<std::optional<extension>> extension_collection::find(std::string_view oid) const
 {
     if (!valid_oid(oid)) return std::unexpected(error{errc::invalid_argument, "extension OID"});

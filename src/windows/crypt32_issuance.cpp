@@ -62,8 +62,7 @@ static result<bytes> encode_extension(const request_extension& ext)
         return encode(X509_KEY_USAGE, &bits);
     }
     if (auto eku = std::get_if<enhanced_key_usage>(&ext)) {
-        std::vector<LPSTR> ids;
-        for (const auto& oid : eku->purposes) ids.push_back(const_cast<char*>(oid.c_str()));
+        auto ids = windows::purpose_ids(eku->purposes);
         CERT_ENHKEY_USAGE purposes{static_cast<DWORD>(ids.size()), ids.data()};
         return encode(X509_ENHANCED_KEY_USAGE, &purposes);
     }

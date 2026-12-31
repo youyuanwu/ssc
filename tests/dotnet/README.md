@@ -43,7 +43,7 @@ Supply only public certificates, one per file.
 | Suite | What it checks | Implementations |
 | --- | --- | --- |
 | `certificates` | Metadata, extensions, searches, collections, PEM and PKCS#7 | [C#](Certificates.cs) / [C++](Certificates.cpp) |
-| `chains` | Offline system and custom trust, mixed issuer stores, rotation, verification time, path order and rejection statuses | [C#](Chains.cs) / [C++](Chains.cpp) |
+| `chains` | Offline system and custom trust, application policy and EKU, mixed issuer stores, rotation, verification time, path order and rejection statuses | [C#](Chains.cs) / [C++](Chains.cpp) |
 | `enveloped` | CMS encryption and decryption with two RSA recipients | [C#](Enveloped.cs) / [C++](Enveloped.cpp) |
 | `signatures` | Key interchange, raw signatures and self-signed certificates | [C#](Signatures.cs) / [C++](Signatures.cpp) |
 | `signed` | Attached and detached CMS signatures | [C#](Signed.cs) / [C++](Signed.cpp) |
@@ -170,7 +170,8 @@ replies on the probe's stdin only after seeing the expected request.
 | `done` | All native checks for this provider passed. |
 
 For `chains`, each case sends `verification-time` as Unix seconds, `trust-mode`
-(`System` or `CustomRootTrust`), the `root` and `extra` lists and a `leaf` certificate. An empty field
+(`System` or `CustomRootTrust`), the `application-policy` OIDs, the `root`
+and `extra` lists and a `leaf` certificate. An empty field
 ends each list; an empty `verification-time` ends the provider's cases.
 Only public DER certificates cross the pipe for this suite.
 
