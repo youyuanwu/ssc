@@ -1,4 +1,4 @@
-#include <ssc/x509.hpp>
+#include <ssc/tls.hpp>
 #include <utility>
 
 ssc::result<ssc::crypto::digest> module_digest(ssc::crypto::hasher stream);
@@ -17,6 +17,8 @@ bool mixed_round_trip()
     if (!collection) return false;
     auto matches = collection->find(ssc::x509::by_dns_san{"EXAMPLE.TEST"});
     if (!matches || matches->size() != 1) return false;
+    auto context = ssc::tls::certificate_context::create(matches->at(0));
+    if (context || context.error().code != ssc::crypto::key_errc::key_not_found) return false;
     auto hostname = matches->at(0).matches_hostname("EXAMPLE.test.", false, false);
     if (!hostname || !*hostname) return false;
     auto invalid_crl = ssc::x509::certificate_revocation_list::load(matches->at(0).raw_data());

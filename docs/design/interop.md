@@ -32,6 +32,14 @@ require explicit opt-in.
 
 ### Coverage
 
+The [TLS suite](../../tests/dotnet/Tls.cs) compares issuer order and root
+handling with .NET 11 for complete, partial, untrusted, expired and self-signed
+paths. Linux uses `SslStreamCertificateContext.Create` offline. On Windows,
+the factory can install intermediates in a CA store, so only the self-signed
+case calls it directly. Other Windows cases use its offline `X509Chain`
+settings and the selected backend's root rule. .NET verifies a signature
+from the retained SSC target after releasing the original native inputs.
+
 The [discovery suite](../../tests/dotnet/Discovery.cs) compares AIA URI
 enumeration with .NET and checks full-name CDP locations separately from
 issuer names. Mixed-name cases check opaque non-URI choices, malformed

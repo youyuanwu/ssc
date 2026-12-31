@@ -8,7 +8,7 @@ using System.Runtime.InteropServices;
 static int Usage()
 {
     Console.Error.WriteLine("Usage: Check <ssc_dotnet_probe> <public-certificate> [...] | " +
-        "--suite certificates <public-certificate> [...] | --suite chains|hostnames|crls|discovery|revocation|enveloped|signatures|signed|pkcs12 | " +
+        "--suite certificates <public-certificate> [...] | --suite chains|hostnames|crls|discovery|revocation|tls|enveloped|signatures|signed|pkcs12 | " +
         "--windows-stores | --windows-keys | --windows-identities");
     return 2;
 }
@@ -38,6 +38,7 @@ if (args[1] == "--suite")
     else if (args[2] == "crls") Checks.Crls(executable);
     else if (args[2] == "discovery") Checks.Discovery(executable);
     else if (args[2] == "revocation") Checks.Revocation(executable);
+    else if (args[2] == "tls") Checks.Tls(executable);
     else if (Checks.IdentitySuites.ContainsKey(args[2])) Checks.RunIdentities(executable, args[2]);
     else return Usage();
     return 0;
@@ -49,6 +50,7 @@ Checks.Hostnames(executable);
 Checks.Crls(executable);
 Checks.Discovery(executable);
 Checks.Revocation(executable);
+Checks.Tls(executable);
 Checks.Enveloped(executable);
 Checks.RunIdentities(executable);
 return Checks.Certificates(executable, args[1..]);

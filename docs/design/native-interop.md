@@ -2,7 +2,8 @@
 
 [Design index](README.md) | [Credential rotation](tls.md) | [Provider matrix](provider-parity.md)
 
-An application needs a credential it can actually pass to its TLS stack.
+**Planned.** The [offline certificate context](tls.md) is available now.
+An application also needs a credential it can pass to its TLS stack.
 Keep native types out of `ssc.tls`. Provide these **opt-in** adapters only
 when TLS and the corresponding backend are enabled:
 
@@ -17,8 +18,9 @@ Importing `ssc.tls` alone never imports either adapter.
 
 ## Preparation and lifetime
 
-`binding::prepare(snapshot, options)` returns `ssc::result<binding>`.
-The move-only binding retains the immutable credential snapshot, provider
+`binding::prepare(context, options)` selects the client or server role and
+returns `ssc::result<binding>`. The move-only binding retains the
+role-neutral `certificate_context`, provider
 state and native resources. Reject a wrong backend (`provider_mismatch`),
 wrong purpose, inaccessible key or unsupported option before publication.
 There is no generic raw key getter and no export/reimport step.

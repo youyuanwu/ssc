@@ -201,10 +201,13 @@ status codes. Operational failures and invalid policies return API errors.
 
 ## Retrieval, caching and OCSP
 
-Inspect [AIA and CRL distribution points](extensions.md#discovery-extensions)
-with `certificate::get_extension<T>()` without fetching. This does not
-enable online checks. Future online checks may retrieve CRLs from distribution
-points and use OCSP for unresolved status. Validate the OCSP response status,
+**CRL downloads and caching are deferred.** OpenSF delegates online retrieval
+to Crypt32 on Windows and does not fetch CRLs on Linux. SSC does not need
+its own downloader for the current OpenSF scope. Callers can inspect
+[AIA and CRL distribution points](extensions.md#discovery-extensions) with
+`certificate::get_extension<T>()` and supply CRLs directly for offline checks.
+
+OCSP remains a separate planned feature. Validate the OCSP response status,
 certificate ID, signature, issuer or authorized delegated responder, and
 freshness. Require a bounded age when an OCSP response omits `nextUpdate`.
 An OCSP `unknown` response is not an assertion of good standing.
@@ -237,5 +240,5 @@ reproduce every platform-specific outcome:
 | Stage | Deliverable and acceptance |
 | --- | --- |
 | P0 | Read, inspect and verify full CRLs; support supplied-only offline evaluation and all three scopes. At a fixed time test revoked leaf and intermediate, absent and expired lists, wrong issuer, invalid signature and equal serials under different issuers. Prove no network access or reliance on ambient caches. |
-| P1 | Distribution point and AIA URI inspection and issuance are implemented. Bounded retrieval, caching and OCSP remain planned. Use a controlled test responder to exercise cache expiry, timeout, wrong certificate ID, unauthorized responder, stale response and conflicting evidence. |
+| P1 | Distribution point and AIA URI inspection and issuance are implemented. CRL downloads and caching are deferred. For OCSP, use a controlled test responder to exercise timeout, wrong certificate ID, unauthorized responder, stale response and conflicting evidence. |
 | P2 | Full CRL generation and signing are implemented. Delta processing with matching authenticated base lists remains deferred. |

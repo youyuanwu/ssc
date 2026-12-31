@@ -3,10 +3,13 @@ bool mixed_round_trip();
 int main() { return mixed_round_trip() ? 0 : 1; }
 #else
 #ifdef USE_MODULES
+#include <chrono>
 #include <system_error>
 import ssc.cms;
+import ssc.tls;
 #else
 #include <ssc/cms.hpp>
+#include <ssc/tls.hpp>
 #endif
 
 int main()
@@ -29,6 +32,14 @@ int main()
     if (!ephemeral) return 9;
     auto deletion = ephemeral->delete_persisted();
     if (deletion || deletion.error().code != ssc::errc::not_supported) return 10;
+    auto request = ssc::x509::certificate_request::create("CN=SSC Consumer", *ephemeral,
+        ssc::crypto::signature_scheme::ecdsa_p256_sha256);
+    if (!request) return 11;
+    auto identity = request->create_self_signed({}, {});
+    if (!identity) return 12;
+    auto context = ssc::tls::certificate_context::create(*identity);
+    if (!context || !context->target_certificate().has_private_key() ||
+        !context->intermediate_certificates().empty()) return 13;
     ssc::secure_buffer buffer(32);
     return ssc::random::fill(buffer.bytes()) ? 0 : 3;
 }

@@ -27,6 +27,7 @@ static void run(const provider_context& ctx, std::string_view suite, std::span<c
     if (suite == "--hostnames" && args.empty()) return check_hostnames(ctx);
     if (suite == "--crls" && args.empty()) return check_crls(ctx);
     if (suite == "--discovery" && args.empty()) return check_discovery(ctx);
+    if (suite == "--tls" && args.empty()) return check_tls(ctx);
     if (suite == "--certificates" && !args.empty()) return check_certificates(ctx, args, true);
     if (args.size() != 1 || (suite != "--signatures" && suite != "--signed" && suite != "--pkcs12")) {
         throw std::runtime_error("Unknown suite or invalid suite arguments");

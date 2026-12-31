@@ -9,6 +9,7 @@ headers. Available components:
 | `ssc.crypto` | `<ssc/crypto.hpp>` | Provider selection, one-shot and incremental SHA-256/384/512, HMAC-SHA256/512, ephemeral RSA and EC keys, named Windows keys, encrypted and plain PKCS#8, signatures, public key inspection, SPKI export and fingerprints |
 | `ssc.x509` | `<ssc/x509.hpp>` | Self-signed certificates, public DER/PEM certificates, private key association, names, validity, serials, version, signature OID, SHA-2 fingerprints, legacy SHA-1 lookup, raw and typed extensions, PEM and PKCS#7 collections, single-identity PFX, memory, directory and Windows system stores, typed searches |
 | `ssc.cms` | `<ssc/cms.hpp>` | Multi-recipient RSA-OAEP SHA-256/AES-256-CBC EnvelopedData and single-signer attached or detached SignedData |
+| `ssc.tls` | `<ssc/tls.hpp>` | Offline TLS certificate contexts with a retained local identity and ordered public issuers |
 
 [Offline chain validation](docs/design/validation.md) supports system trust,
 custom roots and application policies. [Hostname matching](docs/design/identity.md#names)
@@ -125,6 +126,31 @@ To inspect advertised locations without retrieving anything, use
 `cert.get_extension<x509::authority_information_access>()` and
 `cert.get_extension<x509::crl_distribution_points>()`. See
 [reading and issuing discovery extensions](docs/design/extensions.md#discovery-extensions).
+
+## Prepare a local TLS certificate context
+
+Link `ssc::tls_modules` for `import ssc.tls;` or `ssc::tls` for the header.
+Neither requires CMS or a TLS protocol library.
+
+```cpp
+import ssc.tls;
+
+ssc::result<ssc::tls::certificate_context> prepare(
+    const ssc::x509::certificate& identity,
+    const ssc::x509::certificate_collection& candidates)
+{
+    return ssc::tls::certificate_context::create(identity, candidates);
+}
+```
+
+The context retains `target_certificate()` with its private key and exposes
+`intermediate_certificates()` as a borrowed, issuer-first span. Supply issuer
+candidates in any order. CNG retains the root; OpenSSL omits it on complete
+paths, including on Windows. Both keep the last issuer of a partial path.
+Like .NET's `SslStreamCertificateContext`, this prepares a local identity,
+**not a trust verdict**. An expired or untrusted identity can still produce
+a context. See [offline construction and custom trust](docs/design/tls.md).
+Native TLS bindings and handshakes are not part of this API.
 
 ## Match a hostname
 
@@ -619,7 +645,8 @@ With tests enabled and the .NET 11 SDK installed, run the optional
 cmake --build build\windows-dev --target ssc_dotnet_check --parallel 2
 ```
 
-It compares public fixtures and custom-root chains and exchanges PFX identities, CMS envelopes and signatures with each enabled
+It compares public fixtures, custom-root chains and TLS certificate contexts
+and exchanges PFX identities, CMS envelopes and signatures with each enabled
 provider. The [checker README](tests/dotnet/README.md) explains the runner,
 native probe and exchange protocol. Rerun individual suites
 with `--suite`, for example:
@@ -633,7 +660,7 @@ nor the checker is needed to build, install or consume SSC.
 
 ## Building the implementation
 
-SSC always builds with C++23 modules. Core, crypto, X.509 and CMS import `std`
+SSC always builds with C++23 modules. Core, crypto, X.509, CMS and TLS import `std`
 and their public APIs internally. [Internal modules](docs/design/modules.md#private-implementation-units)
 own the shared key types, PEM and DER codecs, file access and provider
 contracts. Private `ssc.native.windows` and `ssc.native.openssl` modules

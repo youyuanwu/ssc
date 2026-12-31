@@ -2,7 +2,7 @@
 
 [Design index](README.md) | [Modules and headers](modules.md) | [Provider options](providers.md)
 
-SSC builds and installs `ssc.core`, `ssc.crypto` and `ssc.x509`. Both consumption paths
+SSC builds and installs `ssc.core`, `ssc.crypto`, `ssc.x509`, `ssc.cms` and `ssc.tls`. Both consumption paths
 expose the same C++23 targets. Choose one source of SSC per build.
 
 ## From an installed package
@@ -40,6 +40,8 @@ its public interface.
 
 For certificates, replace `ssc::crypto_modules` with `ssc::x509_modules`
 or `ssc::crypto` with `ssc::x509`. Both include their crypto dependencies.
+For [TLS certificate contexts](tls.md), use `ssc::tls_modules` or `ssc::tls`.
+These depend on X.509, not CMS or `libssl`.
 
 ## From a Git submodule
 

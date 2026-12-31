@@ -38,7 +38,7 @@ if(NOT CMAKE_GENERATOR MATCHES "^Ninja" OR NOT 23 IN_LIST CMAKE_CXX_COMPILER_IMP
         "Header consumers can use an installed SSC package without module support.")
 endif()
 
-foreach(component IN ITEMS core crypto x509 cms)
+foreach(component IN ITEMS core crypto x509 cms tls)
     add_library(ssc_${component} STATIC)
     add_library(ssc::${component} ALIAS ssc_${component})
     set_target_properties(ssc_${component} PROPERTIES
@@ -88,6 +88,8 @@ target_sources(ssc_cms PRIVATE
     src/cms/signed.cpp src/cms/decode_signed.cpp
     PRIVATE FILE_SET CXX_MODULES BASE_DIRS src FILES src/cms/cms_der.cppm)
 target_link_libraries(ssc_cms PUBLIC ssc::x509)
+target_sources(ssc_tls PRIVATE src/tls/certificate_context.cpp)
+target_link_libraries(ssc_tls PUBLIC ssc::x509)
 
 include(cmake/sscModules.cmake)
 ssc_add_modules("${CMAKE_CURRENT_SOURCE_DIR}/modules")
@@ -179,7 +181,7 @@ if(SSC_ENABLE_OPENSSL)
 endif()
 
 set(ssc_package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/ssc")
-install(TARGETS ssc_core ssc_crypto ssc_x509 ssc_cms EXPORT sscTargets
+install(TARGETS ssc_core ssc_crypto ssc_x509 ssc_cms ssc_tls EXPORT sscTargets
     ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
     FILE_SET HEADERS DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 install(EXPORT sscTargets NAMESPACE ssc:: DESTINATION "${ssc_package_dir}")
@@ -191,7 +193,7 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/sscConfig.cmake" cmake/CheckOpenSSL.c
 install(FILES LICENSE DESTINATION "${CMAKE_INSTALL_DATADIR}/ssc")
 
 install(FILES cmake/sscModules.cmake DESTINATION "${ssc_package_dir}")
-install(FILES modules/core.cppm modules/crypto.cppm modules/x509.cppm modules/cms.cppm
+install(FILES modules/core.cppm modules/crypto.cppm modules/x509.cppm modules/cms.cppm modules/tls.cppm
     DESTINATION "${ssc_package_dir}/modules")
 
 if(SSC_BUILD_TESTS)

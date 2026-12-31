@@ -25,7 +25,7 @@ cmake --build build\windows-dev --target ssc_dotnet_check --parallel 1
 ```
 
 The [CMake target](../CMakeLists.txt) builds `ssc_dotnet_probe` and runs
-all ten deterministic suites with the seven public fixtures in [tests](..).
+all eleven deterministic suites with the seven public fixtures in [tests](..).
 To rerun one suite, use the built probe:
 
 ```powershell
@@ -36,12 +36,13 @@ dotnet run --project tests\dotnet -- $probe --suite hostnames
 dotnet run --project tests\dotnet -- $probe --suite crls
 dotnet run --project tests\dotnet -- $probe --suite discovery
 dotnet run --project tests\dotnet -- $probe --suite revocation
+dotnet run --project tests\dotnet -- $probe --suite tls
 dotnet run --project tests\dotnet -- $probe --suite certificates tests\certificate.pem tests\authority.pem
 ```
 
 `dotnet run` rebuilds the C# project, **not the C++ probe**. After a native
 change, rebuild `ssc_dotnet_probe` or rerun `ssc_dotnet_check`. Passing
-certificate paths without `--suite` runs all ten suites with those fixtures.
+certificate paths without `--suite` runs all eleven suites with those fixtures.
 Supply only public certificates, one per file.
 
 | Suite | What it checks | Implementations |
@@ -52,6 +53,7 @@ Supply only public certificates, one per file.
 | `crls` | Bidirectional CRL signing, inspection, signature verification, serial lookup, DER and PEM interoperability | [C#](Crls.cs) / [C++](Crls.cpp) |
 | `discovery` | AIA method filtering, CDP full-name URIs, raw DER and criticality in both directions | [C#](Discovery.cs) / [C++](Discovery.cpp) |
 | `revocation` | Offline status and scope against .NET, supplied CRLs, issuer authorization, time boundaries, conflicting evidence and [Linux cached CRLs](CachedRevocation.cs) | [C#](Revocation.cs) / [C++](Chains.cpp) |
+| `tls` | Offline local identity, key retention, ordered issuers and provider-specific root handling | [C#](Tls.cs) / [C++](Tls.cpp) |
 | `enveloped` | CMS encryption and decryption with two RSA recipients | [C#](Enveloped.cs) / [C++](Enveloped.cpp) |
 | `signatures` | Key interchange, raw signatures and self-signed certificates | [C#](Signatures.cs) / [C++](Signatures.cpp) |
 | `signed` | Attached and detached CMS signatures | [C#](Signed.cs) / [C++](Signed.cpp) |
@@ -205,6 +207,11 @@ provider. Each `matches` response gives four outcomes: defaults, no wildcards,
 no CN fallback, neither. `1` and `0` mean match and mismatch; `I` and `E`
 mean invalid input and certificate decoding error (SAN or CN). The probe
 checks OpenSSL error queue preservation on each call, including failures.
+
+For `tls`, send a PEM `leaf`, disposable `pkcs8` key, and the empty-terminated
+`root` and `extra` DER lists. Read `target`, its `signature`, `count` and that
+many `certificate` fields. An empty `leaf` ends the exchange. The Windows
+reference avoids [implicit CA store writes](../../docs/design/interop.md#coverage).
 
 For `discovery`, send a public DER `certificate`. Read `aia` and `cdp`,
 send the `method` OID, then read hex-encoded URI fields through `end-fields`.

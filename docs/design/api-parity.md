@@ -79,10 +79,10 @@ the caller has permission to use the key.
 | `X509RevocationMode`, `X509RevocationFlag` | `ApplyCrlCheckingFlag` | [NoCheck by default, Offline with supplied CRLs, all three scopes](revocation.md) | Partial: no Online mode |
 | `X509AuthorityInformationAccessExtension`, `CertificateRevocationListBuilder.BuildCrlDistributionPointExtension` | Advertised OCSP, issuer and CRL locations | [Typed URI inspection and issuance](extensions.md#discovery-extensions) | Supported URI profile; no retrieval |
 | `X509VerificationFlags` (revocation exceptions) | `IgnoreCrlOfflineError` | [Stage and depth diagnostics](validation.md); only OpenSF decides exceptions | Planned |
-| Online revocation and caching | CRL availability diagnostics | [Bounded CRL retrieval and OCSP](revocation.md) | Planned |
+| Online revocation and caching | CRL availability diagnostics | [Bounded CRL retrieval and OCSP](revocation.md) | CRL downloads and caching deferred; OCSP planned |
 | `CertificateRevocationListBuilder.Load` / `LoadPem`, `X509RevocationReason` | Offline revocation evidence | [Immutable full CRLs, signed serial bytes, metadata, export and signature verification](revocation.md#crl-objects-and-verification) | Supported |
 | `CertificateRevocationListBuilder.AddEntry`, `RemoveEntry`, `Build` | Test CA fixtures | [Full v2 CRLs signed with an issuer certificate, immutable result](revocation.md#building-and-signing) | Supported subset: SHA-256 RSA and P-256; no delta CRLs |
-| `SslStreamCertificateContext` | `SecurityCredentials::AcquireSsl` | [Retained TLS identity and intermediates](tls.md) | Planned |
+| `SslStreamCertificateContext`, `SslCertificateTrust` | `SecurityCredentials::AcquireSsl` | [Role-neutral TLS identity, selected issuers and trust snapshots](tls.md) | Offline only; root handling follows the provider; no store writes or trust advertisement |
 | Platform TLS integration | `SSL_CTX` and SSPI credentials | [Optional native bindings](native-interop.md) | Planned |
 | No direct equivalent | `X509NameMap::MatchIssuer`, `X509PubKey` | [Name-bound leaf and issuer pins](identity.md) | Planned |
 | No direct equivalent | `RefreshX509CredentialsIfNeeded`, `CertDirMonitor` | [Renewal selection and atomic replacement](tls.md) | Planned |

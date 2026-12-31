@@ -44,13 +44,6 @@ static std::string_view diagnostic(const revocation_result& result)
 void check_chains(const provider_context& ctx, bool revocation)
 {
     using namespace std::chrono;
-    auto read_store = [&](std::string_view field, certificate_collection& store) {
-        for (;;) {
-            auto der = read_bytes(field);
-            if (der.empty()) break;
-            (void)store.add(certificate_loader::load(ctx, der).value()).value();
-        }
-    };
     for (;;) {
         auto time = read_text("verification-time");
         if (time.empty()) return;
@@ -67,8 +60,8 @@ void check_chains(const provider_context& ctx, bool revocation)
             if (oid.empty()) break;
             policy.application_policy.push_back(std::move(oid));
         }
-        read_store("root", policy.custom_trust_store);
-        read_store("extra", policy.extra_store);
+        read_store(ctx, "root", policy.custom_trust_store);
+        read_store(ctx, "extra", policy.extra_store);
         if (revocation) read_revocation(ctx, policy);
         auto target = certificate_loader::load(ctx, read_bytes("leaf")).value();
         auto path = check_error_queue(ctx, [&] { return chain::build(target, policy); }).value();
