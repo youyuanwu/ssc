@@ -111,7 +111,7 @@ filtered `identities` collection, optional `additional_certificates` and
 optional peer `trust`. Read a [store](stores.md) or reload an explicit
 PEM certificate/key pair. A public directory scan alone cannot supply a key.
 Return a source error on an incomplete read. Keep captured objects alive
-and do not call `refresh()` or `withdraw()` recursively from the loader.
+and do not call either refresh method or `withdraw()` recursively from the loader.
 The optional clock returns UTC `sys_seconds` and must support concurrent
 calls. By default the provider uses the system clock.
 
@@ -119,6 +119,7 @@ calls. By default the provider uses the system clock.
 | --- | --- |
 | `current()` | Return a shared, immutable `credential_snapshot<Binding>` holding `identity` and `credentials`. Reject a withdrawn or out-of-window identity with `store_errc::not_found`. |
 | `refresh()` | Re-read and prepare. Return `refresh_status::replaced`, `refresh_status::unchanged` or an error. |
+| `refresh_with_snapshot()` | Perform the same scan and return `result<refresh_result>`. On success, `status` and the non-null `active` snapshot describe the same publication decision. An unchanged scan returns the existing shared object. |
 | `selection_errors()` | Copy failures from attempted candidates in rank order, indexed by the loader's original collection. A completed selection updates these diagnostics even if the chosen credential expires before publication. Loader or ranking errors leave them unchanged. |
 | `withdraw()` | Clear the active snapshot for new handshakes. Does not revoke existing sessions, delete a key or prevent a subsequent successful refresh. |
 
@@ -152,20 +153,43 @@ calls. By default the provider uses the system clock.
    or recheck external key permissions. Retain the snapshot through native
    connection teardown. [Peer verification](native-interop.md) is still required.
 
-## Planned monitoring
+## Caller-driven monitoring
 
-Explicit refresh starts no background thread. Future monitoring can treat
-directory events, store notifications and timers as reasons to rescan, not as
-proof that a complete replacement is available. Coalesce bursts, handle
-atomic file replacement and retry incomplete updates with bounded backoff.
-Use [certificate health](health.md) to provide expiration warnings even if
-no file changes. A subscription's
-destruction cancels future notifications; document in-flight callback
-lifetime separately from the lifetime of credentials.
+SSC starts no timer, watcher or worker thread and stores no notification
+callback. The application schedules a synchronous scan on its own worker,
+for example from OpenSF's certificate monitor timer. Use `refresh()` when
+only the status matters. To notify consumers about a particular replacement,
+use `refresh_with_snapshot()` **instead**, not a second scan or a later
+`current()` lookup:
 
-The application owns file layout, refresh scheduling policy and decisions
-about active connections. OpenSF's copy operations, health reports and
-`UseSecondaryIfNewer` configuration remain in its adapter.
+```cpp
+auto on_rescan = [&] {
+    auto update = provider.refresh_with_snapshot();
+    if (!update) {
+        report_failure(update.error());
+        return;
+    }
+    if (update->status == ssc::tls::refresh_status::replaced) {
+        notify_change(update->active);
+    }
+};
+```
+
+`report_failure` and `notify_change` belong to the application and run after
+the provider releases its locks. Copy the shared snapshot for deferred
+delivery. It identifies that scan's generation even if a later refresh or
+withdrawal wins before delivery. It is not proof that the identity is still
+current: call `current()` for each new connection.
+
+Treat file and store events as requests to rescan, not proof of a complete
+renewal. The provider serializes calls but does not drop or combine them.
+The caller can coalesce a burst into one pending rescan while a scan is
+running, retry incomplete updates with bounded backoff, and use periodic
+checks for missed events and validity changes. Serialize notification
+delivery if order matters. Cancel triggers and drain outstanding calls
+before destroying the provider or objects captured by its loader and clock.
+File copying, [health reporting](health.md), decisions about live connections
+and OpenSF's `UseSecondaryIfNewer` policy stay outside SSC.
 
 The [OpenSSL tests](../../tests/TlsOpenSSL.Test.cpp) use a replaceable
 source and a fake clock to exercise incomplete renewals, expiry, concurrent

@@ -333,8 +333,9 @@ int main(int argc, char** argv)
         inputs.identities.clear();
         (void)inputs.identities.add(client_cert).value();
         inputs.trust = empty;
-        expect(provider.refresh().value() == tls::refresh_status::replaced);
-        auto next = provider.current().value();
+        auto update = provider.refresh_with_snapshot().value();
+        expect(update.status == tls::refresh_status::replaced && update.active == provider.current().value());
+        auto next = update.active;
         connection updated(next->credentials, inbound, true);
         expect(!next->credentials.verify_peer(updated.client.handle, "service.test").value());
         expect(existing.transfer_byte());

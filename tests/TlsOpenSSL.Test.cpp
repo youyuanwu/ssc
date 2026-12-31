@@ -257,7 +257,8 @@ int main()
         expect(std::ranges::equal(encode(SSL_get0_peer_certificate(live.client.get())), first.raw_data()));
 
         store.add(pending).value();
-        expect(provider.refresh().value() == tls::refresh_status::unchanged);
+        auto unchanged = provider.refresh_with_snapshot().value();
+        expect(unchanged.status == tls::refresh_status::unchanged && unchanged.active == original);
         auto errors = provider.selection_errors().value();
         expect(errors.size() == 1u && errors.front().index == 1u && errors.front().reason.code == crypto::key_errc::key_not_found);
         store.remove(first).value();
@@ -267,7 +268,7 @@ int main()
         auto missing = provider.refresh();
         expect(!missing && missing.error().code == store_errc::not_found);
         unavailable = true;
-        auto io = provider.refresh();
+        auto io = provider.refresh_with_snapshot();
         expect(!io && io.error().code == errc::io_error);
         expect(provider.current().value() == original);
         now = first.not_after().value();
@@ -277,8 +278,9 @@ int main()
         now -= minutes(1);
         store.add(first).value();
         store.add(renewal).value();
-        expect(provider.refresh().value() == tls::refresh_status::replaced);
-        auto fresh = provider.current().value();
+        auto update = provider.refresh_with_snapshot().value();
+        expect(update.status == tls::refresh_status::replaced && update.active == provider.current().value());
+        auto fresh = update.active;
         expect(fresh != original && provider.selection_errors().value().empty());
         connection next(client, fresh->credentials, "service.test", false);
         const bool renewed = next.handshake();
@@ -350,6 +352,25 @@ int main()
         expect(errors.size() == 1u && errors.front().index == 1u && errors.front().reason.code == crypto::key_errc::key_not_found);
     };
 
+    "refresh_reports_the_published_generation_even_when_it_expires_before_delivery"_test = [&] {
+        using namespace std::chrono;
+        auto initial = issue(ctx, role::client);
+        auto renewal = issue(ctx, role::client, nullptr, nullptr, key_usage_flags::digital_signature, hours(2));
+        tls::certificate_inputs inputs{certificate_collection(ctx), {},
+            tls::certificate_trust::create_for_x509_collection(certificate_collection(ctx))};
+        (void)inputs.identities.add(initial).value();
+        auto now = initial.not_before().value();
+        auto provider = credentials::create([&] { return inputs; }, role::client, [&] { return now++; }).value();
+        (void)inputs.identities.add(renewal).value();
+        // Ranking and publication see a valid renewal; the next clock read reaches NotAfter.
+        now = renewal.not_after().value() - seconds(2);
+        auto update = provider.refresh_with_snapshot().value();
+        auto current = provider.current();
+        expect(!current && current.error().code == store_errc::not_found);
+        expect(update.status == tls::refresh_status::replaced && update.active &&
+            std::ranges::equal(update.active->identity.raw_data(), renewal.raw_data()));
+    };
+
     "reimporting_the_same_key_is_unchanged_unless_its_export_policy_changes"_test = [&] {
         using namespace std::chrono;
         using namespace ssc::crypto;
@@ -395,14 +416,17 @@ int main()
         }, role::client).value();
         auto before = provider.current().value();
         pause = true;
-        auto writer = std::async(std::launch::async, [&] { return provider.refresh(); });
+        auto writer = std::async(std::launch::async, [&] { return provider.refresh_with_snapshot(); });
         entered.get_future().wait();
         auto reader = std::async(std::launch::async, [&] { return provider.current(); });
         auto status = reader.wait_for(seconds(5));
         resume.set_value();
         expect(status == std::future_status::ready && reader.get().value() == before);
-        expect(writer.get().value() == tls::refresh_status::replaced);
-        expect(std::ranges::equal(provider.current().value()->identity.raw_data(), renewal.raw_data()));
+        writer.wait();
+        provider.withdraw().value();
+        auto notification = writer.get().value();
+        expect(!provider.current() && notification.status == tls::refresh_status::replaced);
+        expect(std::ranges::equal(notification.active->identity.raw_data(), renewal.raw_data()));
     };
 
     "bindings_present_the_selected_chain_and_verify_peers_over_memory_bios"_test = [&] {

@@ -205,11 +205,15 @@ Creation and refresh rank all matches but stop at the first successful
 native acquisition. `server.selection_errors()` reports only the failures
 encountered along the way. Use the stateless selector for exhaustive results.
 
-Keep the captured store alive. Call `server.refresh()` after installing
-a renewal and check its result. New connections take a fresh `current()`;
-existing ones keep their own snapshot. A failed or empty scan does not
-withdraw an unexpired credential. Use `withdraw()` to stop new use explicitly.
-See [refresh and failure semantics](docs/design/tls.md#explicit-refresh).
+Keep the captured store alive. Schedule `server.refresh()` from your own
+timer or watcher and check its result. For change notifications, call
+`server.refresh_with_snapshot()` instead: when `status` is `replaced`,
+`active` is the exact snapshot published by that scan. SSC does not start
+threads or coalesce events. See [caller-driven monitoring](docs/design/tls.md#caller-driven-monitoring).
+
+New connections take a fresh `current()`; existing ones keep their own
+snapshot. A failed or empty scan does not withdraw an unexpired credential.
+Use `withdraw()` to stop new use explicitly.
 
 ## Bind an identity to OpenSSL
 

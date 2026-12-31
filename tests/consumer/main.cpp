@@ -75,6 +75,8 @@ int main()
     if (!provider || provider->refresh() != ssc::tls::refresh_status::unchanged) return 14;
     auto snapshot = provider->current();
     if (!snapshot) return 14;
+    auto update = provider->refresh_with_snapshot();
+    if (!update || update->status != ssc::tls::refresh_status::unchanged || update->active != *snapshot) return 14;
     auto connection = SSL_new((*snapshot)->credentials.native_handle());
     if (!connection) return 15;
     SSL_free(connection);

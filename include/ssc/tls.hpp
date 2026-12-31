@@ -147,6 +147,11 @@ public:
     using clock = std::function<std::chrono::sys_seconds()>;
     using snapshot = std::shared_ptr<const credential_snapshot<Binding>>;
 
+    struct refresh_result {
+        refresh_status status;
+        snapshot active;
+    };
+
     [[nodiscard]] static result<certificate_provider> create(source load, role usage, clock now = [] {
         return std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
     })
@@ -172,6 +177,12 @@ public:
     }
 
     [[nodiscard]] result<refresh_status> refresh()
+    {
+        return refresh_with_snapshot().transform([](const refresh_result& update) { return update.status; });
+    }
+
+    // Capture this scan's generation before another refresh or withdrawal can change current().
+    [[nodiscard]] result<refresh_result> refresh_with_snapshot()
     {
         if (!state_) return std::unexpected(error{errc::invalid_state, "certificate_provider::refresh"});
         // Serialize scans, but never block readers on a loader or native credential acquisition.
@@ -203,8 +214,8 @@ public:
             state_->errors = std::move(selected->errors);
             if (!valid) return std::unexpected(valid.error());
             if (next) state_->active.swap(next);
+            return refresh_result{unchanged ? refresh_status::unchanged : refresh_status::replaced, state_->active};
         }
-        return unchanged ? refresh_status::unchanged : refresh_status::replaced;
     }
 
     // Only attempted candidates can fail. Acquisition stops at the first usable identity.
