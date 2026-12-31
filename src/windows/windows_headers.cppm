@@ -61,6 +61,9 @@ using ::CERT_CONTEXT, ::CERT_ECC_SIGNATURE, ::CERT_ENHKEY_USAGE, ::CERT_EXTENSIO
 using ::CERT_PUBLIC_KEY_INFO, ::CERT_RDN, ::CERT_RDN_ATTR, ::CERT_SIGNED_CONTENT_INFO, ::HCERTSTORE, ::PCCERT_CONTEXT;
 using ::CertAddCertificateContextToStore, ::CertAddCertificateLinkToStore, ::CertAddEncodedCertificateToStore;
 using ::CertCloseStore, ::CertControlStore;
+using ::HCERTCHAINENGINE, ::CERT_CHAIN_ENGINE_CONFIG, ::CERT_CHAIN_PARA, ::CERT_CHAIN_CONTEXT, ::PCCERT_CHAIN_CONTEXT;
+using ::CERT_CHAIN_POLICY_PARA, ::CERT_CHAIN_POLICY_STATUS, ::CertVerifyCertificateChainPolicy;
+using ::CertCreateCertificateChainEngine, ::CertFreeCertificateChainEngine, ::CertGetCertificateChain, ::CertFreeCertificateChain;
 using ::CertCreateCertificateContext, ::CertDeleteCertificateFromStore, ::CertDuplicateCertificateContext;
 using ::CertEnumCertificateContextProperties, ::CertEnumCertificatesInStore, ::CertFindCertificateInStore;
 using ::CertFindExtension, ::CertFreeCertificateContext, ::CertGetCertificateContextProperty, ::CertGetNameStringW;
@@ -88,6 +91,10 @@ inline const auto invalid_handle_value = INVALID_HANDLE_VALUE;
 
 #ifdef SSC_ENABLE_CNG
 inline constexpr auto cp_utf8 = CP_UTF8;
+inline constexpr auto cert_chain_disable_aia = CERT_CHAIN_DISABLE_AIA;
+inline constexpr auto cert_chain_disable_auth_root_auto_update = CERT_CHAIN_DISABLE_AUTH_ROOT_AUTO_UPDATE;
+inline constexpr auto cert_chain_cache_only_url_retrieval = CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL;
+inline const auto cert_chain_policy_base = CERT_CHAIN_POLICY_BASE;
 inline constexpr auto mb_err_invalid_chars = MB_ERR_INVALID_CHARS;
 inline constexpr auto wc_err_invalid_chars = WC_ERR_INVALID_CHARS;
 inline constexpr auto error_success = ERROR_SUCCESS;

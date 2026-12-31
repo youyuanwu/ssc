@@ -10,8 +10,8 @@ headers. Available components:
 | `ssc.x509` | `<ssc/x509.hpp>` | Self-signed certificates, public DER/PEM certificates, private key association, names, validity, serials, version, signature OID, SHA-2 fingerprints, legacy SHA-1 lookup, raw and typed extensions, PEM and PKCS#7 collections, single-identity PFX, memory, directory and Windows system stores, typed searches |
 | `ssc.cms` | `<ssc/cms.hpp>` | Multi-recipient RSA-OAEP SHA-256/AES-256-CBC EnvelopedData and single-signer attached or detached SignedData |
 
-Chain validation and TLS are
-[planned](docs/design/README.md), not implemented yet.
+[Offline chain validation](docs/design/validation.md) supports custom roots.
+System trust, TLS peer identity checks and revocation are planned.
 See [intentional differences from .NET and OpenSF](docs/design/api-parity.md#intentional-differences)
 for certificate identity, lookup, store mutation and signing semantics.
 
@@ -67,6 +67,29 @@ See [certificate limits and ownership](docs/design/x509.md).
 uppercase hex, `serial_number_bytes()` includes the ASN.1 sign byte, and
 `normalized_serial_number()` returns the unsigned magnitude. `raw_data()`
 borrows DER from the certificate; `export_der()` makes an owning copy.
+
+## Validate a chain against custom roots
+
+```cpp
+#include <expected>
+import ssc.x509;
+
+namespace x509 = ssc::x509;
+
+ssc::result<x509::chain_result> evaluate(const ssc::provider_context& ctx,
+    const x509::certificate& leaf, const x509::certificate& issuer, const x509::certificate& root)
+{
+    x509::chain_policy policy(ctx);
+    if (auto added = policy.custom_trust_store.add(root); !added) return std::unexpected(added.error());
+    if (auto added = policy.extra_store.add(issuer); !added) return std::unexpected(added.error());
+    return x509::chain::build(leaf, policy);
+}
+```
+
+Check `result->trusted` after checking the operation succeeded. `elements`
+contains public certificates in leaf-first order, including on rejected paths.
+`verification_time` defaults to the current time. An empty custom trust store
+trusts nothing. This checks the path, not hostname, TLS purpose or revocation.
 
 ## Inspect a certificate's public key
 
@@ -495,7 +518,7 @@ With tests enabled and the .NET 11 SDK installed, run the optional
 cmake --build build\windows-dev --target ssc_dotnet_check --parallel 2
 ```
 
-It compares the public fixtures and exchanges PFX identities, CMS envelopes and signatures with each enabled
+It compares public fixtures and custom-root chains and exchanges PFX identities, CMS envelopes and signatures with each enabled
 provider. The [checker README](tests/dotnet/README.md) explains the runner,
 native probe and exchange protocol. Rerun individual suites
 with `--suite`, for example:

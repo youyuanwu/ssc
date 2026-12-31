@@ -2,9 +2,60 @@
 
 [Design index](README.md) | [Interfaces](modules.md) | `import ssc.x509;` or `#include <ssc/x509.hpp>`
 
-`chain::build(leaf, policy)` evaluates a certificate for a stated purpose.
+`chain::build(leaf, policy)` evaluates a certificate against explicit roots.
 It returns `ssc::result<chain_result>`. A successful call means evaluation
 completed, **not** that the certificate is trusted.
+
+## Implemented: offline custom root trust
+
+Construct `chain_policy` with the leaf's provider context (or use the default
+provider). Add trusted roots to `custom_trust_store` and untrusted issuer
+candidates to `extra_store`. Together they may contain up to 4,096 certificates
+and 64 MiB of DER. See the [example](../../README.md#validate-a-chain-against-custom-roots).
+An empty trust store trusts nothing. A non-self-issued intermediate in
+`custom_trust_store` is an issuer candidate, not a trust anchor. Like
+[.NET on Unix](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslX509ChainProcessor.cs#L159),
+SSC compares the encoded subject and issuer names and places non-matching
+entries alongside the other untrusted intermediates in OpenSSL. This lets
+a path continue through an issuer in `extra_store`.
+
+Set `verification_time` to UTC `std::chrono::sys_seconds` for reproducible
+evaluation, or leave it unset for the current time. Years outside 1950-9999
+are invalid. A provider unable to represent a time (notably some Windows
+OpenSSL 3 builds) returns `not_supported`. At the exact `notAfter` second,
+OpenSSL 3 reports expiration while Crypt32 and OpenSSL 4 accept that second.
+SSC does not adjust the requested time. This profile corresponds to .NET `CustomRootTrust`, `NoCheck` and
+`DisableCertificateDownloads = true`. It does **not** check revocation,
+hostname or TLS application purpose.
+
+Crypt32 uses an exclusive root store, disables AIA and automatic root
+updates, and runs the base chain policy. Its exclusive engine cannot also
+restrict the intermediate store, so SSC stops at any unsupplied issuer and
+reports `partial_chain`. OpenSSL uses a fresh `X509_STORE` without default
+paths or partial-chain trust. Both require an exact DER match to a supplied
+root before reporting trust.
+
+During rotation, use Authority Key Identifiers (AKI) matching the intended
+issuer's Subject Key Identifier. With two valid, same-name issuers and no
+AKI, [OpenSSL selects the first match without backtracking](https://docs.openssl.org/3.5/man1/openssl-verification-options/#certification-path-building).
+If its key is wrong, verification can report `not_signature_valid` even
+when a later candidate would work. Crypt32 can select the correct issuer.
+
+`chain_result::elements` owns public certificates (`cert`) in leaf-first
+order. The index is the depth. `status` is a `chain_status_flags` mask on
+both the result and elements. `not_time_valid` covers early and expired
+certificates. An unsupported critical extension can also set `invalid_extension`
+on Crypt32. A CA missing `keyCertSign` can yield `invalid_basic_constraints`
+on OpenSSL and `not_valid_for_usage` on Crypt32, as in .NET.
+Unmapped errors set `other`, never success. `native_status`
+retains the Crypt32 error mask (or a standalone base policy error) or the
+OpenSSL verification code. Crypt32 can report multiple failures and may
+report `partial_chain` only on the path. OpenSSL normally reports its first
+failure at a specific depth. A clean element alone is not a trust verdict.
+
+## Planned: peer validation
+
+The following extended policy and stage diagnostics are design proposals.
 
 ```cpp
 #include <expected>
@@ -33,7 +84,7 @@ ssc::result<bool> trusted_server(
 }
 ```
 
-## Policy
+### Policy
 
 | Input | Meaning |
 | --- | --- |
@@ -55,7 +106,7 @@ stale evidence as unknown, not good. Under a required check, `revoked` and
 `revocation_unknown` both prevent trust. If a backend cannot enforce a policy
 or network restriction, return `not_supported` rather than approximating it.
 
-## Results and pins
+### Results and pins
 
 Return chain elements leaf-first, retaining each certificate, depth and all
 observed statuses. Examples include `expired`, `not_yet_valid`, `partial_chain`,

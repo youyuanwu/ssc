@@ -8,7 +8,7 @@ needs to load the other's libraries.
 For public certificates the runner compares individual fields. For randomized
 outputs such as signatures and PFX files, each side reads what the other
 produced and checks the result, not whether the encoded bytes are identical.
-These checks do not establish certificate trust.
+Only the chain suite evaluates trust, using its own disposable roots.
 
 ## Run the checks
 
@@ -24,23 +24,25 @@ cmake --build build\windows-dev --target ssc_dotnet_check --parallel 1
 ```
 
 The [CMake target](../CMakeLists.txt) builds `ssc_dotnet_probe` and runs
-all five deterministic suites with the seven public fixtures in [tests](..).
+all six deterministic suites with the seven public fixtures in [tests](..).
 To rerun one suite, use the built probe:
 
 ```powershell
 $probe = 'build\windows-dev\tests\ssc_dotnet_probe.exe'
 dotnet run --project tests\dotnet -- $probe --suite pkcs12
+dotnet run --project tests\dotnet -- $probe --suite chains
 dotnet run --project tests\dotnet -- $probe --suite certificates tests\certificate.pem tests\authority.pem
 ```
 
 `dotnet run` rebuilds the C# project, **not the C++ probe**. After a native
 change, rebuild `ssc_dotnet_probe` or rerun `ssc_dotnet_check`. Passing
-certificate paths without `--suite` runs all five suites with those fixtures.
+certificate paths without `--suite` runs all six suites with those fixtures.
 Supply only public certificates, one per file.
 
 | Suite | What it checks | Implementations |
 | --- | --- | --- |
 | `certificates` | Metadata, extensions, searches, collections, PEM and PKCS#7 | [C#](Certificates.cs) / [C++](Certificates.cpp) |
+| `chains` | Offline custom trust, mixed issuer stores, rotation, verification time, path order and rejection statuses | [C#](Chains.cs) / [C++](Chains.cpp) |
 | `enveloped` | CMS encryption and decryption with two RSA recipients | [C#](Enveloped.cs) / [C++](Enveloped.cpp) |
 | `signatures` | Key interchange, raw signatures and self-signed certificates | [C#](Signatures.cs) / [C++](Signatures.cpp) |
 | `signed` | Attached and detached CMS signatures | [C#](Signed.cs) / [C++](Signed.cpp) |
@@ -158,6 +160,11 @@ replies on the probe's stdin only after seeing the expected request.
 | `name=value` | Return a field to the runner. Binary results use hex. |
 | `end-fields` | End the variable-length certificate field list. |
 | `done` | All native checks for this provider passed. |
+
+For `chains`, each case sends `verification-time` as Unix seconds, then
+the `root` and `extra` lists and a `leaf` certificate. An empty field
+ends each list; an empty `verification-time` ends the provider's cases.
+Only public DER certificates cross the pipe for this suite.
 
 Keep stdout reserved for the protocol. Send native diagnostics to stderr.
 Never log pipe contents or put private material on the command line. Use

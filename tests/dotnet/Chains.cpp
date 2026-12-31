@@ -1,0 +1,37 @@
+module ssc.tests.dotnet;
+import std;
+import ssc.cms;
+
+using namespace ssc;
+using namespace ssc::x509;
+
+void check_chains(const provider_context& ctx)
+{
+    using namespace std::chrono;
+    auto read_store = [&](std::string_view field, certificate_collection& store) {
+        for (;;) {
+            auto der = read_bytes(field);
+            if (der.empty()) break;
+            (void)store.add(certificate_loader::load(ctx, der).value()).value();
+        }
+    };
+    for (;;) {
+        auto time = read_text("verification-time");
+        if (time.empty()) return;
+        seconds::rep timestamp;
+        auto [end, ec] = std::from_chars(time.data(), time.data() + time.size(), timestamp);
+        if (ec != std::errc{} || end != time.data() + time.size()) throw std::runtime_error("Invalid chain time");
+        chain_policy policy(ctx);
+        policy.verification_time = sys_seconds{seconds{timestamp}};
+        read_store("root", policy.custom_trust_store);
+        read_store("extra", policy.extra_store);
+        auto target = certificate_loader::load(ctx, read_bytes("leaf")).value();
+        auto path = chain::build(target, policy).value();
+        std::cout << "trusted=" << path.trusted << "\nstatus=" << std::to_underlying(path.status)
+            << "\ncount=" << path.elements.size() << std::endl;
+        for (const auto& element : path.elements) {
+            send("certificate", element.cert.raw_data());
+            std::cout << "element-status=" << std::to_underlying(element.status) << std::endl;
+        }
+    }
+}

@@ -87,6 +87,7 @@ struct issuance {
 
 struct backend {
     static const certificate_impl& native(const certificate& cert) { return *cert.impl_; }
+    static certificate public_copy(const certificate& cert) { return certificate(cert.impl_); }
 
     result<bytes> (*encode_pkcs7)(std::span<const certificate>);
     result<void> (*verify_pkcs12_mac)(byte_view, std::string_view);
@@ -102,6 +103,7 @@ struct backend {
     result<void> (*authority_id)(byte_view, authority_key_identifier&);
     result<bytes> (*encode_subject)(const subject_fields&);
     result<bytes> (*self_sign)(const issuance&);
+    result<chain_result> (*build_chain)(const certificate&, const chain_policy&, std::chrono::sys_seconds);
     result<store_ptr> (*open_memory)(provider_context);
     result<store_ptr> (*open_system)(provider_context, store_name, store_location, open_mode) = nullptr;
 };

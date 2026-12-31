@@ -32,6 +32,17 @@ require explicit opt-in.
 
 ### Coverage
 
+The [chain suite](../../tests/dotnet/Chains.cs) issues a disposable RSA
+hierarchy and compares `X509Chain.Build` against each SSC provider at fixed
+times. It checks verdicts, path DER, status and depth for a valid path,
+missing issuer, bad signature, early and expired leaf, path length violation,
+non-root trust entry and untrusted root. Four-certificate paths exercise
+intermediates split across both stores and duplicate issuers. The checker
+also covers missing `keyCertSign` and same-name issuer rotation with and
+without an authority key identifier, including [provider differences](validation.md).
+Crypt32 reports partial chains at path level; OpenSSL also identifies the
+final available element.
+
 The checker restores `System.Security.Cryptography.Pkcs` for .NET 11 and
 exchanges `EnvelopedCms` messages in both directions. It checks two RSA
 recipients (2048 and 3072 bits), both recipient identifier forms, DER set

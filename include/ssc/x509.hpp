@@ -261,6 +261,7 @@ public:
 private:
     friend class certificate_loader;
     friend class certificate_collection;
+    friend class chain;
     friend class certificate_store;
     friend struct detail::backend;
     friend struct detail::store_impl;
@@ -423,6 +424,57 @@ private:
 
     provider_context context_;
     std::vector<certificate> entries_;
+};
+
+// Custom root trust only. No issuer downloads or revocation checks.
+struct chain_policy {
+    chain_policy() = default;
+    explicit chain_policy(const provider_context& ctx) : custom_trust_store(ctx), extra_store(ctx) {}
+
+    certificate_collection custom_trust_store;
+    certificate_collection extra_store;
+    std::optional<std::chrono::sys_seconds> verification_time;
+};
+
+enum class chain_status_flags : std::uint32_t {
+    none = 0,
+    not_time_valid = 0x1,
+    not_signature_valid = 0x8,
+    not_valid_for_usage = 0x10,
+    untrusted_root = 0x20,
+    invalid_extension = 0x100,
+    invalid_basic_constraints = 0x400,
+    partial_chain = 0x10000,
+    has_not_supported_critical_extension = 0x08000000,
+    other = 0x80000000
+};
+
+constexpr chain_status_flags operator|(chain_status_flags a, chain_status_flags b) noexcept
+{
+    return static_cast<chain_status_flags>(std::to_underlying(a) | std::to_underlying(b));
+}
+
+constexpr chain_status_flags operator&(chain_status_flags a, chain_status_flags b) noexcept
+{
+    return static_cast<chain_status_flags>(std::to_underlying(a) & std::to_underlying(b));
+}
+
+struct chain_element {
+    certificate cert;
+    chain_status_flags status = chain_status_flags::none;
+    std::uint32_t native_status = 0;
+};
+
+struct chain_result {
+    bool trusted = false;
+    chain_status_flags status = chain_status_flags::none;
+    std::uint32_t native_status = 0;
+    std::vector<chain_element> elements; // Leaf first; index is the certificate depth.
+};
+
+class chain {
+public:
+    [[nodiscard]] static result<chain_result> build(const certificate& leaf, const chain_policy& policy);
 };
 
 enum class store_name { my, root, certificate_authority };

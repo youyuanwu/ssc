@@ -10,6 +10,13 @@ using namespace ssc::native::windows;
 
 namespace ssc::x509::detail::windows {
 
+FILETIME file_time(std::chrono::sys_seconds time)
+{
+    using namespace std::chrono;
+    auto ticks = static_cast<std::uint64_t>((time - sys_days{year{1601}/January/1}).count()) * 10'000'000;
+    return {static_cast<DWORD>(ticks), static_cast<DWORD>(ticks >> 32)};
+}
+
 std::chrono::sys_seconds from_file_time(FILETIME time)
 {
     using namespace std::chrono;
