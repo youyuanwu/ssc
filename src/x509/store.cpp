@@ -16,6 +16,7 @@ std::error_code make_error_code(store_errc code) noexcept
             case store_errc::access_denied: return "Certificate store access denied";
             case store_errc::read_only: return "Certificate store is read-only";
             case store_errc::store_not_found: return "Certificate store not found";
+            case store_errc::key_rollback_failed: return "Identity installation failed and key rollback failed";
             }
             return "Unknown SSC certificate store error";
         }
@@ -82,6 +83,23 @@ result<void> certificate_store::add(const certificate& cert)
     if (!impl_) return std::unexpected(error{errc::invalid_state, "certificate_store::add"});
     if (auto status = cert.check_provider(impl_->context.selected_provider()); !status) return status;
     return impl_->add(cert);
+}
+
+result<void> certificate_store::import_identity(const certificate& identity)
+{
+    return install(identity, std::nullopt);
+}
+
+result<void> certificate_store::import_identity(const certificate& identity, std::string_view key_name)
+{
+    return install(identity, key_name);
+}
+
+result<void> certificate_store::install(const certificate& identity, std::optional<std::string_view> key_name)
+{
+    if (!impl_) return std::unexpected(error{errc::invalid_state, "certificate_store::import_identity"});
+    if (auto status = identity.check_provider(impl_->context.selected_provider()); !status) return status;
+    return impl_->import_identity(identity, key_name);
 }
 
 result<void> certificate_store::remove(const certificate& cert)

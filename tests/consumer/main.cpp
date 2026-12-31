@@ -23,6 +23,12 @@ int main()
     if (signature || signature.error().code != ssc::cms::errc::invalid_signed_data) return 6;
     auto pfx = ssc::x509::certificate_loader::load_pkcs12(*ctx, {}, "", ssc::x509::pkcs12_loader_limits{});
     if (pfx || pfx.error().code != ssc::x509::certificate_errc::invalid_encoding) return 7;
+    auto key = ssc::crypto::private_key::open_persisted(*ctx, ssc::crypto::key_storage_location::current_user, "");
+    if (key || key.error().code != ssc::errc::invalid_argument) return 8;
+    auto ephemeral = ssc::crypto::private_key::generate_ec(*ctx, ssc::crypto::ec_curve::nist_p256);
+    if (!ephemeral) return 9;
+    auto deletion = ephemeral->delete_persisted();
+    if (deletion || deletion.error().code != ssc::errc::not_supported) return 10;
     ssc::secure_buffer buffer(32);
     return ssc::random::fill(buffer.bytes()) ? 0 : 3;
 }

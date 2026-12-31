@@ -65,9 +65,15 @@ endif()
 
 add_executable(ssc_dotnet_probe EXCLUDE_FROM_ALL
     dotnet/main.cpp dotnet/Identity.cpp dotnet/Certificates.cpp dotnet/Stores.cpp
-    dotnet/Enveloped.cpp dotnet/Signatures.cpp dotnet/Signed.cpp dotnet/Pkcs12.cpp)
+    dotnet/Enveloped.cpp dotnet/Signatures.cpp dotnet/Signed.cpp dotnet/Pkcs12.cpp
+    dotnet/WindowsKeys.cpp)
 target_sources(ssc_dotnet_probe PRIVATE FILE_SET CXX_MODULES FILES dotnet/Probe.cppm)
 target_link_libraries(ssc_dotnet_probe PRIVATE ssc::cms_modules)
+if(SSC_ENABLE_CNG)
+    target_sources(ssc_dotnet_probe PRIVATE dotnet/WindowsIdentities.cpp)
+    target_compile_definitions(ssc_dotnet_probe PRIVATE TEST_CNG)
+    target_link_libraries(ssc_dotnet_probe PRIVATE ssc_x509_internal crypt32)
+endif()
 
 add_custom_target(ssc_dotnet_check
     COMMAND "${CMAKE_COMMAND}" -E env DOTNET_GENERATE_ASPNET_CERTIFICATE=false DOTNET_CLI_TELEMETRY_OPTOUT=1

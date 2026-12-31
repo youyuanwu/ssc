@@ -26,7 +26,7 @@ enum class errc { invalid_hash_algorithm = 1 };
 enum class key_errc {
     invalid_key_size = 1, unsupported_curve, invalid_signature_scheme, incompatible_key,
     key_not_found, key_already_present, key_mismatch, invalid_key_encoding, key_not_exportable,
-    key_decryption_failed
+    key_decryption_failed, key_in_use
 };
 
 [[nodiscard]] std::error_code make_error_code(errc code) noexcept;
@@ -37,6 +37,7 @@ enum class ec_curve { nist_p256 };
 enum class signature_scheme { rsa_pss_sha256, ecdsa_p256_sha256, rsa_pkcs1_sha256 };
 enum class private_key_format { pkcs8, rsa_pkcs1, ec_sec1 };
 enum class key_export_policy { non_exportable, exportable };
+enum class key_storage_location { current_user, local_machine };
 
 struct digest {
     hash_algorithm algorithm;
@@ -74,6 +75,12 @@ public:
         key_export_policy policy = key_export_policy::non_exportable);
     [[nodiscard]] static result<private_key> generate_ec(const provider_context& ctx, ec_curve curve,
         key_export_policy policy = key_export_policy::non_exportable);
+    [[nodiscard]] static result<private_key> create_persisted_rsa(const provider_context& ctx,
+        key_storage_location location, std::string_view name, unsigned bits);
+    [[nodiscard]] static result<private_key> create_persisted_ec(const provider_context& ctx,
+        key_storage_location location, std::string_view name, ec_curve curve);
+    [[nodiscard]] static result<private_key> open_persisted(const provider_context& ctx,
+        key_storage_location location, std::string_view name);
     [[nodiscard]] static result<private_key> import_unencrypted_der(private_key_format format, byte_view input,
         key_export_policy policy = key_export_policy::non_exportable);
     [[nodiscard]] static result<private_key> import_unencrypted_der(const provider_context& ctx,
@@ -94,6 +101,8 @@ public:
     private_key& operator=(private_key&&) noexcept;
     ~private_key();
 
+    // Do not reuse the container name concurrently. Deletion does not revoke other open handles.
+    [[nodiscard]] result<void> delete_persisted();
     [[nodiscard]] result<crypto::public_key> public_key() const;
     [[nodiscard]] result<secure_buffer> export_unencrypted_pkcs8() const;
     [[nodiscard]] result<secure_buffer> export_unencrypted_pkcs8_pem() const;
@@ -107,6 +116,7 @@ private:
     static result<private_key> generate(const provider_context& ctx, signature_scheme scheme, unsigned bits,
         key_export_policy policy);
     std::shared_ptr<const detail::private_key_impl> impl_;
+    bool manages_storage_ = false;
 };
 
 class hasher {

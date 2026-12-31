@@ -17,7 +17,27 @@ result<key_ptr> import_cng_key(provider_context ctx, const key_input& input, key
 result<bool> cng_verify(signature_scheme scheme, byte_view spki, byte_view digest, byte_view signature);
 
 enum class ncrypt_operation { sign, decrypt };
-std::unexpected<error> ncrypt_failure(std::string_view operation, SECURITY_STATUS status);
+struct ncrypt_key_name {
+    std::wstring name;
+    key_storage_location location;
+};
+result<ncrypt_key_name> persisted_name(const private_key& key);
+result<ncrypt_key_name> make_ncrypt_name(key_storage_location location, std::string_view name);
+result<void> delete_ncrypt_key(const private_key& key);
+
+struct ncrypt_handle {
+    ncrypt_handle() = default;
+    ncrypt_handle(const ncrypt_handle&) = delete;
+    ncrypt_handle& operator=(const ncrypt_handle&) = delete;
+    NCRYPT_HANDLE value = 0;
+    ~ncrypt_handle() { if (value) NCryptFreeObject(value); }
+};
+result<void> import_persisted_ncrypt_key(const private_key& source, const ncrypt_key_name& destination,
+    ncrypt_handle& imported);
+result<void> delete_ncrypt_handle(ncrypt_handle& key) noexcept;
+std::unexpected<error> ncrypt_failure(std::string_view operation, SECURITY_STATUS status) noexcept;
+result<private_key> persisted_ncrypt_key(provider_context ctx, key_storage_location location,
+    std::string_view name, std::optional<signature_scheme> create, unsigned bits);
 result<private_key> acquire_ncrypt_key(provider_context ctx, PCCERT_CONTEXT cert,
     signature_scheme scheme, unsigned bits, byte_view spki, ncrypt_operation operation);
 
@@ -54,6 +74,26 @@ result<Buffer> encode_object(LPCSTR type, const void* object, DWORD encoding = X
     return der;
 }
 
+template<class Read>
+result<bytes> export_public_info(signature_scheme scheme, std::string_view operation, Read read)
+{
+    auto rsa = std::to_array(szOID_RSA_RSA);
+    auto ec = std::to_array(szOID_ECC_PUBLIC_KEY);
+    auto oid = rsa_scheme(scheme) ? rsa.data() : ec.data();
+    DWORD size = 0;
+    if (!read(oid, nullptr, &size)) return crypt_failure(operation);
+    bytes buffer(size);
+    auto info = reinterpret_cast<CERT_PUBLIC_KEY_INFO*>(buffer.data());
+    if (!read(oid, info, &size)) return crypt_failure(operation);
+    return encode_object(X509_PUBLIC_KEY_INFO, info);
+}
+
+result<DWORD> ncrypt_dword(NCRYPT_HANDLE handle, LPCWSTR property, std::string_view operation);
+result<void> finalize_ncrypt_key(NCRYPT_KEY_HANDLE key);
+result<bytes> export_ncrypt_spki(NCRYPT_KEY_HANDLE key, signature_scheme scheme);
+result<private_key> adopt_ncrypt_key(provider_context ctx, signature_scheme scheme, unsigned bits,
+    ncrypt_handle& handle, bool finalize);
+
 struct signature_padding {
     static_assert(BCRYPT_PAD_PSS == NCRYPT_PAD_PSS_FLAG && BCRYPT_PAD_PKCS1 == NCRYPT_PAD_PKCS1_FLAG);
     BCRYPT_PSS_PADDING_INFO pss{BCRYPT_SHA256_ALGORITHM, 32};
@@ -81,6 +121,7 @@ struct cng_private_key final : private_key_impl {
         : private_key_impl(ctx, scheme, bits, policy), key(std::move(handle)) {}
 
     result<bytes> export_spki() const override;
+    result<secure_buffer> export_private_blob(LPCWSTR type) const;
     result<secure_buffer> export_pkcs8() const override;
     result<secure_buffer> export_encrypted_pkcs8(byte_view password, int iterations) const override;
     result<bool> matches(byte_view spki) const override;

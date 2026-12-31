@@ -1,6 +1,7 @@
 module ssc.x509.backend;
 import std;
 import ssc.native.windows;
+import ssc.crypto.windows;
 import :windows_names;
 import :windows_certificate;
 import ssc.x509.der;
@@ -26,16 +27,16 @@ static std::unexpected<error> store_error(std::string_view operation, DWORD nati
 }
 
 struct windows_store final : store_impl {
-    windows_store(provider_context ctx, store_handle store, std::optional<open_mode> system_mode)
-        : store_impl(ctx), store_(std::move(store)), system_mode_(system_mode) {}
+    windows_store(provider_context ctx, store_handle store, std::optional<store_location> location, open_mode mode)
+        : store_impl(ctx), store_(std::move(store)), location_(location), mode_(mode) {}
 
     result<void> add(const certificate& cert) override
     {
-        if (system_mode_ == open_mode::read_only) {
+        if (mode_ == open_mode::read_only) {
             return std::unexpected(error{store_errc::read_only, "certificate_store::add"});
         }
         const auto& source = static_cast<const windows_certificate&>(backend::native(cert));
-        if (system_mode_) {
+        if (location_) {
             if (cert.has_private_key()) {
                 return std::unexpected(error{errc::not_supported, "add certificate with private key"});
             }
@@ -75,9 +76,74 @@ struct windows_store final : store_impl {
         return {};
     }
 
+    result<void> import_identity(const certificate& identity, std::optional<std::string_view> key_name) override
+    {
+        constexpr auto operation = "certificate_store::import_identity";
+        if (!location_) return store_impl::import_identity(identity, key_name);
+        if (mode_ == open_mode::read_only) return std::unexpected(error{store_errc::read_only, operation});
+        if (backend::native(identity).has_native_key()) {
+            return std::unexpected(error{errc::not_supported, "expected an explicitly attached key"});
+        }
+        auto key = identity.get_private_key();
+        if (!key) return std::unexpected(key.error());
+        bool machine = *location_ == store_location::local_machine;
+        auto scope = machine ? crypto::key_storage_location::local_machine : crypto::key_storage_location::current_user;
+        auto container = key_name ? crypto::detail::make_ncrypt_name(scope, *key_name)
+                                  : crypto::detail::persisted_name(*key);
+        if (!container) return std::unexpected(container.error());
+        if (scope != container->location) {
+            return std::unexpected(error{errc::invalid_argument, "key and store location mismatch"});
+        }
+
+        // Stage only DER and the durable provider reference. Never modify the source context.
+        auto staged = certificate_loader::load(context, identity.raw_data());
+        if (!staged) return std::unexpected(staged.error());
+        auto native = windows_handle(*staged);
+        std::wstring provider_name(MS_KEY_STORAGE_PROVIDER);
+        CRYPT_KEY_PROV_INFO info{};
+        info.pwszContainerName = container->name.data();
+        info.pwszProvName = provider_name.data();
+        info.dwFlags = machine ? CRYPT_MACHINE_KEYSET : 0;
+        // This field is NCryptOpenKey's legacy key spec, not a CERT_KEY_CONTEXT handle tag.
+        info.dwKeySpec = 0;
+        if (!CertSetCertificateContextProperty(native, CERT_KEY_PROV_INFO_PROP_ID, 0, &info)) {
+            return store_error("CertSetCertificateContextProperty(Key Provider Info)");
+        }
+        auto publish = [&]() -> result<void> {
+            // Reopen by name and match the SPKI before the single non-replacing store write.
+            auto verified = staged->get_private_key();
+            if (!verified) return std::unexpected(verified.error());
+            if (!CertAddCertificateContextToStore(store_.get(), native, CERT_STORE_ADD_NEW, nullptr)) {
+                return store_error("CertAddCertificateContextToStore");
+            }
+            return {};
+        };
+        if (!key_name) return publish();
+
+        crypto::detail::ncrypt_handle imported;
+        auto created = crypto::detail::import_persisted_ncrypt_key(*key, *container, imported);
+        if (!created) return created;
+        result<void> installed;
+        try {
+            installed = publish();
+        } catch (const std::bad_alloc&) {
+            installed = std::unexpected(error{std::make_error_code(std::errc::not_enough_memory), operation});
+        }
+        if (!installed) {
+            // Keep rollback allocation-free even if verifying the association ran out of memory.
+            auto rollback = crypto::detail::delete_ncrypt_handle(imported);
+            if (!rollback) {
+                auto failure = rollback.error();
+                failure.code = store_errc::key_rollback_failed;
+                return std::unexpected(failure);
+            }
+        }
+        return installed;
+    }
+
     result<void> remove(const certificate& cert) override
     {
-        if (system_mode_ == open_mode::read_only) {
+        if (mode_ == open_mode::read_only) {
             return std::unexpected(error{store_errc::read_only, "certificate_store::remove"});
         }
         auto found = find_exact(static_cast<const windows_certificate&>(backend::native(cert)));
@@ -108,7 +174,7 @@ struct windows_store final : store_impl {
                 return store_error("CertEnumCertificatesInStore", native);
             }
             metadata info{};
-            if (system_mode_) {
+            if (location_) {
                 auto encoded = std::as_bytes(std::span(cursor->pbCertEncoded, cursor->cbCertEncoded));
                 if (auto checked = der::check(encoded, info.limits); !checked) return checked;
                 if (auto checked = check_certificate(*cursor->pCertInfo); !checked) return checked;
@@ -122,10 +188,10 @@ struct windows_store final : store_impl {
             windows_certificate::owner copy(CertDuplicateCertificateContext(cursor.get()), CertFreeCertificateContext);
             if (!copy) return win_error("CertDuplicateCertificateContext", errc::provider_failure);
             auto cert = wrap(std::make_shared<windows_certificate>(context, info.limits, std::move(copy)));
-            if (system_mode_) entries.push_back(std::move(cert));
+            if (location_) entries.push_back(std::move(cert));
             else ordered.emplace_back(info.order, std::move(cert));
         }
-        if (system_mode_) return {};
+        if (location_) return {};
         std::ranges::sort(ordered, {}, &item::first);
         entries.reserve(ordered.size());
         for (auto& entry : ordered) entries.push_back(std::move(entry.second));
@@ -165,7 +231,8 @@ private:
     }
 
     store_handle store_;
-    std::optional<open_mode> system_mode_;
+    std::optional<store_location> location_;
+    open_mode mode_;
     std::map<std::uint64_t, certificate> identities_;
     std::uint64_t next_order_ = 0;
 };
@@ -176,12 +243,12 @@ result<store_ptr> windows_memory(provider_context ctx)
 {
     store_handle store(CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0, 0, nullptr));
     if (!store) return win_error("CertOpenStore", errc::provider_failure);
-    return std::make_unique<windows_store>(ctx, std::move(store), std::nullopt);
+    return std::make_unique<windows_store>(ctx, std::move(store), std::nullopt, open_mode::read_write);
 }
 
-store_ptr adopt_system_store(provider_context ctx, store_handle store, open_mode mode)
+store_ptr adopt_system_store(provider_context ctx, store_handle store, store_location location, open_mode mode)
 {
-    return std::make_unique<windows_store>(ctx, std::move(store), mode);
+    return std::make_unique<windows_store>(ctx, std::move(store), location, mode);
 }
 
 result<store_ptr> windows_system(provider_context ctx, store_name name, store_location location, open_mode mode)
@@ -202,7 +269,7 @@ result<store_ptr> windows_system(provider_context ctx, store_name name, store_lo
     if (!CertControlStore(store.get(), 0, CERT_STORE_CTRL_AUTO_RESYNC, nullptr)) {
         return store_error("CertControlStore");
     }
-    return adopt_system_store(ctx, std::move(store), mode);
+    return adopt_system_store(ctx, std::move(store), location, mode);
 }
 
 }

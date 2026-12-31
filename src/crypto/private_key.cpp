@@ -23,12 +23,13 @@ std::error_code make_error_code(key_errc code) noexcept
             case key_errc::unsupported_curve: return "Unsupported elliptic curve";
             case key_errc::invalid_signature_scheme: return "Invalid signature scheme";
             case key_errc::incompatible_key: return "Incompatible key algorithm or usage";
-            case key_errc::key_not_found: return "Certificate has no private key";
-            case key_errc::key_already_present: return "Certificate already has a private key";
-            case key_errc::key_mismatch: return "Private key does not match the certificate";
+            case key_errc::key_not_found: return "Private key not found";
+            case key_errc::key_already_present: return "Private key already present";
+            case key_errc::key_mismatch: return "Private key does not match the expected public key";
             case key_errc::invalid_key_encoding: return "Invalid private key encoding";
             case key_errc::key_not_exportable: return "Private key export is not permitted";
             case key_errc::key_decryption_failed: return "Incorrect password or invalid encrypted private key";
+            case key_errc::key_in_use: return "Private key is still shared";
             }
             return "Unknown SSC key error";
         }
@@ -82,6 +83,61 @@ result<private_key> private_key::generate_ec(const provider_context& ctx, ec_cur
         return std::unexpected(error{key_errc::unsupported_curve, "private_key::generate_ec"});
     }
     return generate(ctx, signature_scheme::ecdsa_p256_sha256, 256, policy);
+}
+
+static result<private_key> persisted_key(const provider_context& ctx, key_storage_location location,
+    std::string_view name, std::optional<signature_scheme> create, unsigned bits)
+{
+    constexpr auto operation = "persisted key";
+    if (auto valid = detail::check_key_name(name); !valid) return std::unexpected(valid.error());
+    if (location != key_storage_location::current_user && location != key_storage_location::local_machine) {
+        return std::unexpected(error{ssc::errc::invalid_argument, operation});
+    }
+#ifdef SSC_ENABLE_CNG
+    if (ctx.selected_provider() == provider::cng) {
+        return detail::persisted_ncrypt_key(ctx, location, name, create, bits);
+    }
+#endif
+    return std::unexpected(error{ssc::errc::not_supported, operation});
+}
+
+result<private_key> private_key::create_persisted_rsa(const provider_context& ctx,
+    key_storage_location location, std::string_view name, unsigned bits)
+{
+    if (!detail::supported_rsa_bits(bits)) {
+        return std::unexpected(error{key_errc::invalid_key_size, "private_key::create_persisted_rsa"});
+    }
+    return persisted_key(ctx, location, name, signature_scheme::rsa_pss_sha256, bits);
+}
+
+result<private_key> private_key::create_persisted_ec(const provider_context& ctx,
+    key_storage_location location, std::string_view name, ec_curve curve)
+{
+    if (curve != ec_curve::nist_p256) {
+        return std::unexpected(error{key_errc::unsupported_curve, "private_key::create_persisted_ec"});
+    }
+    return persisted_key(ctx, location, name, signature_scheme::ecdsa_p256_sha256, 256);
+}
+
+result<private_key> private_key::open_persisted(const provider_context& ctx,
+    key_storage_location location, std::string_view name)
+{
+    return persisted_key(ctx, location, name, std::nullopt, 0);
+}
+
+result<void> private_key::delete_persisted()
+{
+    constexpr auto operation = "private_key::delete_persisted";
+    if (!impl_) return std::unexpected(error{ssc::errc::invalid_state, operation});
+#ifdef SSC_ENABLE_CNG
+    if (manages_storage_ && impl_->context.selected_provider() == provider::cng) {
+        if (impl_.use_count() != 1) return std::unexpected(error{key_errc::key_in_use, operation});
+        auto deleted = detail::delete_ncrypt_key(*this);
+        if (deleted) impl_.reset();
+        return deleted;
+    }
+#endif
+    return std::unexpected(error{ssc::errc::not_supported, operation});
 }
 
 result<secure_buffer> private_key::export_unencrypted_pkcs8() const

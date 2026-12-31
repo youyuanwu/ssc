@@ -8,17 +8,20 @@ using System.Runtime.InteropServices;
 static int Usage()
 {
     Console.Error.WriteLine("Usage: Check <ssc_dotnet_probe> <public-certificate> [...] | " +
-        "--suite certificates <public-certificate> [...] | --suite enveloped|signatures|signed|pkcs12 | --windows-stores");
+        "--suite certificates <public-certificate> [...] | --suite enveloped|signatures|signed|pkcs12 | " +
+        "--windows-stores | --windows-keys | --windows-identities");
     return 2;
 }
 
 if (args.Length < 2) return Usage();
 var executable = args[0];
 Console.WriteLine($"{RuntimeInformation.FrameworkDescription} on {RuntimeInformation.OSDescription}");
-if (args[1] == "--windows-stores")
+if (args[1] is "--windows-stores" or "--windows-keys" or "--windows-identities")
 {
     if (args.Length != 2) return Usage();
-    Checks.Stores(executable);
+    if (args[1] == "--windows-keys") Checks.WindowsKeys(executable);
+    else if (args[1] == "--windows-identities") Checks.WindowsIdentities(executable);
+    else Checks.Stores(executable);
     return 0;
 }
 

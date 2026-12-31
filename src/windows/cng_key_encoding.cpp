@@ -107,10 +107,11 @@ static result<secure_buffer> encode_encrypted_key(CRYPT_DATA_BLOB salt, int iter
     return encode_object<secure_buffer>(PKCS_ENCRYPTED_PRIVATE_KEY_INFO, &info);
 }
 
-result<secure_buffer> cng_private_key::export_pkcs8() const
+result<secure_buffer> cng_private_key::export_private_blob(LPCWSTR type) const
 {
-    const bool rsa = rsa_scheme(scheme);
-    auto type = rsa ? BCRYPT_RSAFULLPRIVATE_BLOB : BCRYPT_ECCPRIVATE_BLOB;
+    if (policy != key_export_policy::exportable) {
+        return std::unexpected(error{key_errc::key_not_exportable, "BCryptExportKey"});
+    }
     ULONG size = 0;
     auto status = BCryptExportKey(key.get(), nullptr, type, nullptr, 0, &size, 0);
     if (!BCRYPT_SUCCESS(status)) return key_failure("BCryptExportKey", status);
@@ -118,7 +119,16 @@ result<secure_buffer> cng_private_key::export_pkcs8() const
     auto data = reinterpret_cast<PUCHAR>(blob.bytes().data());
     status = BCryptExportKey(key.get(), nullptr, type, data, size, &size, 0);
     if (!BCRYPT_SUCCESS(status)) return key_failure("BCryptExportKey", status);
+    blob.resize(size);
+    return blob;
+}
 
+result<secure_buffer> cng_private_key::export_pkcs8() const
+{
+    const bool rsa = rsa_scheme(scheme);
+    auto blob = export_private_blob(rsa ? BCRYPT_RSAFULLPRIVATE_BLOB : BCRYPT_ECCPRIVATE_BLOB);
+    if (!blob) return std::unexpected(blob.error());
+    auto data = reinterpret_cast<PUCHAR>(blob->bytes().data());
     auto rsa_oid = std::to_array(szOID_RSA_RSA);
     auto ec_oid = std::to_array(szOID_ECC_PUBLIC_KEY);
     CRYPT_PRIVATE_KEY_INFO info{};
@@ -126,7 +136,7 @@ result<secure_buffer> cng_private_key::export_pkcs8() const
     bytes parameters{std::byte{5}, std::byte{0}};
     auto encode_inner = [&]() -> result<secure_buffer> {
         if (rsa) return encode_object<secure_buffer>(CNG_RSA_PRIVATE_KEY_BLOB, data);
-        if (size != sizeof(BCRYPT_ECCKEY_BLOB) + 96) {
+        if (blob->bytes().size() != sizeof(BCRYPT_ECCKEY_BLOB) + 96) {
             return std::unexpected(error{ssc::errc::provider_failure, "P-256 private blob size"});
         }
         auto curve = std::to_array(szOID_ECC_CURVE_P256);

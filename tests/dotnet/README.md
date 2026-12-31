@@ -55,6 +55,71 @@ this is never part of the default run.
 dotnet run --project tests\dotnet -- $probe --windows-stores
 ```
 
+### Disposable Windows keys
+
+**This opt-in check writes to the CurrentUser Software KSP.** Run it only
+with permission to create and delete disposable keys. It does not modify
+certificate stores or use machine keys. The aggregate target never runs it.
+
+```powershell
+dotnet run --project tests\dotnet -- $probe --windows-keys
+```
+
+[SSC](WindowsKeys.cpp) creates non-exportable RSA and P-256 keys, rejects
+duplicate creation, releases the original handles and reopens by name.
+[.NET](WindowsKeys.cs) checks the persisted properties and public keys.
+Both sides verify signatures; SSC also decrypts CMS with the reopened RSA
+key. .NET creates fixed and generic ECDSA/ECDH fixtures, including both
+`nistP256` and `secp256r1`. SSC must reject agreement-only keys, P-384 and
+`secp256k1` (also 256 bits).
+
+For the SSC-created RSA and P-256 fixtures, deletion must fail while the
+handle is shared. SSC then deletes the reopened key and .NET confirms
+absence. SSC then tests sequential name reuse with the same algorithm and
+with the other algorithm (RSA to P-256 and vice versa). Each stale deletion
+must report `key_mismatch` and leave the replacement intact. .NET checks
+the algorithm and verifies absence after SSC deletes each replacement.
+This does not test or guarantee atomic deletion during concurrent rotation.
+
+The runner prints each fresh test name before creation. During cleanup it
+checks the CurrentUser scope, name and original public key before deleting
+through the verified handle, then checks that the key is absent. If the
+identity differs, it refuses deletion. Avoid forcibly terminating the run:
+interruption before the public key is recorded can leave a test key behind.
+
+### Isolated Windows identity installation
+
+**This opt-in check creates disposable CurrentUser stores and named keys.**
+Run only with permission to create and delete both. It never writes to
+`My`, `Root`, `CA` or LocalMachine. The normal target does not run it.
+
+```powershell
+dotnet run --project tests\dotnet -- $probe --windows-identities
+```
+
+[.NET](WindowsIdentities.cs) registers a fresh `SSC-Test-<GUID>` store
+with create-new semantics and creates a matching disposable RSA or P-256
+key. [The probe](WindowsIdentities.cpp) opens that existing store through
+an internal adapter, not a public arbitrary-store API. For both algorithms
+it imports .NET PFX and encrypted PKCS#8 PEM identities. It rejects a
+non-exportable source and an occupied container, then forces rollback by
+installing over a public entry. .NET checks that the rollback key is absent,
+the original key is unchanged and a successful import yields the expected
+non-exportable signing key. PEM imports exercise a 259-unit UTF-16 container
+name ending in a surrogate pair. Cleanup verifies public identity before deleting
+the imported containers.
+
+For the existing named key, the probe checks scope and
+duplicate rejection, installs the association, reopens it and tests RSA CMS
+decryption. .NET verifies a signature and reinstalls the identity. For both
+installers, SSC checks direct NCrypt reopening from the stored properties
+and installs a renewal using the recovered key. A certificate-derived
+signer cannot delete the container. SSC removes the certificate
+and signs with the retained key. The runner verifies the key survived
+removal, then deletes it. A final import must fail with `key_not_found` and
+leave the store empty. Cleanup checks that both the key and store are gone.
+Avoid interrupting cleanup.
+
 ## How an exchange works
 
 [Program.cs](Program.cs) selects the suites. For `signatures`, `signed` and

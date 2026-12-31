@@ -38,14 +38,6 @@ result<void> windows_verify_mac(byte_view input, std::string_view password)
     return {};
 }
 
-struct handle {
-    handle() = default;
-    handle(const handle&) = delete;
-    handle& operator=(const handle&) = delete;
-    NCRYPT_HANDLE value = 0;
-    ~handle() { if (value) NCryptFreeObject(value); }
-};
-
 static result<void> attach(PCCERT_CONTEXT cert, const crypto::private_key& key)
 {
     using crypto::detail::ncrypt_failure;
@@ -53,7 +45,7 @@ static result<void> attach(PCCERT_CONTEXT cert, const crypto::private_key& key)
     // Import only an explicitly exportable key, without a container name.
     auto pkcs8 = key.export_unencrypted_pkcs8();
     if (!pkcs8) return std::unexpected(pkcs8.error());
-    handle provider, imported;
+    crypto::detail::ncrypt_handle provider, imported;
     auto status = NCryptOpenStorageProvider(&provider.value, MS_KEY_STORAGE_PROVIDER, 0);
     if (status) return ncrypt_failure("NCryptOpenStorageProvider", status);
     status = NCryptImportKey(provider.value, 0, NCRYPT_PKCS8_PRIVATE_KEY_BLOB, nullptr, &imported.value,

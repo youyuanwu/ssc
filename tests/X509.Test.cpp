@@ -979,8 +979,12 @@ int main()
             auto retained = memory.certificates().value();
             expect(retained.at(0).source_path().value() == dir.path / "a.der");
             auto add = store.add(leaf);
+            auto install = store.import_identity(leaf);
+            auto persist = store.import_identity(leaf, "unused");
+            expect(!persist && persist.error().code == store_errc::read_only);
             auto remove = store.remove(ca);
             expect(!add && add.error().code == store_errc::read_only);
+            expect(!install && install.error().code == store_errc::read_only);
             expect(!remove && remove.error().code == store_errc::read_only);
             fs::remove(dir.path / "b.CrT");
             write_der(dir.path / "d.cer", certificate_loader::load_file(ctx, "certificate.pem").value());
@@ -1145,6 +1149,10 @@ int main()
             auto snapshot = [&] {
                 auto store = certificate_store::open_memory(ctx).value();
                 auto empty = store.certificates().value();
+                auto install = store.import_identity(cert);
+                expect(!install && install.error().code == errc::not_supported);
+                auto persist = store.import_identity(cert, "unused");
+                expect(!persist && persist.error().code == errc::not_supported);
                 store.add(cert).value();
                 auto copy = certificate_loader::load(ctx, cert.raw_data()).value();
                 auto duplicate = store.add(copy);
@@ -1174,8 +1182,12 @@ int main()
             if (provider_context::available(other)) {
                 auto store = certificate_store::open_memory(provider_context::create(other).value()).value();
                 auto add = store.add(cert);
+                auto install = store.import_identity(cert);
+                auto persist = store.import_identity(cert, "unused");
+                expect(!persist && persist.error().code == errc::provider_mismatch);
                 auto remove = store.remove(cert);
                 expect(!add && add.error().code == errc::provider_mismatch);
+                expect(!install && install.error().code == errc::provider_mismatch);
                 expect(!remove && remove.error().code == errc::provider_mismatch);
                 expect(store.certificates().value().empty());
             }

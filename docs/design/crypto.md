@@ -79,16 +79,17 @@ supplies the algorithm OID, bit length, PEM encoding and digest.
 
 ## Key lifetime and exchange
 
-`private_key` is a move-only capability, not a byte array. Generation uses
+`private_key` is a move-only capability, not a byte array. Ordinary generation uses
 ephemeral EVP or BCrypt handles. `public_key()` exports only SPKI; the public
 object is usable after the private handle is destroyed. Moved-from private
 keys report `invalid_state`. Generation and all private-key imports
 default to `key_export_policy::non_exportable`. Only an explicit opt-in
 permits private export, including encrypted output.
-No key persistence API is available yet.
+Explicit [named Windows keys](keys.md#named-windows-keys) use NCrypt and
+do not permit private export.
 
-See [key ownership and storage](keys.md) for export permissions and planned
-persistence and external signing. A key
+See [key ownership and storage](keys.md) for export permissions, persistence
+and planned external signing. A key
 can be usable for signing without being readable or exportable. Destroying a
 wrapper releases the reference, not a persisted key container.
 

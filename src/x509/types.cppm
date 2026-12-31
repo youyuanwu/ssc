@@ -53,10 +53,19 @@ struct store_impl {
     virtual ~store_impl() = default;
 
     virtual result<void> add(const certificate& cert) = 0;
+    virtual result<void> import_identity(const certificate&, std::optional<std::string_view> = std::nullopt)
+    {
+        return std::unexpected(error{errc::not_supported, "certificate_store::import_identity"});
+    }
     virtual result<void> remove(const certificate& cert) = 0;
     virtual result<void> copy_to(std::vector<certificate>& entries) const = 0;
 
     provider_context context;
+
+    static certificate_store wrap_store(std::unique_ptr<store_impl> store)
+    {
+        return certificate_store(std::move(store));
+    }
 
 protected:
     static certificate wrap(certificate_ptr impl) { return certificate(std::move(impl)); }

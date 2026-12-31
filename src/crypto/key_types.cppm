@@ -6,6 +6,14 @@ export namespace ssc::crypto::detail {
 
 inline constexpr char rsa_oid[] = "1.2.840.113549.1.1.1";
 inline constexpr char ec_oid[] = "1.2.840.10045.2.1";
+inline constexpr std::size_t max_key_name_bytes = 1024;
+
+inline result<void> check_key_name(std::string_view name)
+{
+    if (name.size() > max_key_name_bytes) return std::unexpected(error{ssc::errc::limit_exceeded, "persisted key"});
+    if (name.empty() || name.contains('\0')) return std::unexpected(error{ssc::errc::invalid_argument, "persisted key"});
+    return {};
+}
 
 inline bool rsa_scheme(signature_scheme scheme)
 {
@@ -55,6 +63,12 @@ struct private_key_impl {
 
     static key_ptr retain(const private_key& key) { return key.impl_; }
     static private_key wrap(const key_ptr& key) { return private_key(key); }
+    static private_key wrap_persisted(const key_ptr& key)
+    {
+        private_key owner(key);
+        owner.manages_storage_ = true;
+        return owner;
+    }
 
     result<void> check_scheme(signature_scheme requested, std::string_view operation) const
     {

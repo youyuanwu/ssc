@@ -6,11 +6,11 @@ headers. Available components:
 | Module | Header | Functionality |
 | --- | --- | --- |
 | `ssc.core` | `<ssc/core.hpp>` | Results and errors, move-only secret storage, erasure, fixed-time comparison and OS random bytes |
-| `ssc.crypto` | `<ssc/crypto.hpp>` | Provider selection, one-shot and incremental SHA-256/384/512, HMAC-SHA256/512, ephemeral RSA and EC keys, encrypted and plain PKCS#8, signatures, public key inspection, SPKI export and fingerprints |
+| `ssc.crypto` | `<ssc/crypto.hpp>` | Provider selection, one-shot and incremental SHA-256/384/512, HMAC-SHA256/512, ephemeral RSA and EC keys, named Windows keys, encrypted and plain PKCS#8, signatures, public key inspection, SPKI export and fingerprints |
 | `ssc.x509` | `<ssc/x509.hpp>` | Self-signed certificates, public DER/PEM certificates, private key association, names, validity, serials, version, signature OID, SHA-2 fingerprints, legacy SHA-1 lookup, raw and typed extensions, PEM and PKCS#7 collections, single-identity PFX, memory, directory and Windows system stores, typed searches |
 | `ssc.cms` | `<ssc/cms.hpp>` | Multi-recipient RSA-OAEP SHA-256/AES-256-CBC EnvelopedData and single-signer attached or detached SignedData |
 
-Key persistence, chain validation and TLS are
+Chain validation and TLS are
 [planned](docs/design/README.md), not implemented yet.
 See [intentional differences from .NET and OpenSF](docs/design/api-parity.md#intentional-differences)
 for certificate identity, lookup, store mutation and signing semantics.
@@ -113,10 +113,20 @@ ssc::result<bool> sign_and_verify(ssc::byte_view message)
 For RSA, use `private_key::generate_rsa(3072)` and
 `signature_scheme::rsa_pss_sha256` or `signature_scheme::rsa_pkcs1_sha256`.
 Both factories accept a provider context
-as the first argument. Private keys are move-only and ephemeral. Their public
+as the first argument. Private keys are move-only and ephemeral by default. Their public
 keys do not retain the private handle. Supply the original message, not a
 digest. Check the **contained boolean** after checking `result`: `false`
 means the signature did not verify. See [signature profiles](docs/design/crypto.md#signature-profiles).
+
+On Windows, use [named Software KSP keys](docs/design/keys.md#named-windows-keys)
+to create a non-exportable RSA or P-256 key once and reopen it by name.
+This requires an explicit CNG context and user or machine scope. Closing
+the key does not delete it, and creating it does not install a certificate.
+Only a key explicitly created or reopened by name can call
+[`delete_persisted()`](docs/design/keys.md#delete-a-named-windows-key).
+Release shared references first and check that no other identity needs the key.
+Use a fresh container name for each rotation: Windows does not make the
+identity check and deletion atomic.
 
 ## Create a self-signed certificate
 
@@ -376,6 +386,14 @@ The Windows-native provider opens existing `My`, `Root` and `CA` stores at
 request `open_mode::read_write` for `My`. Snapshots follow Windows enumeration
 order and outlive the store. OpenSSL returns `ssc::errc::not_supported` rather
 than switching providers. See the [optional .NET store comparison](docs/design/interop.md#windows-system-stores).
+
+Use [import_identity](docs/design/stores.md#install-an-existing-windows-identity)
+on a writable `My` store for a certificate backed by an existing named
+Software KSP key in the same scope. This installs the certificate and a key
+reference, not a copy of the private key. To [persist a PFX or PEM identity](docs/design/stores.md#persist-an-imported-windows-identity),
+use `store.import_identity(identity, fresh_key_name)` with an explicitly
+exportable source. The new key is non-exportable. `add` still accepts only
+public certificates in system stores. Removing a certificate leaves its key intact.
 
 ## Encrypt binary CMS content
 

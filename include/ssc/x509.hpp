@@ -23,7 +23,8 @@ enum class store_errc {
     already_exists = 2,
     access_denied = 3,
     read_only = 4,
-    store_not_found = 5
+    store_not_found = 5,
+    key_rollback_failed
 };
 
 [[nodiscard]] std::error_code make_error_code(certificate_errc code) noexcept;
@@ -448,10 +449,15 @@ public:
 
     [[nodiscard]] result<certificate_collection> certificates() const;
     [[nodiscard]] result<void> add(const certificate& cert);
+    [[nodiscard]] result<void> import_identity(const certificate& identity);
+    // Copy an exportable key to a new non-exportable container in this store's scope.
+    [[nodiscard]] result<void> import_identity(const certificate& identity, std::string_view key_name);
     [[nodiscard]] result<void> remove(const certificate& cert);
 
 private:
+    friend struct detail::store_impl;
     explicit certificate_store(std::unique_ptr<detail::store_impl> impl);
+    result<void> install(const certificate& identity, std::optional<std::string_view> key_name);
     std::unique_ptr<detail::store_impl> impl_;
 };
 

@@ -8,7 +8,9 @@ to a provider-owned object without ever exposing the private bytes.
 The implemented [signature profiles](crypto.md#signature-profiles) support
 ephemeral generation, [encrypted PKCS#8](encoding.md#encrypted-pkcs8) and [plain key interchange](encoding.md#unencrypted-private-keys),
 public key derivation, signing, verification and certificate association.
-Persistence and external signing below are planned.
+The Windows provider also supports [named keys](#named-windows-keys) and
+[persisting an exportable identity](stores.md#persist-an-imported-windows-identity).
+External signing is planned.
 
 ## Attaching an existing key
 
@@ -39,7 +41,7 @@ check neither verifies the certificate's signature nor establishes trust.
 | Different providers | `ssc::errc::provider_mismatch` |
 | Wrong algorithm or EC usage | `crypto::key_errc::incompatible_key` |
 | Different public key parameters | `crypto::key_errc::key_mismatch` |
-| Named NCrypt key not found | `crypto::key_errc::key_not_found` with the Crypt32 status |
+| Named NCrypt key not found | `crypto::key_errc::key_not_found` with the Crypt32 or NCrypt status |
 | Native provider or access error | `ssc::errc::provider_failure` with operation, source and native status |
 | Legacy CryptoAPI signer | `ssc::errc::not_supported` |
 
@@ -55,7 +57,7 @@ handle or opens the associated provider key with
 [`CryptAcquireCertificatePrivateKey`](https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-cryptacquirecertificateprivatekey).
 Acquisition requests CNG only, suppresses UI and disables property repair.
 The certificate's association determines the user or machine key location.
-SSC does not create containers, search other stores or fall back to CryptoAPI.
+Acquisition does not create containers, search other stores or fall back to CryptoAPI.
 
 [CMS](cms.md) checks `NCRYPT_ALLOW_DECRYPT_FLAG` rather than signing permission
 when acquiring a native RSA key. A decryption-only key can read a message
@@ -76,6 +78,112 @@ No private bytes are requested. Both plain and encrypted private export are
 disabled regardless of the provider's export policy. Releasing the signer
 never deletes a key. This does not establish trust or Schannel suitability.
 
+## Named Windows keys
+
+Like .NET's [CngKey.Create](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.cngkey.create)
+and [CngKey.Open](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.cngkey.open),
+creation and reopening are separate operations. They use the Microsoft
+Software Key Storage Provider. Select `key_storage_location::current_user`
+or `key_storage_location::local_machine` explicitly; access depends on the
+calling account. OpenSF also distinguishes user and machine containers,
+but its legacy CryptoAPI containers are not NCrypt keys.
+
+```cpp
+import std;
+import ssc.crypto;
+
+ssc::result<ssc::crypto::private_key> open_signer(std::string_view name)
+{
+    auto ctx = ssc::provider_context::create(ssc::provider::cng);
+    if (!ctx) return std::unexpected(ctx.error());
+    using namespace ssc::crypto;
+    return private_key::open_persisted(*ctx, key_storage_location::current_user, name);
+}
+```
+
+During provisioning, use `private_key::create_persisted_rsa(ctx, location, name, 3072)`
+or `private_key::create_persisted_ec(ctx, location, name, ec_curve::nist_p256)`
+with a CNG context. **Success creates durable key material.** Use a nonempty
+UTF-8 name of at most 1,024 bytes with no embedded NUL. Creation, opening
+and identity import also check the Software KSP's `NCRYPT_MAX_NAME_LENGTH_PROPERTY`
+after UTF-16 conversion. A reported limit of 260 permits 259 UTF-16 code
+units plus the terminator. Exceeding either limit returns `limit_exceeded`.
+An existing name returns `key_already_present`; creation never overwrites or opens it.
+Opening a missing name returns `key_not_found`, never a new key. There is
+no provider or scope fallback. OpenSSL returns `ssc::errc::not_supported`.
+
+New RSA keys (2048, 3072 or 4096 bits) allow signing and decryption. New
+P-256 keys allow signing only. Reopening requires signing permission. Like
+[.NET CngKey](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/CngKey.StandardProperties.cs),
+SSC reads the algorithm group and queries `PublicKeyLength` before falling
+back to `Length` if the native query fails.
+
+Windows can report the same curve as `ECDSA_P256` or generic `ECDSA` with
+a named curve. SSC verifies the P-256 tag and coordinate size in the
+public key blob, not just the bit count. This accepts `nistP256` and
+`secp256r1`, including signing-enabled ECDH keys, but rejects agreement-only
+keys with `incompatible_key` and other curves such as `secp256k1` and P-384
+with `unsupported_curve`. The handle retains the validated public blob for
+subsequent certificate comparisons.
+
+Named keys are never
+exportable through SSC, even if another application created the key with
+broader permissions. Public SPKI export, certificate requests and
+`copy_with_private_key` work without reading private bytes.
+
+Releasing the final wrapper closes the handle, **not** the container.
+Creating a key does not install a certificate. Use
+[`import_identity`](stores.md#install-an-existing-windows-identity) separately.
+
+## Delete a named Windows key
+
+Like [.NET CngKey.Delete](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.cngkey.delete),
+`private_key::delete_persisted()` is an explicit operation on a key instance.
+Success deletes the stored key and invalidates the wrapper. Further use,
+including another deletion, returns `ssc::errc::invalid_state`. Failure
+does not consume the wrapper. Deletion never removes certificates.
+
+Only a wrapper returned by `create_persisted_rsa`, `create_persisted_ec`
+or `open_persisted` has storage management rights. Moving the wrapper
+transfers those rights. Ephemeral keys and signers from `get_private_key()`
+return `ssc::errc::not_supported`, even when the latter can sign a renewal.
+If a request, certificate or another wrapper still shares the same SSC key
+implementation, deletion returns `key_errc::key_in_use`.
+
+**Use a fresh container name for each rotation.** Like .NET, SSC does not
+lock other writers. Windows can delete a replacement if another writer
+reuses the name between the public-key check and `NCryptDeleteKey`, even
+when the call uses the previously checked handle. If names must be reused,
+serialize provisioning and retirement across all writers.
+
+**Deletion is not revocation.** Independent opens, installed certificates
+and other processes are not counted. Already-open handles can continue
+signing after deletion, and certificate properties may still refer to
+the missing container. Remove
+associations that should no longer be used and check for renewals sharing
+the key. When reopening for cleanup, compare the public key to the expected
+identity before deleting. For example, given an explicitly opened `key`
+and the `expected_spki` recorded at provisioning:
+
+```cpp
+ssc::result<void> retire(ssc::crypto::private_key& key, ssc::byte_view expected_spki)
+{
+    auto pub = key.public_key();
+    if (!pub) return std::unexpected(pub.error());
+    if (!std::ranges::equal(pub->export_subject_public_key_info(), expected_spki))
+        return std::unexpected(ssc::error{ssc::crypto::key_errc::key_mismatch, "retire"});
+    return key.delete_persisted();
+}
+```
+
+SSC silently reopens the container in its original scope and checks the
+algorithm family before comparing public parameters. A missing key reports
+`key_not_found`. If the name already refers to a different public key,
+including an RSA-to-EC or EC-to-RSA change, SSC returns `key_mismatch`
+without deleting the replacement. The check cannot distinguish two
+installations of the same key material. The [opt-in .NET check](../../tests/dotnet/README.md#disposable-windows-keys)
+exercises both successful deletion and sequential reuse of a name.
+
 ## Independent policy choices
 
 Instead of combining [.NET X509KeyStorageFlags](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.x509certificates.x509keystorageflags?view=net-11.0)
@@ -83,8 +191,8 @@ into a bitmask, represent the following decisions separately:
 
 | Choice | Contract |
 | --- | --- |
-| `key_persistence::ephemeral` | Default for generation and loading. No durable container; release native resources after the final reference. |
-| `key_persistence::persisted` | Explicit creation or `store.import_identity` with a destination and permissions. Never inferred from a PFX attribute. |
+| Ephemeral | Default for generation and loading. No durable container; release native resources after the final reference. |
+| Persisted | Explicit Windows named key creation. Installation references an existing key or copies an exportable key into a fresh named container. Never inferred from a PFX attribute. |
 | `key_export_policy::non_exportable` | Default. SSC refuses private export. This is not a claim of hardware isolation. |
 | `key_export_policy::exportable` | Explicit opt-in during generation or import. Export still requires provider permission. Ordinary exports require encryption. |
 | Storage location | Windows user or machine key storage, or an explicit supported destination. Do not reinterpret a location across backends. |

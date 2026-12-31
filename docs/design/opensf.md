@@ -28,7 +28,7 @@ encrypted PKCS#8, PEM identities and certificates-only PKCS#7.
 | 2 | [Usable identities](keys.md) (partial) | Combined and separate PEM files, source paths and non-exportable NCrypt signers are implemented. Legacy CryptoAPI support and machine-scope validation remain. |
 | 3 | [Self-signed certificates](issuance.md) (implemented) | Generate client/server identities or explicit CA roots with a retained signer. CSR and issuer-signed workflows are lower priority. |
 | 4 | [CMS](cms.md) | Multi-recipient RSA-OAEP SHA-256/AES-256-CBC and single-signer attached or detached SHA-256 signatures. Legacy envelopes are excluded. Trust evaluation belongs to milestone 6. |
-| 5 | [PFX and persistence](encoding.md#pfx-limits-and-selection) (partial) | Single-identity modern PFX import and export with intermediates is implemented. Explicit installation, removal and persisted key lifetime remain. |
+| 5 | [PFX and persistence](encoding.md#pfx-limits-and-selection) (partial) | Modern PFX exchange, [named Windows keys](keys.md#named-windows-keys), installation with [existing](stores.md#install-an-existing-windows-identity) or [imported](stores.md#persist-an-imported-windows-identity) keys and [explicit deletion](keys.md#delete-a-named-windows-key) are implemented. Machine-scope validation and portable file persistence remain. |
 | 6 | [Peer validation](validation.md) | Build chains with system or custom trust, identify issuers, check client/server purposes and hostnames, and distinguish revoked, offline and other failures by depth. |
 | 7 | [Native TLS handoff](native-interop.md) | Retain certificates, private keys and intermediates for OpenSSL and Schannel without serializing private key material. Test both client and server credentials. |
 | 8 | [Rotation and monitoring](tls.md) | Detect changes, prepare usable replacements before publication, retain the previous generation on failure and expose [expiry and health](health.md) information. |
@@ -87,6 +87,13 @@ portable crypto operations. Pass the context through loading, store access
 and credential refresh rather than relying on the SSC build default.
 Reject incompatible choices before opening a store or changing credentials.
 Never retry a failed chain or key operation with a different backend.
+
+OpenSF's Windows `CryptoUtility::GetCertificatePrivateKeyFileName` expects
+a legacy CSP handle for `CryptGetProvParam(PP_UNIQUE_CONTAINER)`. Its
+acquisition flags returned `NTE_BAD_PROV_TYPE` for Software KSP identities
+installed by both SSC and .NET. The future adapter must distinguish NCrypt
+from CryptoAPI handles; changing the stored legacy key specification alone
+does not make a CNG key a CSP key.
 
 ### Store discovery and selection
 

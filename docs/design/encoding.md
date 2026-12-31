@@ -202,7 +202,8 @@ Empty attribute sets such as the Microsoft machine-key marker are ignored.
 Friendly names, local key IDs and storage hints do not establish identity.
 The provider compares public keys; no match fails with `key_mismatch`,
 multiple matching certificates with `ambiguous_identity`. No partial result
-is returned. Chain validation and installation are separate concerns.
+is returned. Chain validation and [Windows identity installation](stores.md#persist-an-imported-windows-identity)
+are separate operations.
 
 `export_pkcs12(password)` on a certificate exports only its identity. On
 a collection it requires exactly one key-bearing entry and includes the
