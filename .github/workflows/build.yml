@@ -67,6 +67,7 @@ jobs:
               dotnet run --project tests/dotnet --artifacts-path "$dir/tests/dotnet" --no-build -- "$dir/tests/ssc_dotnet_probe" --suite tls
           }
           cmake --install $dir --prefix $prefix
-          cmake -G Ninja -S tests/consumer -B build/consumer "-DCMAKE_PREFIX_PATH=$prefix" -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DUSE_MODULES=${{ matrix.consumer_modules }}
+          $tlsOpenSSL = '${{ matrix.preset }}' -ne 'windows-cng'
+          cmake -G Ninja -S tests/consumer -B build/consumer "-DCMAKE_PREFIX_PATH=$prefix" -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DUSE_MODULES=${{ matrix.consumer_modules }} "-DUSE_TLS_OPENSSL=$tlsOpenSSL"
           cmake --build build/consumer
           ctest --test-dir build/consumer --output-on-failure --no-tests=error

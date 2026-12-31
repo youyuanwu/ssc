@@ -2,19 +2,32 @@
 bool mixed_round_trip();
 int main() { return mixed_round_trip() ? 0 : 1; }
 #else
+#ifdef USE_TLS_OPENSSL
+#include <openssl/ssl.h>
+#endif
 #ifdef USE_MODULES
 #include <chrono>
 #include <system_error>
 import ssc.cms;
 import ssc.tls;
+#ifdef USE_TLS_OPENSSL
+import ssc.tls.openssl;
+#endif
 #else
 #include <ssc/cms.hpp>
 #include <ssc/tls.hpp>
+#ifdef USE_TLS_OPENSSL
+#include <ssc/tls/openssl.hpp>
+#endif
 #endif
 
 int main()
 {
+#ifdef USE_TLS_OPENSSL
+    auto ctx = ssc::provider_context::create(ssc::provider::openssl);
+#else
     auto ctx = ssc::provider_context::create();
+#endif
     if (!ctx) return 1;
     auto value = ssc::crypto::hash(*ctx, ssc::crypto::hash_algorithm::sha256, {});
     if (!value || value->value.size() != 32) return 2;
@@ -40,6 +53,13 @@ int main()
     auto context = ssc::tls::certificate_context::create(*identity);
     if (!context || !context->target_certificate().has_private_key() ||
         !context->intermediate_certificates().empty()) return 13;
+#ifdef USE_TLS_OPENSSL
+    auto binding = ssc::tls::openssl::binding::prepare(*context, ssc::tls::role::client);
+    if (!binding) return 14;
+    auto connection = SSL_new(binding->native_handle());
+    if (!connection) return 15;
+    SSL_free(connection);
+#endif
     ssc::secure_buffer buffer(32);
     return ssc::random::fill(buffer.bytes()) ? 0 : 3;
 }

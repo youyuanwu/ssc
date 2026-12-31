@@ -56,6 +56,12 @@ add_executable(ssc_tls_test Tls.Test.cpp)
 target_link_libraries(ssc_tls_test PRIVATE ssc::tls_modules ${ssc_ut})
 add_test(NAME ssc.tls COMMAND ssc_tls_test)
 
+if(SSC_ENABLE_TLS_OPENSSL)
+    add_executable(ssc_tls_openssl_test TlsOpenSSL.Test.cpp)
+    target_link_libraries(ssc_tls_openssl_test PRIVATE ssc::tls_openssl_modules ${ssc_ut})
+    add_test(NAME ssc.tls.openssl COMMAND ssc_tls_openssl_test)
+endif()
+
 add_executable(ssc_cms_test Cms.Test.cpp)
 target_link_libraries(ssc_cms_test PRIVATE ssc::cms_modules ssc_test_identity ${ssc_ut})
 if(SSC_ENABLE_OPENSSL)

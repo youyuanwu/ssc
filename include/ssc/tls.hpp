@@ -4,6 +4,9 @@
 
 namespace ssc::tls {
 
+enum class role { client, server };
+namespace openssl { class binding; }
+
 class certificate_trust {
 public:
     [[nodiscard]] static certificate_trust create_for_x509_collection(x509::certificate_collection certificates);
@@ -28,9 +31,11 @@ public:
     std::span<const x509::certificate> intermediate_certificates() const && = delete;
 
 private:
+    friend class openssl::binding;
     explicit certificate_context(const x509::certificate& target) : target_(target) {}
     x509::certificate target_;
     std::vector<x509::certificate> intermediates_;
+    std::optional<x509::certificate_collection> trust_;
 };
 
 }

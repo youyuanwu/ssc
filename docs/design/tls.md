@@ -47,12 +47,15 @@ issuer, and never include the target. A self-signed target has no issuers.
 
 This is context storage, not a list to send verbatim over the wire.
 
-## Planned native credentials and refresh
+## Native credentials
 
-The optional [native bindings](native-interop.md) will select a client or
-server role and prepare an `SSL_CTX` or Schannel credential from a context.
-Do not send the root by default. Report unsupported combinations rather than
-exporting key material to bridge providers.
+The [OpenSSL binding](native-interop.md) selects a client or server role and
+prepares an `SSL_CTX` without exporting the key. During peer verification,
+trust snapshots supply both anchors and untrusted issuer candidates. An
+explicitly empty trust snapshot means no trusted peers even though local
+issuer discovery uses system sources in that case. Schannel is planned.
+
+## Planned refresh
 
 The [cryptographic provider](providers.md) comes from the identity: OpenSSL
 credentials use `libssl` on Linux or Windows, and CNG credentials use

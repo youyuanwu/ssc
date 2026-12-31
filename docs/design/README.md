@@ -3,7 +3,8 @@
 **Status: in development.** See the [library README](../../README.md) for
 the implemented core, digest, signing, public certificate, memory, directory and Windows
 store APIs, single-identity PFX, CMS encryption and signatures, chain validation
-and offline TLS certificate contexts. Native TLS bindings and rotation are planned.
+and offline TLS certificate contexts. The OpenSSL binding is optional.
+Schannel and rotation are planned.
 
 SSC gives applications a portable way to work with certificates and the keys
 behind them. A service should be able to load a PFX, find a renewal, validate

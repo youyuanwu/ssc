@@ -12,6 +12,9 @@ module;
 #include <openssl/rsa.h>
 #include <openssl/rsaerr.h>
 #include <openssl/x509v3.h>
+#ifdef SSC_ENABLE_TLS_OPENSSL
+#include <openssl/ssl.h>
+#endif
 
 export module ssc.native.openssl:headers;
 
@@ -19,6 +22,19 @@ export namespace ssc::native::openssl {
 
 using ::ERR_clear_error, ::ERR_peek_error, ::ERR_peek_last_error, ::ERR_pop_to_mark, ::ERR_set_mark;
 using ::OPENSSL_gmtime;
+
+#ifdef SSC_ENABLE_TLS_OPENSSL
+using ::SSL_CTX, ::SSL_CTX_new, ::SSL_CTX_free, ::SSL_CTX_use_cert_and_key, ::SSL_CTX_check_private_key;
+using ::SSL_CTX_get_cert_store, ::SSL_CTX_set_verify, ::TLS_client_method, ::TLS_server_method, ::X509_check_purpose;
+using ::SSL_CTX_ctrl, ::SSL_CTX_set_cert_verify_callback, ::SSL_CTX_set_purpose, ::SSL_CTX_set_ex_data;
+using ::CRYPTO_EX_DATA, ::X509_get_extended_key_usage, ::X509_dup, ::X509_delete_ext, ::X509_get_ext_by_NID;
+using ::X509_STORE_CTX_get0_untrusted, ::X509_STORE_CTX_set0_untrusted, ::X509_STORE_CTX_set_error;
+using ::X509_STORE_CTX_set_error_depth, ::X509_STORE_CTX_set_current_cert;
+int (SSL_CTX_get_ex_new_index)(long arg, void* data, CRYPTO_EX_new* create, CRYPTO_EX_dup* copy, CRYPTO_EX_free* free)
+{
+    return SSL_CTX_get_ex_new_index(arg, data, create, copy, free);
+}
+#endif
 
 using ::BIO, ::BIO_free, ::BIO_free_all, ::BIO_new_mem_buf, ::BIO_read_ex;
 using ::EVP_ENCODE_CTX, ::EVP_ENCODE_CTX_free, ::EVP_ENCODE_CTX_new;
@@ -48,7 +64,7 @@ using ::ASN1_STRING_to_UTF8, ::ASN1_STRING_type, ::ASN1_STRING_type_new;
 using ::ASN1_TIME, ::ASN1_TIME_adj, ::ASN1_TIME_check, ::ASN1_TIME_to_tm, ::ASN1_TIME_new, ::ASN1_TIME_free;
 using ::OBJ_obj2txt, ::OBJ_txt2nid, ::OBJ_txt2obj, ::d2i_ASN1_BIT_STRING, ::d2i_ASN1_OBJECT, ::d2i_ASN1_OCTET_STRING;
 
-using ::X509, ::X509_free, ::X509_new, ::X509_add1_ext_i2d, ::X509_get_ext, ::X509_get_ext_by_OBJ, ::X509_get_ext_count;
+using ::X509, ::X509_free, ::X509_new, ::X509_up_ref, ::X509_add1_ext_i2d, ::X509_get_ext, ::X509_get_ext_by_OBJ, ::X509_get_ext_count;
 using ::X509_get0_notAfter, ::X509_get0_notBefore, ::X509_get0_pubkey, ::X509_get0_serialNumber;
 using ::X509_get0_tbs_sigalg, ::X509_get0_uids, ::X509_get_X509_PUBKEY, ::X509_get_issuer_name;
 using ::X509_get_serialNumber, ::X509_get_subject_name, ::X509_get_version, ::X509_getm_notAfter, ::X509_getm_notBefore;
@@ -102,6 +118,8 @@ int (sk_X509_num)(const X509_stack* certs) { return sk_X509_num(certs); }
 X509* (sk_X509_value)(const X509_stack* certs, int i) { return sk_X509_value(certs, i); }
 int (sk_X509_push)(X509_stack* certs, X509* cert) { return sk_X509_push(certs, cert); }
 void (sk_X509_free)(X509_stack* certs) { sk_X509_free(certs); }
+X509_stack* (sk_X509_dup)(const X509_stack* certs) { return sk_X509_dup(certs); }
+void (sk_X509_pop_free)(X509_stack* certs, void (*release)(X509*)) { sk_X509_pop_free(certs, release); }
 void (OPENSSL_free)(void* data) { OPENSSL_free(data); }
 long (BIO_get_cipher_status)(BIO* bio) { return BIO_get_cipher_status(bio); }
 #ifdef BIO_eof
@@ -136,6 +154,16 @@ int (sk_ASN1_OBJECT_push)(EXTENDED_KEY_USAGE* ids, ASN1_OBJECT* id) { return sk_
 
 // Capture object-like macros for the macro-free primary interface.
 namespace ssc::native::openssl::values {
+
+#ifdef SSC_ENABLE_TLS_OPENSSL
+inline constexpr auto ssl_verify_peer = SSL_VERIFY_PEER;
+inline constexpr auto ssl_ctrl_mode = SSL_CTRL_MODE;
+inline constexpr auto ssl_mode_no_auto_chain = SSL_MODE_NO_AUTO_CHAIN;
+inline constexpr auto x509_purpose_ssl_client = X509_PURPOSE_SSL_CLIENT;
+inline constexpr auto x509_purpose_ssl_server = X509_PURPOSE_SSL_SERVER;
+inline constexpr auto x509_purpose_any = X509_PURPOSE_ANY;
+inline constexpr auto xku_anyeku = XKU_ANYEKU;
+#endif
 
 inline constexpr auto err_lib_cms = ERR_LIB_CMS;
 inline constexpr auto err_lib_evp = ERR_LIB_EVP;

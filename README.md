@@ -10,6 +10,7 @@ headers. Available components:
 | `ssc.x509` | `<ssc/x509.hpp>` | Self-signed certificates, public DER/PEM certificates, private key association, names, validity, serials, version, signature OID, SHA-2 fingerprints, legacy SHA-1 lookup, raw and typed extensions, PEM and PKCS#7 collections, single-identity PFX, memory, directory and Windows system stores, typed searches |
 | `ssc.cms` | `<ssc/cms.hpp>` | Multi-recipient RSA-OAEP SHA-256/AES-256-CBC EnvelopedData and single-signer attached or detached SignedData |
 | `ssc.tls` | `<ssc/tls.hpp>` | Offline TLS certificate contexts with a retained local identity and ordered public issuers |
+| `ssc.tls.openssl` | `<ssc/tls/openssl.hpp>` | Optional client and server `SSL_CTX` bindings on Linux and Windows |
 
 [Offline chain validation](docs/design/validation.md) supports system trust,
 custom roots and application policies. [Hostname matching](docs/design/identity.md#names)
@@ -150,7 +151,35 @@ paths, including on Windows. Both keep the last issuer of a partial path.
 Like .NET's `SslStreamCertificateContext`, this prepares a local identity,
 **not a trust verdict**. An expired or untrusted identity can still produce
 a context. See [offline construction and custom trust](docs/design/tls.md).
-Native TLS bindings and handshakes are not part of this API.
+Handshakes remain the transport's responsibility.
+
+## Bind an identity to OpenSSL
+
+Build with `SSC_ENABLE_OPENSSL=ON` and `SSC_ENABLE_TLS_OPENSSL=ON`. The
+OpenSSL development presets enable both. For an installed package:
+
+```cmake
+find_package(ssc CONFIG REQUIRED COMPONENTS modules tls_openssl)
+target_link_libraries(app PRIVATE ssc::tls_openssl_modules)
+```
+
+For headers, omit `modules` and link `ssc::tls_openssl`. Include
+`<openssl/ssl.h>` for native calls. With a prepared OpenSSL certificate context:
+
+```cpp
+auto binding = ssc::tls::openssl::binding::prepare(context, ssc::tls::role::client);
+if (!binding) return 1;
+std::unique_ptr<SSL, decltype(&SSL_free)> connection(SSL_new(binding->native_handle()), SSL_free);
+if (!connection || X509_VERIFY_PARAM_set1_host(SSL_get0_param(connection.get()), "service.test", 0) != 1)
+    return 2;
+```
+
+Keep the binding alive while using its connections. Clients require a trusted
+server certificate. Missing issuers can come from the trust snapshot or
+system sources without becoming anchors. Any EKU permits either TLS role,
+subject to the other certificate checks. **Set the expected DNS name or IP on each connection**
+before the handshake. Servers do not request client certificates by default.
+See [peer verification and native handle ownership](docs/design/native-interop.md).
 
 ## Match a hostname
 

@@ -100,6 +100,11 @@ endif()
 Link `OpenSSL::Crypto` for cryptographic operations. Only the OpenSSL TLS
 binding requires `find_package(OpenSSL 3 MODULE REQUIRED COMPONENTS Crypto SSL)`
 and `OpenSSL::SSL`. Use one installation for all headers and libraries.
+Set `SSC_ENABLE_TLS_OPENSSL=ON` together with `SSC_ENABLE_OPENSSL=ON` to
+build it. The binding is off by default outside the OpenSSL development
+presets. Request `COMPONENTS tls_openssl` for `ssc::tls_openssl`, or
+`COMPONENTS modules tls_openssl` for `ssc::tls_openssl_modules`. Without
+that component the installed package requires only Crypto.
 When embedded, honor the parent's system dependency checks. CMake module
 mode alone does not guarantee provenance: check the resolved include and
 library paths against the platform's system installation and fail on a

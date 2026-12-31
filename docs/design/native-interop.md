@@ -2,15 +2,14 @@
 
 [Design index](README.md) | [Credential rotation](tls.md) | [Provider matrix](provider-parity.md)
 
-**Planned.** The [offline certificate context](tls.md) is available now.
-An application also needs a credential it can pass to its TLS stack.
-Keep native types out of `ssc.tls`. Provide these **opt-in** adapters only
-when TLS and the corresponding backend are enabled:
+The [offline certificate context](tls.md) prepares a role-neutral local
+identity. The optional OpenSSL binding is available on Linux and Windows.
+Schannel is planned. Native types stay out of `ssc.tls`.
 
 | Module / header | CMake library | Prepared object |
 | --- | --- | --- |
 | `ssc.tls.openssl` / `<ssc/tls/openssl.hpp>` | `ssc::tls_openssl` | `ssc::tls::openssl::binding` owns an `SSL_CTX` |
-| `ssc.tls.schannel` / `<ssc/tls/schannel.hpp>` | `ssc::tls_schannel` | `ssc::tls::schannel::binding` owns an SSPI credential handle |
+| Planned: `ssc.tls.schannel` / `<ssc/tls/schannel.hpp>` | `ssc::tls_schannel` | `ssc::tls::schannel::binding` owns an SSPI credential handle |
 
 Both follow the [dual-interface convention](modules.md). Native consumers
 include their SDK headers for the native names and functions they use.
@@ -18,12 +17,15 @@ Importing `ssc.tls` alone never imports either adapter.
 
 ## Preparation and lifetime
 
-`binding::prepare(context, options)` selects the client or server role and
+`binding::prepare(context, role::client)` or `binding::prepare(context, role::server)`
+selects the local role and
 returns `ssc::result<binding>`. The move-only binding retains the
 role-neutral `certificate_context`, provider
 state and native resources. Reject a wrong backend (`provider_mismatch`),
 wrong purpose, inaccessible key or unsupported option before publication.
-There is no generic raw key getter and no export/reimport step.
+There is no private key export/reimport step. Hand native handles only to
+trusted code: a consumer with access to an `SSL_CTX` can also access its
+OpenSSL key. SSC's key export policy controls SSC APIs, not external SDK calls.
 
 `native_handle()` borrows from the binding. The caller must not free or
 reconfigure it. Retain the binding for every connection using that generation.
@@ -35,19 +37,23 @@ as an `on_change` callback.
 
 ### OpenSSL (Linux and Windows)
 
-Create a fresh context for the selected role and compatible OpenSSL library
-context. Install the leaf, its actual key and ordered intermediates with
+The [binding](../../src/openssl/openssl_tls.cpp) creates a fresh client or
+server context, checks the leaf's [TLS purpose](#peer-verification), and
+installs the leaf, its actual key and ordered intermediates with
 [`SSL_CTX_use_cert_and_key`](https://docs.openssl.org/3.4/man3/SSL_CTX_use_certificate/).
-Check every return code and verify the key association before publication.
-Never treat a null private key as proof of signing capability. The borrowed
+It checks the key association and disables automatic chain augmentation.
+Peer trust anchors do not become outgoing certificates. The borrowed
 `SSL_CTX*` is for `SSL_new`; free connections before the final binding.
+The [in-memory handshake tests](../../tests/TlsOpenSSL.Test.cpp) check
+one-way and mutual authentication, missing intermediates, Any EKU, hostname
+and trust errors, and a live connection after a failed replacement.
 
 The adapter publicly links `OpenSSL::SSL` and its matching `OpenSSL::Crypto`.
 Require one compatible loaded OpenSSL instance across SSC and the consumer.
 Do not exchange handles between independent static copies or different
 runtimes. A version number alone cannot establish instance identity.
 
-### Schannel (Windows native only)
+### Schannel (planned, Windows native only)
 
 Retain a certificate context with a usable key association and the required
 intermediate store. Acquire the inbound or outbound credential with
@@ -64,6 +70,33 @@ caller may explicitly provision a persisted key. Never silently persist or
 switch to OpenSSL.
 
 ## Peer verification
+
+Like .NET's [authentication options](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/System.Net.Security/src/System/Net/Security/SslAuthenticationOptions.cs),
+client bindings require a server certificate (`SSL_VERIFY_PEER`). The
+transport supplies the expected peer name on the `SSL*`, not the reusable
+credential. For DNS use `X509_VERIFY_PARAM_set1_host` on `SSL_get0_param`;
+for IP literals use `X509_VERIFY_PARAM_set1_ip_asc`. Check the return code.
+SNI is separate. Servers default to no client certificate request. To require
+mutual TLS, call `SSL_set_verify` on the server connection with
+`SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT` and a null callback.
+
+Without explicit trust the binding uses SSC's bounded OpenSSL system sources.
+A supplied trust snapshot replaces those sources, even when explicitly empty.
+Only self-issued certificates enter the trusted store. Other certificates
+from the same sources supplement the peer's untrusted chain during verification.
+They can fill a missing issuer but cannot establish trust without an anchor,
+even with `X509_V_FLAG_PARTIAL_CHAIN`. They do not change the chain reported
+by `SSL_get_peer_cert_chain`.
+
+The binding runs `X509_verify_cert` on the original certificates, including
+the connection's name, signature, time and trust checks. It checks TLS purpose
+separately on **every** element of the verified path, using the same rule as
+for the local identity. As in .NET, `anyExtendedKeyUsage` (`2.5.29.37.0`)
+allows either TLS role. If OpenSSL rejects that purpose, SSC rechecks it on a
+temporary copy without the Any EKU extension so Key Usage, CA and legacy
+certificate-type restrictions still apply. The copy is never transmitted or
+used for path validation. No native chain failure is waived. The handshake
+does not run SSC's separate offline CRL policy.
 
 Local credential binding does not authorize a peer. The transport supplies
 the expected identity independently. In an SSC verification integration,

@@ -3,6 +3,16 @@ export import :headers;
 
 export namespace ssc::native::openssl {
 
+#ifdef SSC_ENABLE_TLS_OPENSSL
+inline constexpr auto SSL_VERIFY_PEER = values::ssl_verify_peer;
+inline constexpr auto SSL_CTRL_MODE = values::ssl_ctrl_mode;
+inline constexpr auto SSL_MODE_NO_AUTO_CHAIN = values::ssl_mode_no_auto_chain;
+inline constexpr auto X509_PURPOSE_SSL_CLIENT = values::x509_purpose_ssl_client;
+inline constexpr auto X509_PURPOSE_SSL_SERVER = values::x509_purpose_ssl_server;
+inline constexpr auto X509_PURPOSE_ANY = values::x509_purpose_any;
+inline constexpr auto XKU_ANYEKU = values::xku_anyeku;
+#endif
+
 inline constexpr auto ERR_LIB_CMS = values::err_lib_cms;
 inline constexpr auto ERR_LIB_EVP = values::err_lib_evp;
 inline constexpr auto ERR_LIB_PROV = values::err_lib_prov;
