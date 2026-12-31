@@ -22,6 +22,13 @@ void check_pkcs12(const provider_context& ctx, crypto::signature_scheme scheme, 
     (void)bundle.add(identity).value();
     (void)bundle.add(issuer).value();
     auto output = bundle.export_pkcs12(password).value();
+    auto directory = read_text("file-directory");
+    std::u8string utf8(directory.size(), u8'\0');
+    std::memcpy(utf8.data(), directory.data(), directory.size());
+    std::filesystem::path path(utf8);
+    identity.export_pkcs12_file(path / "leaf.pfx", "").value();
+    identity.export_encrypted_pem_file(path / "leaf.pem", std::as_bytes(std::span(std::string_view(password))),
+        100000).value();
     send("pfx", output.bytes());
 
     auto nested = read_bytes("limits");

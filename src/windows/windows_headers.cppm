@@ -5,6 +5,7 @@ module;
 #define WIN32_NO_STATUS
 #define CMSG_ENVELOPED_ENCODE_INFO_HAS_CMS_FIELDS
 #include <windows.h>
+#include <sddl.h>
 #undef WIN32_NO_STATUS
 #include <bcrypt.h>
 #ifdef SSC_ENABLE_CNG
@@ -21,16 +22,20 @@ export module ssc.native.windows:headers;
 
 export namespace ssc::native::windows {
 
-// The core library uses the OS RNG even in OpenSSL-only builds.
+// OS randomness and private file publication also apply to OpenSSL-only builds.
 using ::PUCHAR, ::ULONG, ::BCryptGenRandom;
+using ::DWORD, ::GetLastError, ::LocalFree, ::CloseHandle;
+using ::SECURITY_ATTRIBUTES, ::ConvertStringSecurityDescriptorToSecurityDescriptorW;
+using ::CreateFileW, ::WriteFile, ::FlushFileBuffers, ::GetVolumeInformationByHandleW;
+using ::SetFileInformationByHandle, ::FILE_RENAME_INFO, ::FileRenameInfo, ::FILE_DISPOSITION_INFO, ::FileDispositionInfo;
 inline bool (BCRYPT_SUCCESS)(NTSTATUS status) noexcept { return BCRYPT_SUCCESS(status); }
 #undef SecureZeroMemory
 inline void* SecureZeroMemory(void* data, SIZE_T size) noexcept { return RtlSecureZeroMemory(data, size); }
 
 #ifdef SSC_ENABLE_CNG
-using ::BOOL, ::BYTE, ::DWORD, ::FILETIME, ::LPCSTR, ::LPCWSTR, ::LPSTR, ::NTSTATUS, ::PBYTE;
+using ::BOOL, ::BYTE, ::FILETIME, ::LPCSTR, ::LPCWSTR, ::LPSTR, ::NTSTATUS, ::PBYTE;
 using ::SECURITY_STATUS, ::ULONGLONG;
-using ::GetLastError, ::LocalFree, ::MultiByteToWideChar, ::WideCharToMultiByte;
+using ::MultiByteToWideChar, ::WideCharToMultiByte;
 
 using ::BCRYPT_ALG_HANDLE, ::BCRYPT_HASH_HANDLE, ::BCRYPT_KEY_HANDLE, ::BCRYPT_ECCKEY_BLOB, ::BCRYPT_RSAKEY_BLOB;
 using ::BCRYPT_OAEP_PADDING_INFO, ::BCRYPT_PKCS1_PADDING_INFO, ::BCRYPT_PSS_PADDING_INFO;
@@ -73,6 +78,13 @@ using ::CryptMsgClose, ::CryptMsgGetParam, ::CryptMsgOpenToEncode, ::CryptMsgUpd
 namespace ssc::native::windows::values {
 
 inline constexpr auto bcrypt_use_system_preferred_rng = BCRYPT_USE_SYSTEM_PREFERRED_RNG;
+inline constexpr auto sddl_revision_1 = SDDL_REVISION_1;
+inline constexpr auto generic_write = GENERIC_WRITE;
+inline constexpr auto delete_access = DELETE;
+inline constexpr auto create_new = CREATE_NEW;
+inline constexpr auto max_path = MAX_PATH;
+inline constexpr auto file_persistent_acls = FILE_PERSISTENT_ACLS;
+inline const auto invalid_handle_value = INVALID_HANDLE_VALUE;
 
 #ifdef SSC_ENABLE_CNG
 inline constexpr auto cp_utf8 = CP_UTF8;

@@ -217,6 +217,39 @@ bounds and decrypts certificate safes to compare the exact DER including
 duplicate counts, without reloading the certificates or unwrapping the key.
 Do not rely on ordering, bag metadata or randomized encodings.
 
+## Identity files
+
+`certificate::export_pkcs12_file(path, password)` and the corresponding
+collection method publish the same bounded PFX profile as `export_pkcs12`.
+Use the collection to include public intermediates. Both accept an explicit
+UTF-8 password, including `""` for the OpenSF CoreFX use case.
+
+`certificate::export_encrypted_pem_file(path, password_bytes, iterations)`
+combines `export_pem()` and `export_encrypted_pkcs8_pem()` with a single LF.
+It accepts binary passwords and the existing [iteration limits](#encrypted-pkcs8).
+Read it with `load_encrypted_pem_file` or .NET `CreateFromEncryptedPemFile`
+for UTF-8 text passwords. An empty password is not protection, and encrypted
+PKCS#8 does not authenticate the file. Never fall back to an unencrypted key.
+
+These are SSC file conveniences around .NET-style exports, not an implicit
+`X509Store.Add`. They require an exportable source and an explicit file
+path in an existing trusted directory. No parent directories are created.
+The [writer](../../src/x509/identity_file.cpp) encodes before opening a
+randomly named sibling, flushes it and publishes without replacement.
+An occupied filename reports `store_errc::already_exists`. On failure
+before publication it attempts to remove its staging file and reports
+cleanup failures. Atomic publication is not a guarantee against power loss
+or staging files left by process termination.
+
+- Linux verifies ownership and mode `0600` on the opened file. Creation and
+  `renameat2(RENAME_NOREPLACE)` use the same open directory descriptor.
+  The final parent component cannot be a symlink.
+- Windows requires persistent ACL support. A protected DACL grants full
+  access only to OWNER RIGHTS. Rename and failure cleanup use the original
+  file handle. The writer accepts extended drive and UNC paths and applies
+  the extended prefix independently to long destination and staging paths.
+  Alternate data streams are not destinations.
+
 **Acceptance:** Exchange multi-certificate bundles with .NET, compare DER
 sets for unordered collections and check key associations after PFX import.
 Cover truncated DER, mislabeled PEM, excessive work, long serials with a high

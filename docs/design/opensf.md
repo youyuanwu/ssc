@@ -28,7 +28,7 @@ encrypted PKCS#8, PEM identities and certificates-only PKCS#7.
 | 2 | [Usable identities](keys.md) (partial) | Combined and separate PEM files, source paths and non-exportable NCrypt signers are implemented. Legacy CryptoAPI support and machine-scope validation remain. |
 | 3 | [Self-signed certificates](issuance.md) (implemented) | Generate client/server identities or explicit CA roots with a retained signer. CSR and issuer-signed workflows are lower priority. |
 | 4 | [CMS](cms.md) | Multi-recipient RSA-OAEP SHA-256/AES-256-CBC and single-signer attached or detached SHA-256 signatures. Legacy envelopes are excluded. Trust evaluation belongs to milestone 6. |
-| 5 | [PFX and persistence](encoding.md#pfx-limits-and-selection) (partial) | Modern PFX exchange, [named Windows keys](keys.md#named-windows-keys), installation with [existing](stores.md#install-an-existing-windows-identity) or [imported](stores.md#persist-an-imported-windows-identity) keys and [explicit deletion](keys.md#delete-a-named-windows-key) are implemented. Machine-scope validation and portable file persistence remain. |
+| 5 | [PFX and persistence](encoding.md#pfx-limits-and-selection) | Modern PFX exchange, [private file exports](encoding.md#identity-files), [named Windows keys](keys.md#named-windows-keys), installation with [existing](stores.md#install-an-existing-windows-identity) or [imported](stores.md#persist-an-imported-windows-identity) keys and [explicit deletion](keys.md#delete-a-named-windows-key) are implemented. Machine-scope validation remains. |
 | 6 | [Peer validation](validation.md) | Build chains with system or custom trust, identify issuers, check client/server purposes and hostnames, and distinguish revoked, offline and other failures by depth. |
 | 7 | [Native TLS handoff](native-interop.md) | Retain certificates, private keys and intermediates for OpenSSL and Schannel without serializing private key material. Test both client and server credentials. |
 | 8 | [Rotation and monitoring](tls.md) | Detect changes, prepare usable replacements before publication, retain the previous generation on failure and expose [expiry and health](health.md) information. |
@@ -152,7 +152,13 @@ or change trust. Those are separate operations.
 Linux `InstallCoreFxCertificate` writes `PKCS12_create("", "", ...)` and
 `ReadPrivateKey` calls `PKCS12_parse` with a null password. The
 [native comparison](../../tests/Cms.Test.cpp) exchanges these forms with
-SSC using an explicit empty password and exercises CMS decryption. Older
+SSC using an explicit empty password and exercises CMS decryption.
+`identity.export_pkcs12_file(path, "")` creates a new owner-restricted
+PFX at an adapter-selected path. Like the [.NET Unix store](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslDirectoryBasedStoreProvider.cs),
+the empty-password case relies on file permissions. SSC does not infer a
+user directory, choose a thumbprint filename or replace a public entry.
+The encrypted PEM writer requires a password-aware reader; it is not a
+substitute for OpenSF's unattended legacy plain PEM loading. Older
 OpenSSL defaults can produce legacy PFX files outside the SSC profile.
 Windows `CertStore::PFXExport` sets `EXPORT_PRIVATE_KEYS` without specifying
 PBES2. In a Windows comparison with disposable RSA and EC identities,

@@ -59,8 +59,10 @@ inside an encrypted safe, exact MAC and cumulative PBKDF2 limits, mismatched
 or multiple keys, TripleDES and SHA-1 rejection. Additional fixtures distinguish
 null and empty MAC encodings, empty machine-key markers, multi-valued key
 and certificate attributes, and an unsupported P-384 identity before and
-after MAC verification. These checks use disposable test material over
-the local child process pipes.
+after MAC verification. The file checks use a fresh temporary directory:
+.NET verifies owner-restricted permissions, opens SSC's empty-password PFX
+and encrypted combined PEM, and signs with both recovered keys. Other
+exchanges use disposable test material over local child process pipes.
 
 The signature checks generate disposable RSA-2048 and P-256 keys in .NET and
 each enabled SSC provider. .NET uses `CopyWithPrivateKey` and signs through
