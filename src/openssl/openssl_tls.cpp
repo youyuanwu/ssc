@@ -43,10 +43,30 @@ static int check_purpose(X509* cert, int purpose, int ca) noexcept
     return X509_check_purpose(copy.get(), purpose, ca);
 }
 
-template<int Purpose>
-static int verify_peer(X509_STORE_CTX* ctx, void* data) noexcept
+static result<void> configure_dns_fallback(X509_STORE_CTX* ctx)
 {
-    auto issuers = static_cast<X509_stack*>(data);
+    auto param = X509_STORE_CTX_get0_param(ctx);
+    if (!X509_VERIFY_PARAM_get0_host(param, 0)) return {}; // IP verification never uses the subject.
+
+    // OpenSSL 4.1 stopped consulting the CN by default. Opt in only when no DNS SAN exists.
+    int critical = -1;
+    std::unique_ptr<GENERAL_NAMES, decltype(&GENERAL_NAMES_free)> names(
+        static_cast<GENERAL_NAMES*>(X509_get_ext_d2i(X509_STORE_CTX_get0_cert(ctx), NID_subject_alt_name,
+            &critical, nullptr)), GENERAL_NAMES_free);
+    if (!names && critical != -1) return failure("X509_get_ext_d2i(subjectAltName)");
+    auto subject = X509_CHECK_FLAG_ALWAYS_CHECK_SUBJECT;
+    for (int i = 0; names && i < sk_GENERAL_NAME_num(names.get()); ++i) {
+        if (sk_GENERAL_NAME_value(names.get(), i)->type == GEN_DNS) {
+            subject = X509_CHECK_FLAG_NEVER_CHECK_SUBJECT;
+            break;
+        }
+    }
+    X509_VERIFY_PARAM_set_hostflags(param, X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS | subject);
+    return {};
+}
+
+static int verify_path(X509_STORE_CTX* ctx, X509_stack* issuers) noexcept
+{
     auto sent = X509_STORE_CTX_get0_untrusted(ctx);
     std::unique_ptr<X509_stack, decltype(&sk_X509_free)> candidates(nullptr, sk_X509_free);
     if (issuers) {
@@ -67,8 +87,11 @@ static int verify_peer(X509_STORE_CTX* ctx, void* data) noexcept
     }
     const int verified = X509_verify_cert(ctx);
     if (issuers) X509_STORE_CTX_set0_untrusted(ctx, sent);
-    if (verified != 1) return 0;
+    return verified;
+}
 
+static int verify_purpose(X509_STORE_CTX* ctx, int purpose) noexcept
+{
     auto path = X509_STORE_CTX_get0_chain(ctx);
     const int count = sk_X509_num(path);
     if (count <= 0) {
@@ -77,7 +100,7 @@ static int verify_peer(X509_STORE_CTX* ctx, void* data) noexcept
     }
     for (int i = 0; i < count; ++i) {
         auto cert = sk_X509_value(path, i);
-        int allowed = check_purpose(cert, Purpose, i != 0);
+        int allowed = check_purpose(cert, purpose, i != 0);
         if (allowed != 1) {
             X509_STORE_CTX_set_error_depth(ctx, i);
             X509_STORE_CTX_set_current_cert(ctx, cert);
@@ -88,9 +111,22 @@ static int verify_peer(X509_STORE_CTX* ctx, void* data) noexcept
     return 1;
 }
 
+template<int Purpose>
+static int verify_peer(X509_STORE_CTX* ctx, void* data) noexcept
+{
+    return verify_path(ctx, static_cast<X509_stack*>(data)) == 1 && verify_purpose(ctx, Purpose);
+}
+
 static void free_issuers(X509_stack* issuers) noexcept
 {
     sk_X509_pop_free(issuers, X509_free);
+}
+
+static int issuer_index()
+{
+    static const int index = SSL_CTX_get_ex_new_index(0, nullptr, nullptr, nullptr,
+        [](void*, void* data, CRYPTO_EX_DATA*, int, long, void*) { free_issuers(static_cast<X509_stack*>(data)); });
+    return index;
 }
 
 static result<void> configure_verification(SSL_CTX* ctx, role usage,
@@ -109,8 +145,7 @@ static result<void> configure_verification(SSL_CTX* ctx, role usage,
     X509_stack* retained = nullptr;
     if (sk_X509_num(issuers.get()) > 0) {
         // SSL_new keeps the SSL_CTX alive. Tie the callback data to that same lifetime.
-        static const int index = SSL_CTX_get_ex_new_index(0, nullptr, nullptr, nullptr,
-            [](void*, void* data, CRYPTO_EX_DATA*, int, long, void*) { free_issuers(static_cast<X509_stack*>(data)); });
+        const int index = issuer_index();
         if (index < 0) return failure("SSL_CTX_get_ex_new_index");
         if (SSL_CTX_set_ex_data(ctx, index, issuers.get()) != 1) return failure("SSL_CTX_set_ex_data");
         retained = issuers.release();
@@ -163,7 +198,7 @@ result<binding> binding::prepare(const certificate_context& context, role usage)
         if (!ctx) return failure("SSL_CTX_new");
         auto policy = install(ctx.get(), context, usage);
         if (!policy) return std::unexpected(policy.error());
-        binding prepared(context, std::move(ctx), *policy);
+        binding prepared(context, std::move(ctx), *policy, usage);
         auto status = configure_verification(prepared.handle_.get(), usage, context.trust_, prepared.system_trust_);
         if (!status) return std::unexpected(status.error());
         return prepared;
@@ -171,6 +206,278 @@ result<binding> binding::prepare(const certificate_context& context, role usage)
     if (marked) ERR_pop_to_mark();
     else ERR_clear_error();
     return prepared;
+}
+
+struct verification_context::state {
+    provider_context provider;
+    role usage;
+    bool required;
+    x509::chain_policy policy;
+    remote_certificate_validation_callback callback;
+    std::unique_ptr<X509_stack, decltype(&free_issuers)> issuers{nullptr, free_issuers};
+    std::optional<result<peer_validation_result>> outcome;
+    std::unique_ptr<SSL, decltype(&SSL_free)> session{nullptr, SSL_free};
+
+    static int state_index()
+    {
+        static const int index = SSL_CTX_get_ex_new_index(0, nullptr, nullptr, nullptr, nullptr);
+        return index;
+    }
+
+    peer_validation_result pending_peer() const noexcept
+    {
+        using enum validation_stage_status;
+        peer_validation_result peer;
+        peer.stages.path = peer.stages.purpose = incomplete;
+        if (usage == role::client) peer.stages.name = incomplete;
+        if (policy.revocation_mode == x509::revocation_mode::offline) peer.stages.revocation = incomplete;
+        if (callback) peer.stages.callback = incomplete;
+        return peer;
+    }
+
+    static void on_alert(const SSL* ssl, int where, int) noexcept
+    {
+        // A required but absent client certificate fails before the verification hook.
+        if (!missing_peer_certificate(where)) return;
+        auto self = static_cast<state*>(SSL_CTX_get_ex_data(SSL_get_SSL_CTX(ssl), state_index()));
+        if (self && !self->outcome) {
+            auto peer = self->pending_peer();
+            peer.errors = ssl_policy_errors::remote_certificate_not_available;
+            self->outcome = std::move(peer);
+        }
+    }
+
+    result<void> configure_trust(SSL_CTX* ctx, SSL_CTX* original, bool replace)
+    {
+        if (!replace) {
+            // Keep the exact trust snapshot used by the binding, even if the system bundle changed.
+            SSL_CTX_set1_cert_store(ctx, SSL_CTX_get_cert_store(original));
+            auto index = issuer_index();
+            if (index < 0) return failure("SSL_CTX_get_ex_new_index");
+            auto retained = static_cast<X509_stack*>(SSL_CTX_get_ex_data(original, index));
+            if (retained) {
+                issuers.reset(X509_chain_up_ref(retained));
+                if (!issuers) return failure("X509_chain_up_ref");
+            }
+            return {};
+        }
+
+        issuers.reset(sk_X509_new_null());
+        if (!issuers) return failure("sk_X509_new_null");
+        std::optional<x509::certificate_collection> roots;
+        if (policy.trust_mode == x509::chain_trust_mode::custom_root_trust) roots = policy.custom_trust_store;
+        bytes fingerprints;
+        auto loaded = x509::detail::openssl_load_peer_trust(SSL_CTX_get_cert_store(ctx), issuers.get(), roots, fingerprints);
+        if (!loaded) return loaded;
+        for (const auto& extra : policy.extra_store) {
+            auto cert = x509::detail::openssl_handle(extra);
+            if (X509_up_ref(cert) != 1) return failure("X509_up_ref");
+            if (sk_X509_push(issuers.get(), cert) <= 0) {
+                X509_free(cert);
+                return failure("sk_X509_push");
+            }
+        }
+        return {};
+    }
+
+    result<peer_validation_result> evaluate(X509_STORE_CTX* ctx)
+    {
+        using enum validation_stage_status;
+        using enum x509::chain_status_flags;
+        using namespace std::chrono;
+        const bool client = usage == role::client;
+        const bool offline = policy.revocation_mode == x509::revocation_mode::offline;
+        const auto at = policy.verification_time.value_or(floor<seconds>(system_clock::now()));
+        X509_STORE_CTX_set_time(ctx, 0, at.time_since_epoch().count());
+        if (client) {
+            auto configured = configure_dns_fallback(ctx);
+            if (!configured) return std::unexpected(configured.error());
+        }
+        const int path_verified = verify_path(ctx, issuers.get());
+        const bool verified = path_verified == 1 &&
+            verify_purpose(ctx, client ? X509_PURPOSE_SSL_SERVER : X509_PURPOSE_SSL_CLIENT);
+        const int code = X509_STORE_CTX_get_error(ctx);
+        if (path_verified < 0 || verified != (code == X509_V_OK) || code == X509_V_ERR_UNSPECIFIED ||
+            code == X509_V_ERR_OUT_OF_MEM || code == X509_V_ERR_INVALID_CALL || code == X509_V_ERR_STORE_LOOKUP) {
+            return failure("X509_verify_cert");
+        }
+        auto path = x509::detail::openssl_peer_chain(ctx, provider, policy, at);
+        if (!path) return std::unexpected(path.error());
+        auto peer = pending_peer();
+        peer.certificate = path->elements.front().cert;
+        auto& stages = peer.stages;
+        if (code == X509_V_ERR_HOSTNAME_MISMATCH || code == X509_V_ERR_IP_ADDRESS_MISMATCH) {
+            // OpenSSL can stop at the name check before verifying the path signatures.
+            stages.name = failed;
+            peer.errors = ssl_policy_errors::remote_certificate_name_mismatch;
+            return peer;
+        }
+        peer.chain = std::move(*path);
+        const auto& chain = *peer.chain;
+        if (path_verified != 1) {
+            if (code == X509_V_ERR_INVALID_PURPOSE) stages.purpose = failed;
+            else stages.path = failed;
+        } else {
+            if (client) stages.name = passed;
+            stages.path = (chain.status & (invalid_extension | invalid_policy_constraints | untrusted_root)) == none ?
+                passed : failed;
+            stages.purpose = (chain.status & not_valid_for_usage) == none ? passed : failed;
+            if (offline && verified) {
+                stages.revocation = (chain.status & (revoked | revocation_status_unknown | offline_revocation)) == none
+                    ? passed : failed;
+            }
+        }
+        if (!chain.trusted) {
+            peer.errors = ssl_policy_errors::remote_certificate_chain_errors;
+            return peer;
+        }
+        if (callback) {
+            auto allowed = callback(*peer.certificate, chain);
+            if (!allowed) return std::unexpected(allowed.error());
+            stages.callback = *allowed ? passed : failed;
+            if (!*allowed) return peer;
+        }
+        peer.accepted = true;
+        return peer;
+    }
+
+    static int verify(X509_STORE_CTX* ctx, void* data) noexcept
+    {
+        auto& self = *static_cast<state*>(data);
+        if (self.outcome) {
+            X509_STORE_CTX_set_error(ctx, X509_V_ERR_APPLICATION_VERIFICATION);
+            return 0;
+        }
+        // No exception, including one from application code, may escape through OpenSSL.
+        try {
+            self.outcome = self.evaluate(ctx);
+        } catch (const std::bad_alloc&) {
+            self.outcome = std::unexpected(error{std::make_error_code(std::errc::not_enough_memory), "TLS verification"});
+        } catch (...) {
+            self.outcome = std::unexpected(error{errc::provider_failure, "TLS verification callback threw"});
+        }
+        if (*self.outcome && (*self.outcome)->accepted) return 1;
+        if (X509_STORE_CTX_get_error(ctx) == X509_V_OK) {
+            X509_STORE_CTX_set_error(ctx, X509_V_ERR_APPLICATION_VERIFICATION);
+        }
+        return 0;
+    }
+};
+
+verification_context::verification_context(std::unique_ptr<state> value) noexcept : state_(std::move(value)) {}
+verification_context::verification_context(verification_context&&) noexcept = default;
+verification_context& verification_context::operator=(verification_context&&) noexcept = default;
+verification_context::~verification_context() = default;
+
+SSL* verification_context::native_handle() const & noexcept
+{
+    return state_ ? state_->session.get() : nullptr;
+}
+
+result<peer_validation_result> verification_context::verify_remote_certificate() const
+{
+    auto ssl = native_handle();
+    if (!ssl) return std::unexpected(error{errc::invalid_state, "TLS verification context"});
+    auto& outcome = state_->outcome;
+    if (outcome && (!*outcome || !(*outcome)->accepted)) return *outcome;
+    if (!SSL_is_init_finished(ssl)) return std::unexpected(error{errc::invalid_state, "TLS handshake incomplete"});
+    if (SSL_session_reused(ssl) || SSL_get_verify_result(ssl) != X509_V_OK) {
+        return std::unexpected(error{errc::invalid_state, "TLS full verification required"});
+    }
+    if (!outcome) {
+        if (state_->required || SSL_get0_peer_certificate(ssl)) {
+            return std::unexpected(error{errc::invalid_state, "missing TLS peer verification"});
+        }
+        outcome = peer_validation_result{true, ssl_policy_errors::remote_certificate_not_available};
+    }
+    return *outcome;
+}
+
+result<verification_context> binding::begin_verification(ssl_client_authentication_options options) const
+{
+    return begin(role::client, std::move(options.target_host), true, std::move(options.certificate_chain_policy),
+        std::move(options.remote_certificate_validation_callback));
+}
+
+result<verification_context> binding::begin_verification(ssl_server_authentication_options options) const
+{
+    return begin(role::server, {}, options.client_certificate_required, std::move(options.certificate_chain_policy),
+        std::move(options.remote_certificate_validation_callback));
+}
+
+result<verification_context> binding::begin(role usage, std::string host, bool required,
+    std::optional<x509::chain_policy> policy, remote_certificate_validation_callback callback) const
+{
+    if (!handle_) return std::unexpected(error{errc::invalid_state, "OpenSSL TLS binding"});
+    if (usage != usage_ || (!required && callback)) {
+        return std::unexpected(error{errc::invalid_argument, "TLS authentication options"});
+    }
+    const bool client = usage == role::client;
+    using x509::detail::backend;
+    backend::parsed_host target;
+    if (client) {
+        // SslStream trims trailing dots before classifying the reference as DNS or IP.
+        while (host.ends_with('.')) host.pop_back();
+        auto parsed = backend::parse_host(host);
+        if (!parsed || parsed->scope) return std::unexpected(error{errc::invalid_argument, "TLS target host"});
+        target = *parsed;
+    }
+    auto provider = backend::native(context_.target_certificate()).context;
+    const bool replace = policy.has_value();
+    if (!policy) {
+        policy.emplace(provider);
+        if (context_.trust_) {
+            policy->trust_mode = x509::chain_trust_mode::custom_root_trust;
+            policy->custom_trust_store = *context_.trust_;
+        }
+    }
+    using eku = x509::enhanced_key_usage;
+    const auto purpose = client ? eku::server_auth : eku::client_auth;
+    if (!std::ranges::contains(policy->application_policy, purpose)) policy->application_policy.emplace_back(purpose);
+    auto checked = backend::check_chain_policy(*policy, provider.selected_provider());
+    if (!checked) return std::unexpected(checked.error());
+    std::time_t time = checked->time_since_epoch().count();
+    std::tm calendar{};
+    if (!OPENSSL_gmtime(&time, &calendar)) return std::unexpected(error{errc::not_supported, "TLS verification time"});
+
+    using state = verification_context::state;
+    auto value = std::make_unique<state>(provider, usage, required, std::move(*policy), std::move(callback));
+    // Isolate the session cache, ticket keys, trust configuration and callback from the shared binding.
+    owner ctx(SSL_CTX_new(client ? TLS_client_method() : TLS_server_method()));
+    if (!ctx) return failure("SSL_CTX_new");
+    if (!require_full_handshake(ctx.get())) return failure("TLS full handshake setup");
+    auto installed = install(ctx.get(), context_, usage);
+    if (!installed) return std::unexpected(installed.error());
+    auto trust = value->configure_trust(ctx.get(), handle_.get(), replace);
+    if (!trust) return std::unexpected(trust.error());
+    if (SSL_CTX_set_purpose(ctx.get(), X509_PURPOSE_ANY) != 1) return failure("SSL_CTX_set_purpose");
+    SSL_CTX_set_cert_verify_callback(ctx.get(), state::verify, value.get());
+    if (required) {
+        SSL_CTX_set_verify(ctx.get(), client ? SSL_VERIFY_PEER : SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, nullptr);
+        if (!client) {
+            auto index = state::state_index();
+            if (index < 0 || SSL_CTX_set_ex_data(ctx.get(), index, value.get()) != 1) return failure("SSL_CTX_set_ex_data");
+            SSL_CTX_set_info_callback(ctx.get(), state::on_alert);
+        }
+    }
+    value->session.reset(SSL_new(ctx.get()));
+    auto ssl = value->session.get();
+    if (!ssl) return failure("SSL_new");
+    if (client) {
+        auto param = SSL_get0_param(ssl);
+        if (target.size) {
+            auto address = reinterpret_cast<const unsigned char*>(target.address.data());
+            if (X509_VERIFY_PARAM_set1_ip(param, address, target.size) != 1) {
+                return failure("X509_VERIFY_PARAM_set1_ip");
+            }
+        } else {
+            if (X509_VERIFY_PARAM_set1_host(param, host.data(), host.size()) != 1) return failure("X509_VERIFY_PARAM_set1_host");
+        }
+        SSL_set_connect_state(ssl);
+    } else {
+        SSL_set_accept_state(ssl);
+    }
+    return verification_context(std::move(value));
 }
 
 }

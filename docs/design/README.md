@@ -52,7 +52,7 @@ the same types and link to the same implementation.
 | [CMS messages](cms.md) | Multi-recipient encryption and attached or detached signatures | `EnvelopedCms`, `SignedCms` |
 | [TLS credentials and rotation](tls.md) | Credential snapshots, renewal and change notifications | `SslStreamCertificateContext` plus refresh support |
 | [Native TLS handoff](native-interop.md) | Optional OpenSSL and Schannel bindings and lifetimes | Provider-specific integration |
-| [TLS peer validation](validation.md#planned-peer-validation) | Proposed connection-scoped verification, stage diagnostics, name-bound rules and optional application callback | `SslStream` authentication options, `RemoteCertificateValidationCallback` and `SslPolicyErrors` |
+| [TLS peer validation](validation.md#tls-peer-validation) | OpenSSL connection-scoped verification, stage diagnostics and optional application callback | `SslStream` authentication options, `RemoteCertificateValidationCallback` and `SslPolicyErrors` |
 | [OpenSF migration](opensf.md) | Source inventory, compatibility adapter and acceptance tests | Service Fabric native and managed consumers |
 | [Interoperability](interop.md) | Cross-provider, .NET and OpenSF test plan | Bidirectional format and policy tests |
 
@@ -114,7 +114,7 @@ the standalone library is complete and validated.
 | 2 | Certificates, extensions, keys, encoding and stores | Run the [store example](stores.md) on both platforms and exchange PFX files with .NET. |
 | 3 | Issuance, chains, identity and offline CRLs | Issue and validate an isolated hierarchy at a fixed time on both providers, including revoked leaves and intermediates. |
 | 4 | CMS | Exchange OAEP envelopes and attached and detached signed messages with .NET; verify rejection of legacy OpenSF transport. |
-| 5 | OCSP, TLS credentials, rotation and peer diagnostics | Test OCSP responses, renew without dropping connections or publishing an unusable key, and compare [peer diagnostics](validation.md#planned-peer-validation) with `SslStream`. [CRL downloads and caching](revocation.md#retrieval-caching-and-ocsp) are deferred. |
+| 5 | OCSP, TLS credentials, rotation and peer diagnostics | Test OCSP responses, renew without dropping connections or publishing an unusable key, and compare [peer diagnostics](validation.md#tls-peer-validation) with `SslStream`. [CRL downloads and caching](revocation.md#retrieval-caching-and-ocsp) are deferred. |
 | 6 | OpenSF adoption | Compare legacy and adapted behavior before retiring each legacy path. |
 
 Use [bext-ut and CTest](cmake.md) for native unit tests. Only test builds

@@ -8,7 +8,7 @@ namespace ssc::x509 {
 
 // IPAddress.TryParse accepts one to four parts, with the last filling the
 // remaining bytes. Classify these before DNS so they never match a DNS SAN.
-static bool parse_ipv4(std::string_view text, std::array<std::byte, 4>& address)
+static bool parse_ipv4(std::string_view text, std::span<std::byte, 4> address)
 {
     for (std::size_t i = 0; i < address.size(); ++i) {
         auto dot = text.find('.');
@@ -78,17 +78,12 @@ result<bool> detail::certificate_impl::check_hostname_cn(unsigned tag, std::stri
     return true;
 }
 
-result<bool> certificate::matches_hostname(std::string_view hostname,
-    bool allow_wildcards, bool allow_common_name) const
+result<detail::backend::parsed_host> detail::backend::parse_host(std::string_view hostname)
 {
-    if (!impl_) return std::unexpected(error{errc::invalid_state, "matches_hostname"});
     const auto invalid = std::unexpected(error{errc::invalid_argument, "matches_hostname"});
     if (hostname.empty() || hostname.size() > 254 || hostname.contains('\0')) return invalid;
 
-    std::array<std::byte, 4> ipv4;
-    std::array<std::byte, 16> ipv6;
-    byte_view ip;
-    std::uint32_t scope = 0;
+    parsed_host host;
     if (hostname.contains(':')) {
         auto text = hostname;
         if (text.starts_with('[') && text.ends_with(']')) {
@@ -97,7 +92,7 @@ result<bool> certificate::matches_hostname(std::string_view hostname,
         }
         if (auto percent = text.find('%'); percent != text.npos) {
             auto zone = text.substr(percent + 1);
-            auto [end, ec] = std::from_chars(zone.data(), zone.data() + zone.size(), scope);
+            auto [end, ec] = std::from_chars(zone.data(), zone.data() + zone.size(), host.scope);
             if (ec != std::errc{} || end != zone.data() + zone.size()) return invalid;
             text = text.substr(0, percent);
         }
@@ -108,14 +103,24 @@ result<bool> certificate::matches_hostname(std::string_view hostname,
                 if (part.size() > 1 && part.front() == '0') return invalid;
             }
         }
-        if (!detail::parse_ipv6(std::string(text).c_str(), ipv6)) return invalid;
-        ip = ipv6;
-    } else if (parse_ipv4(hostname, ipv4)) {
-        ip = ipv4;
+        if (!detail::parse_ipv6(std::string(text).c_str(), host.address)) return invalid;
+        host.size = 16;
+    } else if (parse_ipv4(hostname, std::span(host.address).first<4>())) {
+        host.size = 4;
     } else if (!detail::valid_dns(without_final_dot(hostname), detail::dns_usage::hostname)) {
         return invalid;
     }
 
+    return host;
+}
+
+result<bool> certificate::matches_hostname(std::string_view hostname,
+    bool allow_wildcards, bool allow_common_name) const
+{
+    if (!impl_) return std::unexpected(error{errc::invalid_state, "matches_hostname"});
+    auto host = detail::backend::parse_host(hostname);
+    if (!host) return std::unexpected(host.error());
+    auto ip = std::span(host->address).first(host->size);
     auto names = decoder();
     names.for_hostname = true;
     auto san = names.get<subject_alternative_name>(find_extension(subject_alternative_name::oid));
@@ -123,7 +128,7 @@ result<bool> certificate::matches_hostname(std::string_view hostname,
     if (*san) {
         const auto& alternatives = (**san).value;
         if (!ip.empty() && !alternatives.ip_addresses.empty()) {
-            return scope == 0 && std::ranges::any_of(alternatives.ip_addresses,
+            return host->scope == 0 && std::ranges::any_of(alternatives.ip_addresses,
                 [&](const bytes& address) { return std::ranges::equal(ip, address); });
         }
         if (ip.empty() && !alternatives.dns_names.empty()) {

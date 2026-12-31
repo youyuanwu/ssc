@@ -42,9 +42,10 @@ from the retained SSC target after releasing the original native inputs.
 
 With the OpenSSL TLS adapter enabled, the same suite establishes the
 [milestone 9 reference results](../../tests/dotnet/README.md#portable-tls-handshakes)
-using real TLS 1.2 and 1.3 handshakes. Compare `SslStream` without a callback
-against a separate diagnostic run on identical certificates. Check the
-decision, observed policy errors, chain status and certificate order. Linux
+using real TLS 1.2 and 1.3 handshakes. Verify each server identity with the
+SSC OpenSSL client, `SslStream` without a callback and a separate diagnostic
+`SslStream` run. Compare decisions, observed policy errors and chain status
+and check the managed certificate order. Linux
 also exercises optional and required client authentication without named keys.
 
 The [Schannel tests](../../tests/TlsSchannel.Test.cpp) check anonymous

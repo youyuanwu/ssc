@@ -102,14 +102,16 @@ No revocation checks or downloads are requested.
 
 ## Peer verification
 
-The instructions below describe the current raw bindings. The proposed
-[connection-scoped API](validation.md#connection-lifecycle) freezes the
-options before negotiation and requires [full authentication](validation.md#full-authentication-and-resumption).
-It uses built-in verification by default. Optional application checks run
-inside OpenSSL certificate verification or after SSPI negotiation on
-Schannel, before application data. Do not mix the two API paths.
+The OpenSSL [connection-scoped API](validation.md#connection-lifecycle)
+freezes the options before negotiation and requires [full authentication](validation.md#full-authentication-and-resumption).
+Use `binding.begin_verification(options)` instead of `SSL_new`. Attach
+the transport BIOs to the context's borrowed `SSL*`; do not free, reset or
+reconfigure the verification settings on that handle. Drive the handshake
+and require `verify_remote_certificate()->accepted` after checking the
+result for errors. A rejected handshake may still have diagnostics.
+Schannel currently uses the explicit SSPI checks described above.
 
-### OpenSSL
+### Raw OpenSSL binding
 
 Like .NET's [authentication options](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/System.Net.Security/src/System/Net/Security/SslAuthenticationOptions.cs),
 client bindings require a server certificate (`SSL_VERIFY_PEER`). The

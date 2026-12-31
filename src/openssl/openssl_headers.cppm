@@ -14,6 +14,7 @@ module;
 #include <openssl/x509v3.h>
 #ifdef SSC_ENABLE_TLS_OPENSSL
 #include <openssl/ssl.h>
+#include <openssl/sslerr.h>
 #endif
 
 export module ssc.native.openssl:headers;
@@ -27,6 +28,25 @@ using ::OPENSSL_gmtime;
 using ::SSL_CTX, ::SSL_CTX_new, ::SSL_CTX_free, ::SSL_CTX_use_cert_and_key, ::SSL_CTX_check_private_key;
 using ::SSL_CTX_get_cert_store, ::SSL_CTX_set_verify, ::TLS_client_method, ::TLS_server_method, ::X509_check_purpose;
 using ::SSL_CTX_ctrl, ::SSL_CTX_set_cert_verify_callback, ::SSL_CTX_set_purpose, ::SSL_CTX_set_ex_data;
+using ::SSL_CTX_get_ex_data, ::SSL_CTX_set1_cert_store, ::SSL_CTX_set_info_callback, ::SSL_get_SSL_CTX;
+using ::SSL, ::SSL_new, ::SSL_free, ::SSL_set_connect_state, ::SSL_set_accept_state, ::SSL_is_init_finished;
+using ::SSL_session_reused, ::SSL_get_verify_result, ::SSL_get0_peer_certificate, ::SSL_get0_param, ::X509_chain_up_ref;
+using ::X509_VERIFY_PARAM_set1_host, ::X509_VERIFY_PARAM_set1_ip, ::X509_VERIFY_PARAM_set_hostflags;
+using ::X509_VERIFY_PARAM_get0_host, ::X509_STORE_CTX_get0_cert, ::X509_STORE_CTX_get0_param, ::X509_get_ext_d2i;
+bool require_full_handshake(SSL_CTX* ctx)
+{
+    constexpr auto options = SSL_OP_NO_TICKET | SSL_OP_NO_RENEGOTIATION;
+    SSL_CTX_set_session_cache_mode(ctx, SSL_SESS_CACHE_OFF);
+    return SSL_CTX_get_session_cache_mode(ctx) == SSL_SESS_CACHE_OFF &&
+        (SSL_CTX_set_options(ctx, options) & options) == options &&
+        SSL_CTX_set_num_tickets(ctx, 0) == 1 && SSL_CTX_set_max_early_data(ctx, 0) == 1;
+}
+bool missing_peer_certificate(int where)
+{
+    auto code = ERR_peek_last_error();
+    return where == SSL_CB_WRITE_ALERT && ERR_GET_LIB(code) == ERR_LIB_SSL &&
+        ERR_GET_REASON(code) == SSL_R_PEER_DID_NOT_RETURN_A_CERTIFICATE;
+}
 using ::CRYPTO_EX_DATA, ::X509_get_extended_key_usage, ::X509_dup, ::X509_delete_ext, ::X509_get_ext_by_NID;
 using ::X509_STORE_CTX_get0_untrusted, ::X509_STORE_CTX_set0_untrusted, ::X509_STORE_CTX_set_error;
 using ::X509_STORE_CTX_set_error_depth, ::X509_STORE_CTX_set_current_cert;
@@ -157,6 +177,13 @@ namespace ssc::native::openssl::values {
 
 #ifdef SSC_ENABLE_TLS_OPENSSL
 inline constexpr auto ssl_verify_peer = SSL_VERIFY_PEER;
+inline constexpr auto ssl_verify_fail_if_no_peer_cert = SSL_VERIFY_FAIL_IF_NO_PEER_CERT;
+inline constexpr auto x509_check_flag_no_partial_wildcards = X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS;
+inline constexpr auto x509_check_flag_always_check_subject = X509_CHECK_FLAG_ALWAYS_CHECK_SUBJECT;
+inline constexpr auto x509_check_flag_never_check_subject = X509_CHECK_FLAG_NEVER_CHECK_SUBJECT;
+inline constexpr auto x509_v_err_hostname_mismatch = X509_V_ERR_HOSTNAME_MISMATCH;
+inline constexpr auto x509_v_err_ip_address_mismatch = X509_V_ERR_IP_ADDRESS_MISMATCH;
+inline constexpr auto x509_v_err_application_verification = X509_V_ERR_APPLICATION_VERIFICATION;
 inline constexpr auto ssl_ctrl_mode = SSL_CTRL_MODE;
 inline constexpr auto ssl_mode_no_auto_chain = SSL_MODE_NO_AUTO_CHAIN;
 inline constexpr auto x509_purpose_ssl_client = X509_PURPOSE_SSL_CLIENT;

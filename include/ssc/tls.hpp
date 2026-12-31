@@ -10,6 +10,57 @@ enum class role { client, server };
 namespace openssl { class binding; }
 namespace schannel { class binding; }
 
+enum class ssl_policy_errors : std::uint32_t {
+    none = 0,
+    remote_certificate_not_available = 1,
+    remote_certificate_name_mismatch = 2,
+    remote_certificate_chain_errors = 4
+};
+
+constexpr ssl_policy_errors operator|(ssl_policy_errors a, ssl_policy_errors b) noexcept
+{
+    return static_cast<ssl_policy_errors>(std::to_underlying(a) | std::to_underlying(b));
+}
+
+constexpr ssl_policy_errors operator&(ssl_policy_errors a, ssl_policy_errors b) noexcept
+{
+    return static_cast<ssl_policy_errors>(std::to_underlying(a) & std::to_underlying(b));
+}
+
+enum class validation_stage_status { not_requested, incomplete, passed, failed };
+
+struct peer_validation_stages {
+    validation_stage_status path = validation_stage_status::not_requested;
+    validation_stage_status purpose = validation_stage_status::not_requested;
+    validation_stage_status name = validation_stage_status::not_requested;
+    validation_stage_status revocation = validation_stage_status::not_requested;
+    validation_stage_status callback = validation_stage_status::not_requested;
+};
+
+struct peer_validation_result {
+    bool accepted = false;
+    ssl_policy_errors errors = ssl_policy_errors::none;
+    std::optional<x509::certificate> certificate;
+    std::optional<x509::chain_result> chain;
+    peer_validation_stages stages;
+};
+
+// May further restrict a verified peer, never override a failed native check.
+using remote_certificate_validation_callback = std::function<
+    result<bool>(const x509::certificate&, const x509::chain_result&)>;
+
+struct ssl_client_authentication_options {
+    std::string target_host;
+    std::optional<x509::chain_policy> certificate_chain_policy;
+    tls::remote_certificate_validation_callback remote_certificate_validation_callback;
+};
+
+struct ssl_server_authentication_options {
+    bool client_certificate_required = false;
+    std::optional<x509::chain_policy> certificate_chain_policy;
+    tls::remote_certificate_validation_callback remote_certificate_validation_callback;
+};
+
 class certificate_trust {
 public:
     [[nodiscard]] static certificate_trust create_for_x509_collection(x509::certificate_collection certificates);

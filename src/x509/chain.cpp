@@ -177,10 +177,9 @@ result<void> detail::backend::check_chain_store(const certificate_collection& st
     return {};
 }
 
-result<chain_result> chain::build(const certificate& leaf, const chain_policy& policy)
+result<std::chrono::sys_seconds> detail::backend::check_chain_policy(const chain_policy& policy, provider selected)
 {
     using namespace std::chrono;
-    if (!leaf.impl_) return std::unexpected(error{errc::invalid_state, "chain leaf"});
     if (policy.trust_mode != chain_trust_mode::system && policy.trust_mode != chain_trust_mode::custom_root_trust) {
         return std::unexpected(error{errc::invalid_argument, "chain trust mode"});
     }
@@ -190,7 +189,7 @@ result<chain_result> chain::build(const certificate& leaf, const chain_policy& p
     if (auto status = extension_collection::check_purpose_oids(policy.application_policy); !status) {
         return std::unexpected(status.error());
     }
-    if (auto status = check_revocation_policy(policy, leaf.selected_provider()); !status) {
+    if (auto status = check_revocation_policy(policy, selected); !status) {
         return std::unexpected(status.error());
     }
     const auto time = policy.verification_time.value_or(floor<seconds>(system_clock::now()));
@@ -200,10 +199,18 @@ result<chain_result> chain::build(const certificate& leaf, const chain_policy& p
 
     certificate_collection_limits remaining;
     for (auto store : {&policy.custom_trust_store, &policy.extra_store}) {
-        auto status = detail::backend::check_chain_store(*store, leaf.selected_provider(), remaining);
+        auto status = check_chain_store(*store, selected, remaining);
         if (!status) return std::unexpected(status.error());
     }
-    return detail::backend::finish_chain(leaf.impl_->api.build_chain(leaf, policy, time), policy, time);
+    return time;
+}
+
+result<chain_result> chain::build(const certificate& leaf, const chain_policy& policy)
+{
+    if (!leaf.impl_) return std::unexpected(error{errc::invalid_state, "chain leaf"});
+    auto time = detail::backend::check_chain_policy(policy, leaf.selected_provider());
+    if (!time) return std::unexpected(time.error());
+    return detail::backend::finish_chain(leaf.impl_->api.build_chain(leaf, policy, *time), policy, *time);
 }
 
 result<chain_result> detail::backend::finish_chain(result<chain_result> evaluated, const chain_policy& policy,

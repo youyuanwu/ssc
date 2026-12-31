@@ -59,7 +59,7 @@ completed result with `trusted == false`. Use the existing aggregate status,
 leaf-first elements and [revocation evidence](revocation.md) for diagnostics.
 Do not report a skipped check as a pass.
 
-Operational warnings are not [TLS peer validation](validation.md#planned-peer-validation)
+Operational warnings are not [TLS peer validation](validation.md#tls-peer-validation)
 verdicts. A trusted peer can be nearing expiration, and a certificate with
 ample remaining lifetime can have the wrong hostname.
 

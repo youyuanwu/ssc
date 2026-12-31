@@ -16,68 +16,73 @@ using namespace ssc::x509;
 namespace {
 
 struct openssl_endpoint {
-    std::unique_ptr<SSL, decltype(&SSL_free)> session;
+    tls::openssl::verification_context session;
     std::string_view status = "pending";
     int version;
     byte_view expected;
 
     openssl_endpoint(const tls::openssl::binding& binding, bool client, bool mutual, int protocol,
         const char* host, byte_view peer)
-        : session(SSL_new(binding.native_handle()), SSL_free), version(protocol),
-          expected(client || mutual ? peer : byte_view{})
+        : openssl_endpoint(client ? binding.begin_verification(tls::ssl_client_authentication_options{host}).value()
+                                  : binding.begin_verification(tls::ssl_server_authentication_options{mutual}).value(),
+            protocol, client || mutual ? peer : byte_view{}) {}
+
+    openssl_endpoint(tls::openssl::verification_context connection, int protocol, byte_view peer)
+        : session(std::move(connection)), version(protocol), expected(peer)
     {
-        auto ssl = session.get();
+        auto ssl = session.native_handle();
         if (!ssl || SSL_set_min_proto_version(ssl, version) != 1 || SSL_set_max_proto_version(ssl, version) != 1) {
             throw std::runtime_error("OpenSSL protocol setup");
         }
         SSL_set_bio(ssl, BIO_new(BIO_s_mem()), BIO_new(BIO_s_mem()));
         if (!SSL_get_rbio(ssl) || !SSL_get_wbio(ssl)) throw std::runtime_error("OpenSSL memory BIO");
-        if (client) {
-            SSL_set_connect_state(ssl);
-            if (X509_VERIFY_PARAM_set1_host(SSL_get0_param(ssl), host, 0) != 1) throw std::runtime_error("TLS host");
-        } else {
-            SSL_set_accept_state(ssl);
-            if (SSL_set_num_tickets(ssl, 0) != 1) throw std::runtime_error("TLS ticket setup");
-            if (mutual) SSL_set_verify(ssl, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, nullptr);
-        }
     }
 
     void feed(byte_view input)
     {
         if (input.empty()) return;
         std::size_t written = 0;
-        if (BIO_write_ex(SSL_get_rbio(session.get()), input.data(), input.size(), &written) != 1 ||
+        if (BIO_write_ex(SSL_get_rbio(session.native_handle()), input.data(), input.size(), &written) != 1 ||
             written != input.size()) throw std::runtime_error("TLS input");
     }
 
     bytes step(byte_view input)
     {
         feed(input);
-        auto ssl = session.get();
+        auto ssl = session.native_handle();
         ERR_clear_error();
         int rc = SSL_do_handshake(ssl);
         if (rc == 1) {
-            if (SSL_version(ssl) != version || SSL_get_verify_result(ssl) != X509_V_OK) {
+            auto decision = session.verify_remote_certificate().value();
+            if (!decision.accepted || SSL_version(ssl) != version || SSL_session_reused(ssl)) {
                 throw std::runtime_error("Unexpected negotiated TLS version or peer status");
             }
-            auto peer = SSL_get0_peer_certificate(ssl);
-            if (peer) {
-                bytes encoded(expected.size());
-                auto out = reinterpret_cast<unsigned char*>(encoded.data());
-                if (i2d_X509(peer, nullptr) != static_cast<int>(encoded.size()) ||
-                    i2d_X509(peer, &out) != static_cast<int>(encoded.size()) || !std::ranges::equal(encoded, expected)) {
+            if (decision.certificate) {
+                if (!decision.chain || !decision.chain->trusted || !std::ranges::equal(decision.certificate->raw_data(), expected))
                     throw std::runtime_error("Unexpected TLS peer certificate");
-                }
-            } else if (!expected.empty()) throw std::runtime_error("Missing TLS peer certificate");
+            } else if (!expected.empty() || decision.errors != tls::ssl_policy_errors::remote_certificate_not_available) {
+                throw std::runtime_error("Missing TLS peer certificate");
+            }
             status = "accepted";
         } else if (SSL_get_error(ssl, rc) != SSL_ERROR_WANT_READ) {
             auto error = SSL_get_verify_result(ssl);
-            if (error == X509_V_ERR_HOSTNAME_MISMATCH) status = "openssl-name";
-            else if (error == X509_V_ERR_DEPTH_ZERO_SELF_SIGNED_CERT) status = "openssl-trust";
+            auto decision = session.verify_remote_certificate();
+            if (!decision || decision->accepted) throw std::runtime_error("Missing TLS rejection diagnostics");
+            if ((error == X509_V_ERR_HOSTNAME_MISMATCH || error == X509_V_ERR_IP_ADDRESS_MISMATCH) &&
+                decision->errors == tls::ssl_policy_errors::remote_certificate_name_mismatch) status = "openssl-name";
+            else if (decision->errors == tls::ssl_policy_errors::remote_certificate_chain_errors &&
+                decision->chain && !decision->chain->trusted) {
+                status = error == X509_V_ERR_DEPTH_ZERO_SELF_SIGNED_CERT ? "openssl-trust" : "openssl-chain";
+            }
             else throw std::runtime_error(std::format("Unexpected OpenSSL handshake error: {} ({})", ERR_peek_last_error(), error));
             ERR_clear_error();
         }
-        auto bio = SSL_get_wbio(ssl);
+        return drain();
+    }
+
+    bytes drain()
+    {
+        auto bio = SSL_get_wbio(session.native_handle());
         bytes token(BIO_ctrl_pending(bio));
         std::size_t read = 0;
         if (!token.empty() && (BIO_read_ex(bio, token.data(), token.size(), &read) != 1 || read != token.size())) {
@@ -90,7 +95,7 @@ struct openssl_endpoint {
     {
         feed(input);
         unsigned char value = 0;
-        if (status != "accepted" || SSL_read(session.get(), &value, 1) != 1 || value != 42) {
+        if (status != "accepted" || SSL_read(session.native_handle(), &value, 1) != 1 || value != 42) {
             throw std::runtime_error("TLS application record mismatch");
         }
     }
@@ -148,7 +153,7 @@ void compare_managed(const tls::openssl::binding& binding, bool client, bool mut
     for (auto mode : {"default", "diagnostic"}) {
         std::cout << "mode=" << mode << std::endl;
         openssl_endpoint endpoint(binding, client, mutual, version, host, peer);
-        if (omit_client_certificate) SSL_certs_clear(endpoint.session.get());
+        if (omit_client_certificate) SSL_certs_clear(endpoint.session.native_handle());
         exchange(endpoint);
     }
 }
@@ -167,15 +172,58 @@ tls::certificate_trust peer_trust(const provider_context& ctx, const certificate
     return tls::certificate_trust::create_for_x509_collection(std::move(roots));
 }
 
-#ifdef TEST_WINDOWS_TLS
-void check_system_refresh(const provider_context& ctx, const crypto::private_key& key,
-    const tls::schannel::binding& server, byte_view server_der)
+certificate client_identity(const crypto::private_key& key)
 {
     using namespace std::chrono;
     auto request = certificate_request::create("CN=SSC Client", key, crypto::signature_scheme::ecdsa_p256_sha256).value();
     auto now = floor<seconds>(system_clock::now());
+    return request.create_self_signed(now - hours(1), now + hours(1)).value();
+}
+
+void check_server_peer(const provider_context& ctx, const tls::openssl::binding& client,
+    const tls::openssl::binding& server, int version, byte_view leaf)
+{
+    tls::ssl_client_authentication_options options{read_text("target")};
+    auto& policy = options.certificate_chain_policy.emplace(ctx);
+    policy.trust_mode = chain_trust_mode::custom_root_trust;
+    read_store(ctx, "anchor", policy.custom_trust_store);
+    auto purpose = read_text("purpose");
+    if (!purpose.empty()) policy.application_policy.push_back(std::move(purpose));
+
+    openssl_endpoint outbound(client.begin_verification(std::move(options)).value(), version, leaf);
+    openssl_endpoint inbound(server.begin_verification(tls::ssl_server_authentication_options{}).value(), version, {});
+    bytes token;
+    for (int round = 0; round < 32; ++round) {
+        auto& side = round % 2 == 0 ? outbound : inbound;
+        token = side.step(token);
+        if (outbound.status.starts_with("openssl-") ||
+            (outbound.status == "accepted" && inbound.status == "accepted")) {
+            auto peer = outbound.session.verify_remote_certificate().value();
+            if (!peer.certificate || !std::ranges::equal(peer.certificate->raw_data(), leaf)) {
+                throw std::runtime_error("SSC verified a different server certificate");
+            }
+            if (peer.accepted) {
+                auto ssl = outbound.session.native_handle();
+                if (SSL_write(ssl, "*", 1) != 1) throw std::runtime_error("SSC TLS write");
+                inbound.check_record(outbound.drain());
+            }
+            std::cout << "accepted=" << peer.accepted << '\n'
+                      << "errors=" << std::to_underlying(peer.errors) << '\n'
+                      << "name-incomplete=" << (peer.stages.name == tls::validation_stage_status::incomplete) << '\n'
+                      << "chain=" << (peer.chain ? std::to_underlying(peer.chain->status) : 0) << std::endl;
+            return;
+        }
+        if (token.empty()) break;
+    }
+    throw std::runtime_error("SSC client/server handshake stalled");
+}
+
+#ifdef TEST_WINDOWS_TLS
+void check_system_refresh(const provider_context& ctx, const crypto::private_key& key,
+    const tls::schannel::binding& server, byte_view server_der)
+{
     tls::certificate_inputs inputs{certificate_collection(ctx)};
-    (void)inputs.identities.add(request.create_self_signed(now - hours(1), now + hours(1)).value()).value();
+    (void)inputs.identities.add(client_identity(key)).value();
     auto provider = tls::certificate_provider<tls::openssl::binding>::create([&] { return inputs; }, tls::role::client).value();
     auto connect = [&](const auto& snapshot) {
         openssl_endpoint client(snapshot->credentials, true, false, TLS1_2_VERSION, "service.test", server_der);
@@ -197,6 +245,9 @@ void check_system_refresh(const provider_context& ctx, const crypto::private_key
 
 void check_tls_handshakes(const provider_context& ctx)
 {
+    auto client_key = crypto::private_key::generate_ec(ctx, crypto::ec_curve::nist_p256).value();
+    auto outbound = tls::openssl::binding::prepare(
+        tls::certificate_context::create(client_identity(client_key)).value(), tls::role::client).value();
     auto key = crypto::private_key::generate_rsa(ctx, 2048).value();
     send("spki", key.public_key().value().export_subject_public_key_info());
     for (;;) {
@@ -219,6 +270,7 @@ void check_tls_handshakes(const provider_context& ctx)
         read_store(ctx, "issuer", extra);
         auto context = tls::certificate_context::create(leaf, std::move(extra), true, std::move(trust)).value();
         auto binding = tls::openssl::binding::prepare(context, client ? tls::role::client : tls::role::server).value();
+        if (!client) check_server_peer(ctx, outbound, binding, version, leaf.raw_data());
         compare_managed(binding, client, false, version, "service.test", peer, mode == "anonymous-client");
     }
 }

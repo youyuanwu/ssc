@@ -77,6 +77,11 @@ int main()
     if (!snapshot) return 14;
     auto update = provider->refresh_with_snapshot();
     if (!update || update->status != ssc::tls::refresh_status::unchanged || update->active != *snapshot) return 14;
+    ssc::tls::ssl_client_authentication_options options{"service.test"};
+    auto pending = update->active->credentials.begin_verification(options);
+    if (!pending || !pending->native_handle()) return 19;
+    auto early = pending->verify_remote_certificate();
+    if (early || early.error().code != ssc::errc::invalid_state) return 19;
     auto connection = SSL_new((*snapshot)->credentials.native_handle());
     if (!connection) return 15;
     SSL_free(connection);

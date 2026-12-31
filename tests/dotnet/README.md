@@ -82,18 +82,26 @@ With `SSC_ENABLE_TLS_OPENSSL=ON`, `--suite tls` also connects .NET 11
 over redirected process pipes and memory BIOs. No sockets, persistent keys or
 system trust changes are needed. Other providers run the context checks only.
 
-Each TLS 1.2 and 1.3 case runs twice with fresh connections and resumption
-disabled on `SslStream`. The first run uses the built-in decision without a
+For each TLS 1.2 and 1.3 server certificate, SSC's OpenSSL client and
+`SslStream` independently verify the same server DER, target, trust anchors
+and requested purpose. Each uses fresh connections. The probe checks the
+decision, TLS error flags and chain status against .NET. When OpenSSL stops
+at a chain failure and reports the name check as incomplete, the name error
+is not compared. A completed name check must agree.
+
+Each .NET case runs twice with resumption disabled. The first run uses the built-in decision without a
 callback. The second checks `SslPolicyErrors`, aggregate chain status and
 the ordered DER path in a callback that preserves the default decision.
 Both runs must produce the expected verdict. Success also requires the
 requested protocol, authentication mode and an encrypted application record.
 
-- Windows and Linux clients check a trusted server, wrong hostname, SAN
-  precedence over CN, empty custom trust, simultaneous name and trust errors,
-  missing intermediate, expired and future leaves, and a conflicting
-  application purpose. The last case requests client authentication in the
-  managed chain policy for a server-only leaf.
+- Windows and Linux clients check a trusted server, CN-only fallback, DNS
+  SAN precedence, dotted DNS and IP targets, wrong hostname, empty custom
+  trust, simultaneous name and trust errors, missing intermediate, expired
+  and future leaves, a client-only issuer and a conflicting application
+  purpose. The last case requests client authentication for a server-only leaf.
+  Linux also compares rejection of a numeric DNS SAN for an IP target;
+  Windows `SslStream` can accept that form, while SSC always requires an IP SAN.
 - Linux also runs `SslStream` as a server with an ephemeral identity. It
   distinguishes an absent optional client certificate from a missing required
   one and checks trusted and untrusted mutual TLS. On Windows a server

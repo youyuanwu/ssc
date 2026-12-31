@@ -6,6 +6,15 @@ export import ssc.x509;
 
 export namespace ssc::tls {
     using ::ssc::tls::role;
+    using ::ssc::tls::ssl_policy_errors;
+    using ::ssc::tls::operator|;
+    using ::ssc::tls::operator&;
+    using ::ssc::tls::validation_stage_status;
+    using ::ssc::tls::peer_validation_stages;
+    using ::ssc::tls::peer_validation_result;
+    using ::ssc::tls::remote_certificate_validation_callback;
+    using ::ssc::tls::ssl_client_authentication_options;
+    using ::ssc::tls::ssl_server_authentication_options;
     using ::ssc::tls::certificate_trust;
     using ::ssc::tls::certificate_context;
     using ::ssc::tls::selection_policy;

@@ -121,14 +121,15 @@ mismatch alone therefore leaves the native OpenSSL verification code at
 zero. Check `trusted`, not `native_status`. This is not a complete TLS
 credential, KeyUsage, or peer identity check.
 
-## Planned: peer validation
+## TLS peer validation
 
-**Milestone 9 proposal, not an implemented API.** Follow the default
+**Milestone 9 (partial).** The OpenSSL adapter implements connection-scoped
+verification for a single server name, optional mutual TLS, an application
+callback and structured diagnostics. The Schannel context and the identity
+rules in 9.3 remain planned. The built-in checks follow the
 [.NET 11 `SslStream` verification path](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/System.Net.Security/src/System/Net/Security/SslStream.Protocol.cs)
-by default. Applications can use the built-in verifier alone or add
-[identity rules, a validation callback or both](#application-verification-options).
-Keep path building in `ssc::x509`
-and expose the TLS options and result through `import ssc.tls;` or
+by default. Path building stays in `ssc::x509`. Use the TLS options
+and result through `import ssc.tls;` or
 `#include <ssc/tls.hpp>`.
 
 ### 9.1 - Authentication options and connection-scoped verification
@@ -145,16 +146,13 @@ using remote_certificate_validation_callback = std::function<
 
 struct ssl_client_authentication_options {
     std::string target_host;
-    std::vector<std::string> additional_target_hosts;
     std::optional<x509::chain_policy> certificate_chain_policy;
-    std::optional<x509::identity_policy> remote_certificate_identity;
     tls::remote_certificate_validation_callback remote_certificate_validation_callback;
 };
 
 struct ssl_server_authentication_options {
     bool client_certificate_required = false;
     std::optional<x509::chain_policy> certificate_chain_policy;
-    std::optional<x509::identity_policy> remote_certificate_identity;
     tls::remote_certificate_validation_callback remote_certificate_validation_callback;
 };
 }
@@ -162,9 +160,19 @@ struct ssl_server_authentication_options {
 
 | Local role | Built-in decision |
 | --- | --- |
-| Client | Require a server certificate, server-auth purpose and a matching DNS name or IP address. By default the only reference identity is `target_host`. [Additional names](#application-verification-options) are an explicit SSC extension. |
+| Client | Require a server certificate, server-auth purpose and a matching DNS name or IP address. Supply a nonempty `target_host`. [Additional names](#application-verification-options) are planned. |
 | Server, default | Do not require a client certificate. Its absence permits one-way TLS but establishes no client identity. If a certificate is presented, validate it for client authentication. |
 | Server, `client_certificate_required = true` | Request and require a client certificate and validate it for client authentication. Absence or a failed check rejects mutual TLS. Never apply the server hostname check to a client. |
+
+Like [.NET `SslStream`](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/Common/src/System/Net/Security/TargetHostNameHelper.cs),
+the OpenSSL client strips trailing dots **before** classifying `target_host`.
+Supply ASCII DNS names (IDNA A-labels) or IP addresses. A DNS SAN takes
+precedence over the subject CN, even on mismatch. Only when there is no DNS
+SAN does the client allow CN fallback, including on OpenSSL 4.1 and later.
+Partial-label wildcards are disabled. IP addresses always require matching
+IP SAN bytes, never a numeric DNS SAN or CN. This deliberately differs from
+some Windows name checks. The [standalone matcher](identity.md#names) and
+raw OpenSSL bindings retain their separate contracts.
 
 For every presented certificate enforce path trust, validity, signatures,
 constraints, Key Usage and the peer's TLS purpose. Use the
@@ -184,8 +192,9 @@ verification. Reject unsupported settings rather than silently ignoring them.
 
 #### Connection lifecycle
 
-Each native adapter provides `binding::begin_verification(options)` overloads
-for its local role. They return `ssc::result<verification_context>`, where
+The [OpenSSL binding](../../include/ssc/tls/openssl.hpp) provides
+`begin_verification(options)` overloads for its local role. They return
+`ssc::result<verification_context>`, where
 `verification_context` is a move-only, adapter-specific object for **one**
 connection. The caller retains the binding or [credential snapshot](tls.md#explicit-refresh)
 through teardown. The context owns the native connection state, a copy of
@@ -193,13 +202,13 @@ the options, the effective trust and issuer inputs, and the cached decision.
 No connection may change the shared credential or another connection's policy.
 
 ```cpp
-// Proposed client flow. The transport supplies the handshake I/O.
+// The transport supplies the handshake I/O.
 ssc::tls::ssl_client_authentication_options options;
 options.target_host = "service.example.com";
 auto connection = binding.begin_verification(options);
 if (!connection) return std::unexpected(connection.error());
 
-auto handshake = negotiate(*connection);
+auto handshake = negotiate(connection->native_handle());
 if (!handshake) return std::unexpected(handshake.error());
 auto peer = connection->verify_remote_certificate();
 if (!peer) return std::unexpected(peer.error());
@@ -243,7 +252,7 @@ enum class ssl_policy_errors : std::uint32_t {
 enum class validation_stage_status { not_requested, incomplete, passed, failed };
 
 struct peer_validation_stages {
-    validation_stage_status path, purpose, name, revocation, identity, callback;
+    validation_stage_status path, purpose, name, revocation, callback;
 };
 
 struct peer_validation_result {
@@ -252,7 +261,6 @@ struct peer_validation_result {
     std::optional<x509::certificate> certificate;
     std::optional<x509::chain_result> chain;
     peer_validation_stages stages{};
-    std::optional<std::size_t> matched_rule_index;
 };
 }
 ```
@@ -263,7 +271,7 @@ struct peer_validation_result {
 | Optional client certificate absent | `remote_certificate_not_available` | `true`, no authenticated client |
 | Expected server DNS name or IP does not match | `remote_certificate_name_mismatch` | `false` |
 | Path, purpose or requested revocation check fails | `remote_certificate_chain_errors` | `false` |
-| Valid TLS peer rejected by an identity rule or callback | `none` | `false` |
+| Valid TLS peer rejected by the application callback | `none` | `false` |
 | Peer certificate present and all configured checks pass | `none` | `true` |
 
 Preserve the observed flags, combining independent failures with bitwise OR.
@@ -278,8 +286,9 @@ Invalid configuration, provider failure or inability to complete a required
 check without a known negative verdict returns `std::unexpected(error)`.
 A completed rejection is a result with `accepted == false`. The transport
 must reject both cases. Neither `result.has_value()` nor `errors == none`
-is a substitute for checking `accepted`. `matched_rule_index` identifies
-the first complete matching rule in the captured policy, not an assigned role.
+is a substitute for checking `accepted`. The OpenSSL name check can stop
+before path signatures are verified. In that case the result retains the
+leaf, reports a name mismatch and leaves `chain` empty and `path` incomplete.
 
 #### Distinguishing incomplete checks from a clean path
 
@@ -299,14 +308,14 @@ a pass or waive an error to obtain more diagnostics.
 
 ### 9.2 - Native enforcement and callback lifecycle
 
-- **OpenSSL:** create a fresh `SSL*` and expose it for transport I/O. Attach
-  connection-local verification state before negotiation, including the
-  effective trust store and supplemental issuers. A replacement policy must
-  not inherit the shared `SSL_CTX` issuer stack. Run the built-in checks,
-  identity rules and application callback inside the certificate verification
-  hook, before returning success to OpenSSL. A denial fails the handshake.
-  Cache the outcome; completion must not build a second path or rerun the hook.
-- **Schannel:** expose the context's SSPI target, required request flags and
+- **OpenSSL:** each connection owns an `SSL*` with a private `SSL_CTX` for
+  session isolation. It retains the binding's trust store and supplemental
+  issuers unless a replacement chain policy is supplied. The verifier checks
+  the native path, applies additional purpose and offline revocation policy
+  to that same path, then calls the optional application callback inside the
+  certificate verification hook. Denial fails the handshake. Reading the
+  outcome does not build a second path or rerun the callback.
+- **Schannel (planned):** expose the context's SSPI target, required request flags and
   `CtxtHandle` storage to the transport. Require mutual authentication when
   configured. After SSPI negotiation, `verify_remote_certificate()` obtains
   the peer from that handle and runs the built-in checks, rules and callback
@@ -364,6 +373,11 @@ or network restriction, return `not_supported` rather than approximating it.
 
 #### Application verification options
 
+The callback is available on OpenSSL. The following `additional_target_hosts`,
+`remote_certificate_identity`, `identity` stage and `matched_rule_index`
+are planned extensions. The index will identify the first complete rule
+in the captured policy, not an assigned role.
+
 Clients must supply a valid `target_host`. For a rollover, the application
 can add trusted alternatives in `additional_target_hosts`. For example,
 `old.example.com` and `new.example.com` may each identify the same service.
@@ -379,7 +393,7 @@ references cannot be enforced, return `not_supported` rather than dropping
 names or treating an IP as a DNS name.
 
 Both roles use the same order. With neither extension configured, the
-decision is exactly the [built-in policy](#planned-peer-validation).
+decision is exactly the [built-in policy](#tls-peer-validation).
 
 1. Enforce the built-in certificate policy. A failure ends verification.
    On the server, configuring either certificate extension
@@ -449,7 +463,7 @@ rotation or a policy change. Test unsupported resumption controls explicitly.
 
 **Acceptance:** Use the [portable reference cases](../../tests/dotnet/README.md#portable-tls-handshakes)
 and [Windows interoperability matrix](../../tests/dotnet/README.md#windows-tls-handshakes)
-to test the proposed API. Compare decisions against `SslStream` **without**
+to test the verification API. Compare decisions against `SslStream` **without**
 a custom callback. Separately collect .NET flags using a diagnostic callback
 that preserves the default decision. Compare flags for completed checks,
 not exact masks across providers when one stopped early. For an untrusted

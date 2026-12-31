@@ -10,7 +10,7 @@ headers. Available components:
 | `ssc.x509` | `<ssc/x509.hpp>` | Self-signed certificates, public DER/PEM certificates, private key association, names, validity, serials, version, signature OID, SHA-2 fingerprints, legacy SHA-1 lookup, raw and typed extensions, PEM and PKCS#7 collections, single-identity PFX, memory, directory and Windows system stores, typed searches |
 | `ssc.cms` | `<ssc/cms.hpp>` | Multi-recipient RSA-OAEP SHA-256/AES-256-CBC EnvelopedData and single-signer attached or detached SignedData |
 | `ssc.tls` | `<ssc/tls.hpp>` | Offline certificate contexts, ranked selection and explicit credential refresh with a native adapter |
-| `ssc.tls.openssl` | `<ssc/tls/openssl.hpp>` | Optional client and server `SSL_CTX` bindings on Linux and Windows |
+| `ssc.tls.openssl` | `<ssc/tls/openssl.hpp>` | OpenSSL credentials, connection-scoped verification and peer diagnostics on Linux and Windows |
 | `ssc.tls.schannel` | `<ssc/tls/schannel.hpp>` | Optional Windows SSPI credentials and post-handshake peer verification |
 
 [Offline chain validation](docs/design/validation.md) supports system trust,
@@ -231,17 +231,22 @@ For headers, omit `modules` and link `ssc::tls_openssl`. Include
 ```cpp
 auto binding = ssc::tls::openssl::binding::prepare(context, ssc::tls::role::client);
 if (!binding) return 1;
-std::unique_ptr<SSL, decltype(&SSL_free)> connection(SSL_new(binding->native_handle()), SSL_free);
-if (!connection || X509_VERIFY_PARAM_set1_host(SSL_get0_param(connection.get()), "service.test", 0) != 1)
-    return 2;
+ssc::tls::ssl_client_authentication_options options{"service.test"};
+auto connection = binding->begin_verification(options);
+if (!connection) return 2;
+if (!negotiate(connection->native_handle())) return 3; // Application supplies handshake I/O.
+auto peer = connection->verify_remote_certificate();
+if (!peer || !peer->accepted) return 4;
 ```
 
-Keep the binding alive while using its connections. Clients require a trusted
-server certificate. Missing issuers can come from the trust snapshot or
-system sources without becoming anchors. Any EKU permits either TLS role,
-subject to the other certificate checks. **Set the expected DNS name or IP on each connection**
-before the handshake. Servers do not request client certificates by default.
-See [peer verification and native handle ownership](docs/design/native-interop.md).
+Keep the binding alive and borrow the connection's `SSL*` for I/O only.
+Supply the expected DNS name or IP independently of the peer; SNI is
+separate. For a server binding use `ssl_server_authentication_options{true}`
+to require mutual TLS. The default server does not request a client certificate.
+Check both handshake success and `accepted`, not just the absence of TLS
+errors. An optional application callback can reject a verified certificate.
+See [verification options and results](docs/design/validation.md#connection-lifecycle)
+and the [raw `SSL_CTX` alternative](docs/design/native-interop.md#peer-verification).
 
 ## Bind credentials to Windows Schannel
 
