@@ -8,8 +8,9 @@ to a provider-owned object without ever exposing the private bytes.
 The implemented [signature profiles](crypto.md#signature-profiles) support
 ephemeral generation, [encrypted PKCS#8](encoding.md#encrypted-pkcs8) and [plain key interchange](encoding.md#unencrypted-private-keys),
 public key derivation, signing, verification and certificate association.
-The Windows provider also supports [named keys](#named-windows-keys).
-Persisting an ephemeral key and external signing are planned.
+The Windows provider also supports [named keys](#named-windows-keys) and
+[persisting an exportable identity](stores.md#persist-an-imported-windows-identity).
+External signing is planned.
 
 ## Attaching an existing key
 
@@ -103,8 +104,11 @@ ssc::result<ssc::crypto::private_key> open_signer(std::string_view name)
 During provisioning, use `private_key::create_persisted_rsa(ctx, location, name, 3072)`
 or `private_key::create_persisted_ec(ctx, location, name, ec_curve::nist_p256)`
 with a CNG context. **Success creates durable key material.** Use a nonempty
-UTF-8 name of at most 1,024 bytes with no embedded NUL. An existing name
-returns `key_already_present`; creation never overwrites or opens it.
+UTF-8 name of at most 1,024 bytes with no embedded NUL. Creation, opening
+and identity import also check the Software KSP's `NCRYPT_MAX_NAME_LENGTH_PROPERTY`
+after UTF-16 conversion. A reported limit of 260 permits 259 UTF-16 code
+units plus the terminator. Exceeding either limit returns `limit_exceeded`.
+An existing name returns `key_already_present`; creation never overwrites or opens it.
 Opening a missing name returns `key_not_found`, never a new key. There is
 no provider or scope fallback. OpenSSL returns `ssc::errc::not_supported`.
 
@@ -188,7 +192,7 @@ into a bitmask, represent the following decisions separately:
 | Choice | Contract |
 | --- | --- |
 | Ephemeral | Default for generation and loading. No durable container; release native resources after the final reference. |
-| Persisted | Explicit Windows named key creation. Installing a certificate references the existing container. Never inferred from a PFX attribute. |
+| Persisted | Explicit Windows named key creation. Installation references an existing key or copies an exportable key into a fresh named container. Never inferred from a PFX attribute. |
 | `key_export_policy::non_exportable` | Default. SSC refuses private export. This is not a claim of hardware isolation. |
 | `key_export_policy::exportable` | Explicit opt-in during generation or import. Export still requires provider permission. Ordinary exports require encryption. |
 | Storage location | Windows user or machine key storage, or an explicit supported destination. Do not reinterpret a location across backends. |

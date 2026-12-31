@@ -89,9 +89,8 @@ static result<private_key> persisted_key(const provider_context& ctx, key_storag
     std::string_view name, std::optional<signature_scheme> create, unsigned bits)
 {
     constexpr auto operation = "persisted key";
-    if (name.size() > detail::max_key_name_bytes) return std::unexpected(error{ssc::errc::limit_exceeded, operation});
-    if ((location != key_storage_location::current_user && location != key_storage_location::local_machine) ||
-        name.empty() || name.find('\0') != std::string_view::npos) {
+    if (auto valid = detail::check_key_name(name); !valid) return std::unexpected(valid.error());
+    if (location != key_storage_location::current_user && location != key_storage_location::local_machine) {
         return std::unexpected(error{ssc::errc::invalid_argument, operation});
     }
 #ifdef SSC_ENABLE_CNG

@@ -22,6 +22,7 @@ struct ncrypt_key_name {
     key_storage_location location;
 };
 result<ncrypt_key_name> persisted_name(const private_key& key);
+result<ncrypt_key_name> make_ncrypt_name(key_storage_location location, std::string_view name);
 result<void> delete_ncrypt_key(const private_key& key);
 
 struct ncrypt_handle {
@@ -31,7 +32,10 @@ struct ncrypt_handle {
     NCRYPT_HANDLE value = 0;
     ~ncrypt_handle() { if (value) NCryptFreeObject(value); }
 };
-std::unexpected<error> ncrypt_failure(std::string_view operation, SECURITY_STATUS status);
+result<void> import_persisted_ncrypt_key(const private_key& source, const ncrypt_key_name& destination,
+    ncrypt_handle& imported);
+result<void> delete_ncrypt_handle(ncrypt_handle& key) noexcept;
+std::unexpected<error> ncrypt_failure(std::string_view operation, SECURITY_STATUS status) noexcept;
 result<private_key> persisted_ncrypt_key(provider_context ctx, key_storage_location location,
     std::string_view name, std::optional<signature_scheme> create, unsigned bits);
 result<private_key> acquire_ncrypt_key(provider_context ctx, PCCERT_CONTEXT cert,
@@ -84,7 +88,8 @@ result<bytes> export_public_info(signature_scheme scheme, std::string_view opera
     return encode_object(X509_PUBLIC_KEY_INFO, info);
 }
 
-result<DWORD> ncrypt_dword(NCRYPT_KEY_HANDLE key, LPCWSTR property, std::string_view operation);
+result<DWORD> ncrypt_dword(NCRYPT_HANDLE handle, LPCWSTR property, std::string_view operation);
+result<void> finalize_ncrypt_key(NCRYPT_KEY_HANDLE key);
 result<bytes> export_ncrypt_spki(NCRYPT_KEY_HANDLE key, signature_scheme scheme);
 result<private_key> adopt_ncrypt_key(provider_context ctx, signature_scheme scheme, unsigned bits,
     ncrypt_handle& handle, bool finalize);
@@ -116,6 +121,7 @@ struct cng_private_key final : private_key_impl {
         : private_key_impl(ctx, scheme, bits, policy), key(std::move(handle)) {}
 
     result<bytes> export_spki() const override;
+    result<secure_buffer> export_private_blob(LPCWSTR type) const;
     result<secure_buffer> export_pkcs8() const override;
     result<secure_buffer> export_encrypted_pkcs8(byte_view password, int iterations) const override;
     result<bool> matches(byte_view spki) const override;

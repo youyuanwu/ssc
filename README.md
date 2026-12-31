@@ -390,8 +390,10 @@ than switching providers. See the [optional .NET store comparison](docs/design/i
 Use [import_identity](docs/design/stores.md#install-an-existing-windows-identity)
 on a writable `My` store for a certificate backed by an existing named
 Software KSP key in the same scope. This installs the certificate and a key
-reference, not a copy of the private key. `add` still accepts only public
-certificates in system stores. Removing a certificate leaves its key intact.
+reference, not a copy of the private key. To [persist a PFX or PEM identity](docs/design/stores.md#persist-an-imported-windows-identity),
+use `store.import_identity(identity, fresh_key_name)` with an explicitly
+exportable source. The new key is non-exportable. `add` still accepts only
+public certificates in system stores. Removing a certificate leaves its key intact.
 
 ## Encrypt binary CMS content
 

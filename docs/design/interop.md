@@ -151,8 +151,10 @@ The separate `--windows-identities` check writes only to newly registered
 in both directions, direct `NCryptOpenKey` with the stored provider info,
 renewal with a recovered signer, duplicate rejection, signing, RSA CMS
 decryption and removal without deleting the key. After explicit key deletion
-it verifies that a stale signer cannot publish an entry. The custom store
-name is test-only.
+it verifies that a stale signer cannot publish an entry. It also imports
+.NET PFX and encrypted PEM identities, checks destination usage and export
+policy, and verifies collision handling and rollback. The custom store name
+is test-only.
 
 ## Implementation references
 

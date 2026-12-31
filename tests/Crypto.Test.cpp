@@ -78,6 +78,8 @@ int main()
                 expect(failed_with(private_key::create_persisted_rsa(ctx, user, "test", 2048), ssc::errc::not_supported));
             } else {
                 expect(failed_with(private_key::open_persisted(ctx, user, "\xff"), ssc::errc::invalid_argument));
+                auto long_name = std::string(258, 'a') + "\xf0\x9f\x8c\x8e";
+                expect(failed_with(private_key::open_persisted(ctx, user, long_name), ssc::errc::limit_exceeded));
             }
         }
     };

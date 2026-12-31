@@ -100,7 +100,16 @@ dotnet run --project tests\dotnet -- $probe --windows-identities
 [.NET](WindowsIdentities.cs) registers a fresh `SSC-Test-<GUID>` store
 with create-new semantics and creates a matching disposable RSA or P-256
 key. [The probe](WindowsIdentities.cpp) opens that existing store through
-an internal adapter, not a public arbitrary-store API. It checks scope and
+an internal adapter, not a public arbitrary-store API. For both algorithms
+it imports .NET PFX and encrypted PKCS#8 PEM identities. It rejects a
+non-exportable source and an occupied container, then forces rollback by
+installing over a public entry. .NET checks that the rollback key is absent,
+the original key is unchanged and a successful import yields the expected
+non-exportable signing key. PEM imports exercise a 259-unit UTF-16 container
+name ending in a surrogate pair. Cleanup verifies public identity before deleting
+the imported containers.
+
+For the existing named key, the probe checks scope and
 duplicate rejection, installs the association, reopens it and tests RSA CMS
 decryption. .NET verifies a signature and reinstalls the identity. For both
 installers, SSC checks direct NCrypt reopening from the stored properties

@@ -84,6 +84,7 @@ inline constexpr auto ms_key_storage_provider = MS_KEY_STORAGE_PROVIDER;
 inline constexpr auto ncrypt_machine_key_flag = NCRYPT_MACHINE_KEY_FLAG;
 inline constexpr auto ncrypt_provider_handle_property = NCRYPT_PROVIDER_HANDLE_PROPERTY;
 inline constexpr auto ncrypt_name_property = NCRYPT_NAME_PROPERTY;
+inline constexpr auto ncrypt_max_name_length_property = NCRYPT_MAX_NAME_LENGTH_PROPERTY;
 inline constexpr auto ncrypt_key_type_property = NCRYPT_KEY_TYPE_PROPERTY;
 inline constexpr auto nte_not_supported = NTE_NOT_SUPPORTED;
 inline constexpr auto nte_buffer_too_small = NTE_BUFFER_TOO_SMALL;

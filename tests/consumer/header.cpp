@@ -17,6 +17,10 @@ bool mixed_round_trip()
     if (!collection) return false;
     auto matches = collection->find(ssc::x509::by_dns_san{"EXAMPLE.TEST"});
     if (!matches || matches->size() != 1) return false;
+    auto memory = ssc::x509::certificate_store::open_memory();
+    if (!memory) return false;
+    auto install = memory->import_identity(matches->at(0), "unused");
+    if (install || install.error().code != ssc::errc::not_supported) return false;
     auto extensions = matches->at(0).extensions();
     if (!extensions) return false;
     auto san = extensions->get<ssc::x509::subject_alternative_name>();

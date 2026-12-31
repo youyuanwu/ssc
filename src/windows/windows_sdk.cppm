@@ -15,6 +15,7 @@ inline constexpr auto MS_KEY_STORAGE_PROVIDER = values::ms_key_storage_provider;
 inline constexpr auto NCRYPT_MACHINE_KEY_FLAG = values::ncrypt_machine_key_flag;
 inline constexpr auto NCRYPT_PROVIDER_HANDLE_PROPERTY = values::ncrypt_provider_handle_property;
 inline constexpr auto NCRYPT_NAME_PROPERTY = values::ncrypt_name_property;
+inline constexpr auto NCRYPT_MAX_NAME_LENGTH_PROPERTY = values::ncrypt_max_name_length_property;
 inline constexpr auto NCRYPT_KEY_TYPE_PROPERTY = values::ncrypt_key_type_property;
 inline constexpr auto NTE_NOT_SUPPORTED = values::nte_not_supported;
 inline constexpr auto NTE_BUFFER_TOO_SMALL = values::nte_buffer_too_small;

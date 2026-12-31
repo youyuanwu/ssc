@@ -60,8 +60,75 @@ static void check_renewal(const provider_context& ctx, const std::wstring& name,
     store.remove(leaf).value();
 }
 
+static void check_import(const provider_context& ctx, const std::wstring& name, const std::string& id,
+    std::string_view format, crypto::signature_scheme scheme)
+{
+    auto container = "ssc-" + std::string(format) + "-" + id;
+    const auto rollback = container + "-rollback";
+    std::wstring wide(container.begin(), container.end());
+    if (format == "pem") {
+        // 259 UTF-16 code units, including a surrogate pair, plus the terminating NUL.
+        container.resize(257, 'z');
+        container += "\xf0\x9f\x8c\x8e";
+        wide.resize(257, L'z');
+        wide += L"\U0001F30E";
+    }
+    auto leaf = certificate_loader::load(ctx, read_bytes("leaf")).value();
+    {
+        auto store = test_store(ctx, name);
+        auto pfx = format == "pfx" ? read_bytes("pfx") : bytes{};
+        auto pem = format == "pem" ? read_key("encrypted-pem") : secure_buffer{};
+        auto load = [&](crypto::key_export_policy policy) {
+            constexpr std::string_view password = "SSC-import";
+            if (format == "pfx") {
+                auto certs = certificate_loader::load_pkcs12(ctx, pfx, password, {}, policy).value();
+                for (const auto& cert : certs) if (cert.has_private_key()) return cert;
+                throw std::runtime_error("Missing PFX identity");
+            }
+            auto key = crypto::private_key::import_from_encrypted_pem(ctx, pem_text(pem),
+                std::as_bytes(std::span(password)), policy).value();
+            return leaf.copy_with_private_key(key).value();
+        };
+        auto denied = store.import_identity(load(crypto::key_export_policy::non_exportable), container);
+        if (denied || denied.error().code != crypto::key_errc::key_not_exportable) {
+            throw std::runtime_error("Import bypassed the source export policy");
+        }
+        auto identity = load(crypto::key_export_policy::exportable);
+        auto collision = store.import_identity(identity, "ssc-identity-" + id);
+        if (collision) throw std::runtime_error("Import reused the existing key name");
+        if (collision.error().code != crypto::key_errc::key_already_present) collision.value();
+        if (!store.certificates().value().empty()) throw std::runtime_error("Published despite key collision");
+        store.add(leaf).value();
+        auto duplicate = store.import_identity(identity, rollback);
+        if (duplicate) throw std::runtime_error("Import replaced an existing certificate");
+        if (duplicate.error().code != store_errc::already_exists) duplicate.value();
+        auto entries = store.certificates().value();
+        if (entries.size() != 1 || entries.at(0).has_private_key() || !entries.contains(leaf).value()) {
+            throw std::runtime_error("Rollback changed the existing public entry");
+        }
+        store.remove(leaf).value();
+        store.import_identity(identity, container).value();
+    }
+    auto entries = test_store(ctx, name).certificates().value();
+    if (entries.size() != 1 || !entries.contains(leaf).value()) throw std::runtime_error("Unexpected imported leaf");
+    const auto& installed = entries.at(0);
+    check_provider_info(installed, wide);
+    auto signer = installed.get_private_key().value();
+    auto denied = signer.export_unencrypted_pkcs8();
+    if (denied || denied.error().code != crypto::key_errc::key_not_exportable) {
+        throw std::runtime_error("Persisted key was exportable");
+    }
+    check_renewal(ctx, name, wide, signer, scheme);
+    if (scheme == crypto::signature_scheme::rsa_pss_sha256) check_persisted_cms(ctx, installed, leaf.raw_data());
+}
+
 void check_windows_identities(const provider_context& ctx, std::string_view profile)
 {
+    std::string_view format;
+    if (profile.starts_with("pfx-") || profile.starts_with("pem-")) {
+        format = profile.substr(0, 3);
+        profile.remove_prefix(4);
+    }
     if (profile != "rsa" && profile != "ec") throw std::runtime_error("Invalid identity profile");
     auto id = read_text("id");
     if (id.size() != 32 || id.find_first_not_of("0123456789abcdef") != std::string::npos) {
@@ -70,6 +137,7 @@ void check_windows_identities(const provider_context& ctx, std::string_view prof
     auto name = L"SSC-Test-" + std::wstring(id.begin(), id.end());
     auto container = L"ssc-identity-" + std::wstring(id.begin(), id.end());
     auto scheme = profile == "rsa" ? crypto::signature_scheme::rsa_pss_sha256 : crypto::signature_scheme::ecdsa_p256_sha256;
+    if (!format.empty()) return check_import(ctx, name, id, format, scheme);
     auto der = [&] {
         auto key = crypto::private_key::open_persisted(ctx, crypto::key_storage_location::current_user,
             "ssc-identity-" + id).value();

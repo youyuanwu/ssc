@@ -42,7 +42,7 @@ struct directory_store final : store_impl {
         return std::unexpected(error{store_errc::read_only, "certificate_store::add"});
     }
 
-    result<void> import_identity(const certificate&) override
+    result<void> import_identity(const certificate&, std::optional<std::string_view>) override
     {
         return std::unexpected(error{store_errc::read_only, "certificate_store::import_identity"});
     }

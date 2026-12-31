@@ -53,7 +53,7 @@ struct store_impl {
     virtual ~store_impl() = default;
 
     virtual result<void> add(const certificate& cert) = 0;
-    virtual result<void> import_identity(const certificate&)
+    virtual result<void> import_identity(const certificate&, std::optional<std::string_view> = std::nullopt)
     {
         return std::unexpected(error{errc::not_supported, "certificate_store::import_identity"});
     }

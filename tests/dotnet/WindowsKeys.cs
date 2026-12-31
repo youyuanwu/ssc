@@ -20,6 +20,19 @@ static partial class Checks
     }
 
     [SupportedOSPlatform("windows")]
+    static void DeleteTestKey(string name, byte[] original)
+    {
+        var provider = CngProvider.MicrosoftSoftwareKeyStorageProvider;
+        const CngKeyOpenOptions options = CngKeyOpenOptions.Silent;
+        if (!CngKey.Exists(name, provider, options)) return;
+        using var key = CngKey.Open(name, provider, options);
+        if (key.IsMachineKey || key.KeyName != name || !original.AsSpan().SequenceEqual(PublicIdentity(key)))
+            throw new InvalidDataException($"Refusing to delete a different CurrentUser key: {name}");
+        key.Delete();
+        if (CngKey.Exists(name, provider, options)) throw new InvalidDataException($"Key still present: {name}");
+    }
+
+    [SupportedOSPlatform("windows")]
     static byte[] CreateWindowsKey(string profile, string name, CngProvider provider)
     {
         var algorithm = profile switch
@@ -112,14 +125,8 @@ static partial class Checks
         }
         finally
         {
-            if (original != null && CngKey.Exists(name, provider, options))
-            {
-                using var key = CngKey.Open(name, provider, options);
-                if (key.IsMachineKey || key.KeyName != name || !original.AsSpan().SequenceEqual(PublicIdentity(key)))
-                    throw new InvalidDataException($"Refusing to delete a different CurrentUser key: {name}");
-                key.Delete();
-            }
-            VerifyAbsent();
+            if (original != null) DeleteTestKey(name, original);
+            else VerifyAbsent();
             Console.WriteLine($"{profile}: disposable CurrentUser key removed");
         }
 

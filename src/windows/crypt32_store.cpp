@@ -76,20 +76,22 @@ struct windows_store final : store_impl {
         return {};
     }
 
-    result<void> import_identity(const certificate& identity) override
+    result<void> import_identity(const certificate& identity, std::optional<std::string_view> key_name) override
     {
         constexpr auto operation = "certificate_store::import_identity";
-        if (!location_) return store_impl::import_identity(identity);
+        if (!location_) return store_impl::import_identity(identity, key_name);
         if (mode_ == open_mode::read_only) return std::unexpected(error{store_errc::read_only, operation});
         if (backend::native(identity).has_native_key()) {
-            return std::unexpected(error{errc::not_supported, "expected an explicitly attached named key"});
+            return std::unexpected(error{errc::not_supported, "expected an explicitly attached key"});
         }
         auto key = identity.get_private_key();
         if (!key) return std::unexpected(key.error());
-        auto container = crypto::detail::persisted_name(*key);
-        if (!container) return std::unexpected(container.error());
         bool machine = *location_ == store_location::local_machine;
-        if (machine != (container->location == crypto::key_storage_location::local_machine)) {
+        auto scope = machine ? crypto::key_storage_location::local_machine : crypto::key_storage_location::current_user;
+        auto container = key_name ? crypto::detail::make_ncrypt_name(scope, *key_name)
+                                  : crypto::detail::persisted_name(*key);
+        if (!container) return std::unexpected(container.error());
+        if (scope != container->location) {
             return std::unexpected(error{errc::invalid_argument, "key and store location mismatch"});
         }
 
@@ -107,13 +109,36 @@ struct windows_store final : store_impl {
         if (!CertSetCertificateContextProperty(native, CERT_KEY_PROV_INFO_PROP_ID, 0, &info)) {
             return store_error("CertSetCertificateContextProperty(Key Provider Info)");
         }
-        // Reopen by name and match the SPKI before the single non-replacing store write.
-        auto verified = staged->get_private_key();
-        if (!verified) return std::unexpected(verified.error());
-        if (!CertAddCertificateContextToStore(store_.get(), native, CERT_STORE_ADD_NEW, nullptr)) {
-            return store_error("CertAddCertificateContextToStore");
+        auto publish = [&]() -> result<void> {
+            // Reopen by name and match the SPKI before the single non-replacing store write.
+            auto verified = staged->get_private_key();
+            if (!verified) return std::unexpected(verified.error());
+            if (!CertAddCertificateContextToStore(store_.get(), native, CERT_STORE_ADD_NEW, nullptr)) {
+                return store_error("CertAddCertificateContextToStore");
+            }
+            return {};
+        };
+        if (!key_name) return publish();
+
+        crypto::detail::ncrypt_handle imported;
+        auto created = crypto::detail::import_persisted_ncrypt_key(*key, *container, imported);
+        if (!created) return created;
+        result<void> installed;
+        try {
+            installed = publish();
+        } catch (const std::bad_alloc&) {
+            installed = std::unexpected(error{std::make_error_code(std::errc::not_enough_memory), operation});
         }
-        return {};
+        if (!installed) {
+            // Keep rollback allocation-free even if verifying the association ran out of memory.
+            auto rollback = crypto::detail::delete_ncrypt_handle(imported);
+            if (!rollback) {
+                auto failure = rollback.error();
+                failure.code = store_errc::key_rollback_failed;
+                return std::unexpected(failure);
+            }
+        }
+        return installed;
     }
 
     result<void> remove(const certificate& cert) override

@@ -390,11 +390,21 @@ int main()
         };
         auto denied = open(open_mode::read_only).import_identity(ephemeral);
         expect(!denied && denied.error().code == store_errc::read_only);
+        auto copy_denied = open(open_mode::read_only).import_identity(ephemeral, "");
+        expect(!copy_denied && copy_denied.error().code == store_errc::read_only);
         auto writer = open(open_mode::read_write);
         auto missing = writer.import_identity(leaf);
         expect(!missing && missing.error().code == crypto::key_errc::key_not_found);
         auto unsupported = writer.import_identity(ephemeral);
         expect(!unsupported && unsupported.error().code == errc::not_supported);
+        for (auto name : {std::string_view{}, std::string_view("a\0b", 3), std::string_view("\xff")}) {
+            auto invalid = writer.import_identity(ephemeral, name);
+            expect(!invalid && invalid.error().code == errc::invalid_argument);
+        }
+        auto too_long = writer.import_identity(ephemeral, std::string(1025, 'a'));
+        expect(!too_long && too_long.error().code == errc::limit_exceeded);
+        auto over_provider_limit = writer.import_identity(ephemeral, std::string(260, 'a'));
+        expect(!over_provider_limit && over_provider_limit.error().code == errc::limit_exceeded);
         expect(writer.certificates().value().empty());
     };
 

@@ -29,7 +29,7 @@ and module callers. Include `<system_error>` or `import std;` for comparisons.
 | `ssc::crypto::errc` | `ssc.crypto` | `invalid_hash_algorithm` |
 | `ssc::crypto::key_errc` | `ssc.crypto.key` | `invalid_key_size`, `unsupported_curve`, `invalid_signature_scheme`, `incompatible_key`, `key_not_found`, `key_already_present`, `key_mismatch`, `invalid_key_encoding`, `key_not_exportable`, `key_decryption_failed`, `key_in_use` |
 | `ssc::x509::certificate_errc` | `ssc.x509.certificate` | `invalid_encoding`, `invalid_extension`, `duplicate_extension`, `pkcs12_integrity_failed`, `ambiguous_identity` |
-| `ssc::x509::store_errc` | `ssc.x509.store` | `not_found`, `store_not_found`, `already_exists`, `access_denied`, `read_only` |
+| `ssc::x509::store_errc` | `ssc.x509.store` | `not_found`, `store_not_found`, `already_exists`, `access_denied`, `read_only`, `key_rollback_failed` |
 | `ssc::cms::errc` | `ssc.cms` | `invalid_envelope`, `recipient_not_found`, `decryption_failed`, `invalid_signed_data` |
 
 Compare `failure.code` with the enum directly. Numeric values are nonzero

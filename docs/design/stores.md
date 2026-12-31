@@ -164,7 +164,7 @@ expose Windows stores, even on Windows.
 
 ## Install an existing Windows identity
 
-`certificate_store::import_identity` requires a writable `My` store and an
+`certificate_store::import_identity(identity)` requires a writable `My` store and an
 identity backed by a [named Software KSP key](keys.md#named-windows-keys)
 in the same user or machine scope. Use a self-signed certificate created with
 that key, or attach the key to a public certificate:
@@ -210,6 +210,53 @@ store entry report `not_supported`. A scope mismatch reports `invalid_argument`.
 No private bytes are exported. Reopening the store resolves the key by name;
 removal leaves the key available for other certificates.
 
+## Persist an imported Windows identity
+
+`store.import_identity(identity, fresh_key_name)` copies an explicitly
+exportable CNG key into a **new, non-exportable** Microsoft Software KSP
+container in the writable `My` store's user or machine scope. It installs
+only the supplied certificate. Loading PFX or PEM alone remains ephemeral.
+The source retains its original export policy; release it promptly.
+
+```cpp
+ssc::result<void> install_pfx(const ssc::provider_context& ctx,
+    ssc::x509::certificate_store& store, ssc::byte_view pfx,
+    std::string_view password, std::string_view fresh_key_name)
+{
+    auto certs = ssc::x509::certificate_loader::load_pkcs12(
+        ctx, pfx, password, {}, ssc::crypto::key_export_policy::exportable);
+    if (!certs) return std::unexpected(certs.error());
+    for (const auto& cert : *certs) {
+        if (cert.has_private_key()) return store.import_identity(cert, fresh_key_name);
+    }
+    return std::unexpected(ssc::error{ssc::crypto::key_errc::key_not_found, "install_pfx"});
+}
+```
+
+For PEM, use `private_key::import_from_encrypted_pem` or `import_from_pem`
+with `key_export_policy::exportable`, then `leaf.copy_with_private_key(key)`.
+The convenience PEM identity loaders and default PFX loader produce
+non-exportable sources; copying them returns `key_not_exportable`.
+Use the one-argument overload for an existing named key instead.
+
+SSC follows the [create-first CNG import procedure](https://learn.microsoft.com/en-us/windows/win32/seccng/key-import-and-export).
+It sets usage and export policy on a new handle, transfers the native
+BCrypt private blob in a `secure_buffer`, then finalizes the key. Named
+PKCS#8 `NCryptImportKey` accepted an occupied name without an overwrite
+flag in local Windows testing. Creating the container first instead returns
+`key_already_present` and preserves the original key.
+
+The [key name limits](keys.md#named-windows-keys) apply before creation.
+SSC verifies the association and publishes it as above. If verification
+or insertion fails (including `already_exists`), SSC calls `NCryptDeleteKey`
+on the new handle, like [.NET CngKey.Delete](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/CngKey.Delete.cs).
+This rollback needs no C++ allocations or reopening by name. It does not
+change the checks for [explicit deletion](keys.md#delete-a-named-windows-key).
+If cleanup fails, `store_errc::key_rollback_failed` reports the cleanup
+operation and native status. Inspect the destination before retrying.
+Key creation and certificate insertion are not a crash-safe transaction.
+Use a fresh name for each installation and do not reuse it concurrently.
+
 ## Persistent store rules
 
 - Snapshots retain the store's backend. Reject attempts to add certificates
@@ -223,7 +270,7 @@ removal leaves the key available for other certificates.
   Removing an entry releases the store's reference; snapshots keep
   their own references. Adding the public copy later does not restore the key.
   For persistent stores reject key-bearing adds; require `import_identity`
-  for an existing named key association. Never silently drop or copy a key.
+  for an existing association or an explicit copy. Never silently drop or copy a key.
 - `remove(cert)` matches exact DER, never a subject prefix. Report absence.
   Do not delete separate key containers or externally managed directory files.
 - Future directory writes require restricted permissions and atomic publication.

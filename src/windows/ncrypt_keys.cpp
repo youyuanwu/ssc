@@ -6,7 +6,7 @@ using namespace ssc::native::windows;
 
 namespace ssc::crypto::detail {
 
-std::unexpected<error> ncrypt_failure(std::string_view operation, SECURITY_STATUS status)
+std::unexpected<error> ncrypt_failure(std::string_view operation, SECURITY_STATUS status) noexcept
 {
     return std::unexpected(error{ssc::errc::provider_failure, operation, error_source::ncrypt,
         static_cast<DWORD>(status)});
@@ -96,10 +96,10 @@ struct ncrypt_private_key final : private_key_impl {
     mutable bytes public_blob;
 };
 
-result<DWORD> ncrypt_dword(NCRYPT_KEY_HANDLE key, LPCWSTR property, std::string_view operation)
+result<DWORD> ncrypt_dword(NCRYPT_HANDLE handle, LPCWSTR property, std::string_view operation)
 {
     DWORD value = 0, size = 0;
-    auto status = NCryptGetProperty(key, property, reinterpret_cast<PBYTE>(&value), sizeof(value), &size, NCRYPT_SILENT_FLAG);
+    auto status = NCryptGetProperty(handle, property, reinterpret_cast<PBYTE>(&value), sizeof(value), &size, NCRYPT_SILENT_FLAG);
     if (status) return ncrypt_failure(operation, status);
     if (size != sizeof(value)) return std::unexpected(error{ssc::errc::provider_failure, operation});
     return value;
@@ -165,6 +165,17 @@ result<ncrypt_key_name> persisted_name(const private_key& key)
     return ncrypt_key_name{std::move(*name), location};
 }
 
+result<void> finalize_ncrypt_key(NCRYPT_KEY_HANDLE key)
+{
+    auto status = NCryptFinalizeKey(key, NCRYPT_SILENT_FLAG);
+    if (status == NTE_EXISTS) {
+        return std::unexpected(error{key_errc::key_already_present, "NCryptFinalizeKey",
+            error_source::ncrypt, static_cast<DWORD>(status)});
+    }
+    if (status) return ncrypt_failure("NCryptFinalizeKey", status);
+    return {};
+}
+
 result<private_key> adopt_ncrypt_key(provider_context ctx, signature_scheme scheme, unsigned bits,
     ncrypt_handle& handle, bool finalize)
 {
@@ -173,12 +184,7 @@ result<private_key> adopt_ncrypt_key(provider_context ctx, signature_scheme sche
     signer->owned = true;
     // Allocate the owner before finalization so publication is the last fallible step.
     if (finalize) {
-        auto status = NCryptFinalizeKey(signer->key, NCRYPT_SILENT_FLAG);
-        if (status == NTE_EXISTS) {
-            return std::unexpected(error{key_errc::key_already_present, "NCryptFinalizeKey",
-                error_source::ncrypt, static_cast<DWORD>(status)});
-        }
-        if (status) return ncrypt_failure("NCryptFinalizeKey", status);
+        if (auto status = finalize_ncrypt_key(signer->key); !status) return std::unexpected(status.error());
     } else if (!rsa_scheme(scheme)) {
         // A generic ECDSA/ECDH key with 256 bits need not be NIST P-256.
         if (auto loaded = signer->load_public_blob(); !loaded) return std::unexpected(loaded.error());
