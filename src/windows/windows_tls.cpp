@@ -53,14 +53,20 @@ static result<void> check_identity(const x509::certificate& target, role usage,
 
 struct binding::state {
     role usage;
-    std::optional<x509::certificate_collection> trust;
+    std::optional<x509::certificate_collection> anonymous_trust;
     x509::certificate_collection_limits peer_limits;
-    std::optional<x509::certificate> identity;
+    std::optional<certificate_context> context;
+    crypto::detail::ncrypt_key_name key_name{};
     std::optional<x509::certificate> leaf;
     CredHandle handle{};
     bool acquired = false;
 
     ~state() { if (acquired) FreeCredentialsHandle(&handle); }
+
+    const std::optional<x509::certificate_collection>& trust() const
+    {
+        return context ? context->trust_ : anonymous_trust;
+    }
 
     result<void> install(const certificate_context& context)
     {
@@ -79,14 +85,15 @@ struct binding::state {
         auto verified = staged->get_private_key();
         if (!verified) return std::unexpected(verified.error());
         leaf = std::move(*staged);
-        identity = target;
+        key_name = std::move(*name);
+        this->context = context;
         return {};
     }
 
     result<void> acquire()
     {
-        if (trust) {
-            auto checked = x509::detail::backend::check_chain_store(*trust, provider::cng, peer_limits);
+        if (trust()) {
+            auto checked = x509::detail::backend::check_chain_store(*trust(), provider::cng, peer_limits);
             if (!checked) return checked;
         }
         const bool client = usage == role::client;
@@ -116,6 +123,13 @@ binding::binding(binding&&) noexcept = default;
 binding& binding::operator=(binding&&) noexcept = default;
 binding::~binding() = default;
 
+bool binding::same_credential(const binding& other) const
+{
+    return state_->key_name.location == other.state_->key_name.location &&
+        state_->key_name.name == other.state_->key_name.name &&
+        state_->context->same_material(*other.state_->context);
+}
+
 CredHandle* binding::native_handle() const & noexcept
 {
     return state_ ? &state_->handle : nullptr;
@@ -131,7 +145,6 @@ result<binding> binding::prepare(const certificate_context& context, role usage)
     }
     auto value = std::make_unique<state>();
     value->usage = usage;
-    value->trust = context.trust_;
     if (auto status = value->install(context); !status) return std::unexpected(status.error());
     if (auto status = value->acquire(); !status) return std::unexpected(status.error());
     return binding(std::move(value));
@@ -141,7 +154,7 @@ result<binding> binding::prepare_client(std::optional<certificate_trust> trust)
 {
     auto value = std::make_unique<state>();
     value->usage = role::client;
-    if (trust) value->trust = std::move(trust->certificates_);
+    if (trust) value->anonymous_trust = std::move(trust->certificates_);
     if (auto status = value->acquire(); !status) return std::unexpected(status.error());
     return binding(std::move(value));
 }
@@ -195,9 +208,9 @@ result<bool> binding::verify_peer(CtxtHandle& connection, std::string_view expec
     if (!leaf) return std::unexpected(leaf.error());
     x509::chain_policy policy(*ctx);
     policy.application_policy = {client ? eku::server_auth : eku::client_auth};
-    if (state_->trust) {
+    if (state_->trust()) {
         policy.trust_mode = x509::chain_trust_mode::custom_root_trust;
-        policy.custom_trust_store = *state_->trust;
+        policy.custom_trust_store = *state_->trust();
     }
     auto issuers = peer_issuers(*ctx, remote, policy.extra_store, state_->peer_limits);
     if (!issuers) return std::unexpected(issuers.error());

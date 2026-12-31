@@ -86,7 +86,7 @@ the caller has permission to use the key.
 | Platform TLS integration | `SSL_CTX` and SSPI credentials | [Optional native bindings](native-interop.md) | OpenSSL and Schannel client/server; Schannel requires explicit post-handshake peer verification |
 | No direct equivalent | `X509NameMap::MatchIssuer`, `X509PubKey` | [Name-bound leaf and issuer pins](identity.md) | Planned |
 | No direct `SslStream` ranking equivalent | `SecurityCredentials::AcquireSsl` | [Stateless credential selection](tls.md#selecting-credentials) | Ranked prepared bindings, exclusive expiration and per-candidate acquisition errors |
-| No direct equivalent | `RefreshX509CredentialsIfNeeded`, `CertDirMonitor` | [Atomic replacement and monitoring](tls.md#planned-refresh) | Planned |
+| No direct `SslStream` reload equivalent | `RefreshX509CredentialsIfNeeded`, `CertDirMonitor` | [Explicit refresh and atomic replacement](tls.md#explicit-refresh) | Caller-supplied loader and retained connection snapshots; automatic monitoring planned |
 | No direct equivalent | `ReportCertHealthIfNeeded_LockHeld` | [Standalone health assessment](health.md) | Planned |
 
 ## Supporting operations and exclusions

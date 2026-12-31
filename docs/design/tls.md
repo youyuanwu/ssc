@@ -99,41 +99,62 @@ before selection because every successful candidate owns native resources.
 Selection does not publish, monitor, install or delete anything. The caller
 remains responsible for [peer verification](native-interop.md#peer-verification).
 
-## Planned refresh
+## Explicit refresh
 
-The [cryptographic provider](providers.md) comes from the identity: OpenSSL
-credentials use `libssl` on Linux or Windows, and CNG credentials use
-Schannel on Windows only. `certificate_provider` manages refresh, not
-cryptographic backend selection. Bind it to the original backend for its
-lifetime; a refresh cannot silently switch TLS implementations.
+`certificate_provider<Binding>::create(load, usage[, clock])` returns a
+move-only provider or an error if the first load cannot prepare a credential.
+The binding type and local TLS role are fixed. This is SSC's equivalent of
+OpenSF's credential reload, not a built-in `SslStream` operation.
 
-`certificate_provider::create(source, selector, policy)` loads the first
-usable identity or returns an error. The source supplies a complete candidate
-snapshot, for example from a [store](stores.md) or an explicitly configured
+The loader is a callable returning `result<certificate_inputs>`: a fresh,
+filtered `identities` collection, optional `additional_certificates` and
+optional peer `trust`. Read a [store](stores.md) or reload an explicit
 PEM certificate/key pair. A public directory scan alone cannot supply a key.
+Return a source error on an incomplete read. Keep captured objects alive
+and do not call `refresh()` or `withdraw()` recursively from the loader.
+The optional clock returns UTC `sys_seconds` and must support concurrent
+calls. By default the provider uses the system clock.
 
 | Operation | Behavior |
 | --- | --- |
-| `current()` | Return a shared immutable snapshot usable for a new handshake, or an error if none remains usable. |
-| `refresh()` | Re-read the source, select and prepare a replacement, then report changed, unchanged or error. |
-| `on_change(callback)` | Return a move-only subscription. Notify after publication without holding provider locks. |
-| `on_error(callback)` | Surface failed automatic refreshes even when a previous credential remains usable. |
+| `current()` | Return a shared, immutable `credential_snapshot<Binding>` holding `identity` and `credentials`. Reject a withdrawn or out-of-window identity with `store_errc::not_found`. |
+| `refresh()` | Re-read and prepare. Return `refresh_status::replaced`, `refresh_status::unchanged` or an error. |
+| `selection_errors()` | Copy failures from attempted candidates in rank order, indexed by the loader's original collection. A completed selection updates these diagnostics even if the chosen credential expires before publication. Loader or ranking errors leave them unchanged. |
+| `withdraw()` | Clear the active snapshot for new handshakes. Does not revoke existing sessions, delete a key or prevent a subsequent successful refresh. |
 
 ## Choosing and publishing a renewal
 
-1. Run [selection](#selecting-credentials) on a fresh source snapshot. The
-   OpenSF adapter decides whether to try secondary matches after primary
-   acquisition fails or compare both sets together.
-2. Detect changes to the chain or key binding even if the leaf has not
-   changed. Serialize refreshes so a stale scan cannot replace a newer snapshot.
-3. Publish the replacement atomically for new connections. Existing connections
-   retain their snapshot. Failed refreshes do not discard a still-usable
-   credential. Never hand out an expired or explicitly withdrawn credential
-   for a new connection.
+1. On creation and each refresh, validate and rank the full source snapshot
+   using the [same rules as stateless selection](#selecting-credentials).
+   Try candidates in order, continuing past context or native acquisition
+   failures. **Stop at the first successfully prepared binding.** Lower-ranked
+   identities get no context, native credential or diagnostic. For example,
+   if the newest renewal lacks a key and the next works, only the renewal's
+   error is reported. Use `certificate_selector::select` to prepare every
+   usable binding and collect all candidate failures instead. The OpenSF
+   adapter decides when to include secondary matches.
+2. Compare the preferred prepared identity, not the input order or a native
+   pointer. Compare the leaf DER, source path, ordered issuers and explicit
+   trust (absent and empty differ). Schannel also compares the named key's
+   scope and container. OpenSSL compares key export policy and the ordered
+   SHA-256 fingerprints of system trust certificates loaded into the binding.
+   Reimporting the same matching key with the same policy does not cause churn.
+3. Recheck validity after preparation. If the choice has expired, fail the
+   refresh rather than trying a certificate that expires no later.
+   Publish a changed snapshot atomically
+   for new connections. An unchanged refresh retains the same shared object.
+   Refreshes and withdrawal are serialized. A reader takes a shared reference
+   under a short lock without waiting for store reads or credential preparation.
+4. Failed refreshes preserve the last snapshot. No current matches returns
+   `store_errc::not_found`; if every acquisition fails, return the first
+   ranked failure. Empty input is not an explicit withdrawal. `current()`
+   checks the validity window on every call, but does not rescan the source
+   or recheck external key permissions. Retain the snapshot through native
+   connection teardown. [Peer verification](native-interop.md) is still required.
 
-## Monitoring
+## Planned monitoring
 
-Explicit refresh works without a background thread. Optional monitoring treats
+Explicit refresh starts no background thread. Future monitoring can treat
 directory events, store notifications and timers as reasons to rescan, not as
 proof that a complete replacement is available. Coalesce bursts, handle
 atomic file replacement and retry incomplete updates with bounded backoff.
@@ -146,7 +167,7 @@ The application owns file layout, refresh scheduling policy and decisions
 about active connections. OpenSF's copy operations, health reports and
 `UseSecondaryIfNewer` configuration remain in its adapter.
 
-**Acceptance:** Use a fake clock and replaceable source. Test a certificate
-arriving before its key, mismatched keys, overlapping renewals, an expired
-last credential and concurrent readers. Confirm that an existing connection
-retains its snapshot while a new handshake sees the replacement.
+The [OpenSSL tests](../../tests/TlsOpenSSL.Test.cpp) use a replaceable
+source and a fake clock to exercise incomplete renewals, expiry, concurrent
+readers and live connections. [Schannel tests](../../tests/TlsSchannel.Test.cpp)
+exercise failed acquisition and changed peer trust on the same identity.

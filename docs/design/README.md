@@ -4,7 +4,7 @@
 the implemented core, digest, signing, public certificate, memory, directory and Windows
 store APIs, single-identity PFX, CMS encryption and signatures, chain validation
 and offline TLS certificate contexts. OpenSSL and Schannel bindings are
-optional. Rotation is planned.
+optional. Explicit credential rotation is supported; automatic monitoring is planned.
 
 SSC gives applications a portable way to work with certificates and the keys
 behind them. A service should be able to load a PFX, find a renewal, validate

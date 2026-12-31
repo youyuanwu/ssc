@@ -10,6 +10,7 @@ using namespace ssc;
 using namespace ssc::x509;
 using tls::openssl::binding;
 using tls::role;
+using credentials = tls::certificate_provider<binding>;
 
 static_assert(!std::is_copy_constructible_v<binding> && std::is_nothrow_move_constructible_v<binding>);
 
@@ -60,7 +61,8 @@ struct authority {
 };
 
 static certificate issue(const provider_context& ctx, role usage, const authority* issuer = nullptr,
-    const char* purpose = nullptr, key_usage_flags flags = key_usage_flags::digital_signature)
+    const char* purpose = nullptr, key_usage_flags flags = key_usage_flags::digital_signature,
+    std::chrono::hours lifetime = std::chrono::hours(1))
 {
     using namespace std::chrono;
     auto server = usage == role::server;
@@ -75,7 +77,7 @@ static certificate issue(const provider_context& ctx, role usage, const authorit
     san.dns_names.emplace_back("service.test");
     request.add_extension(san, false).value();
     auto now = floor<seconds>(system_clock::now());
-    auto identity = request.create_self_signed(now - hours(1), now + hours(1)).value();
+    auto identity = request.create_self_signed(now - hours(1), now + lifetime).value();
     if (!issuer) return identity;
 
     // Reissue only the public certificate. The SSC key never leaves its provider.
@@ -194,6 +196,213 @@ int main()
         identities.add_range(std::vector<certificate>(certificate_collection_limits{}.max_certificates, identities.at(0))).value();
         auto oversized = tls::certificate_selector::select<binding>(identities, policy);
         expect(!oversized && oversized.error().code == errc::limit_exceeded);
+    };
+
+    "provider_stops_at_the_first_usable_identity_while_selection_is_exhaustive"_test = [&] {
+        using namespace std::chrono;
+        auto preferred = issue(ctx, role::client, nullptr, nullptr, key_usage_flags::digital_signature, hours(2));
+        auto newer = issue(ctx, role::server, nullptr, nullptr, key_usage_flags::digital_signature, hours(3));
+        auto older = issue(ctx, role::client);
+        auto missing = certificate_loader::load(ctx, older.raw_data()).value();
+        tls::certificate_inputs inputs{certificate_collection(ctx), {},
+            tls::certificate_trust::create_for_x509_collection(certificate_collection(ctx))};
+        inputs.identities.add_range(std::array{missing, preferred, newer, older}).value();
+        tls::selection_policy policy{role::client, {}, {}, inputs.trust};
+        auto all = tls::certificate_selector::select<binding>(inputs.identities, policy).value();
+        expect(all.candidates.size() == 2u && all.candidates[0].index == 1u && all.candidates[1].index == 3u);
+        expect(all.errors.size() == 2u && all.errors[0].index == 2u && all.errors[1].index == 0u);
+
+        auto provider = credentials::create([&] { return inputs; }, role::client).value();
+        auto active = provider.current().value();
+        expect(std::ranges::equal(active->identity.raw_data(), preferred.raw_data()));
+        auto errors = provider.selection_errors().value();
+        expect(errors.size() == 1u && errors.front().index == 2u && errors.front().reason.code == crypto::key_errc::incompatible_key);
+
+        inputs.identities.clear();
+        inputs.identities.add_range(std::array{missing, newer}).value();
+        auto failed = provider.refresh();
+        expect(!failed && failed.error().code == crypto::key_errc::incompatible_key);
+        errors = provider.selection_errors().value();
+        expect(errors.size() == 2u && errors[0].index == 1u && errors[1].index == 0u);
+        expect(provider.current().value() == active);
+    };
+
+    "refresh_keeps_live_connections_and_publishes_a_usable_renewal"_test = [&] {
+        using namespace std::chrono;
+        auto now = floor<seconds>(system_clock::now());
+        authority root("SSC Renewal Root");
+        auto first = issue(ctx, role::server, &root);
+        auto renewal = issue(ctx, role::server, &root, nullptr, key_usage_flags::digital_signature, hours(2));
+        auto pending = certificate_loader::load(ctx, renewal.raw_data()).value();
+        auto store = certificate_store::open_memory(ctx).value();
+        bool unavailable = false;
+        auto load = [&]() -> result<tls::certificate_inputs> {
+            if (unavailable) return std::unexpected(error{errc::io_error, "test source"});
+            return tls::certificate_inputs{store.certificates().value(), {},
+                tls::certificate_trust::create_for_x509_collection(certificate_collection(ctx))};
+        };
+        auto clock = [&] { return now; };
+        auto empty = credentials::create(load, role::server, clock);
+        expect(!empty && empty.error().code == store_errc::not_found);
+        store.add(first).value();
+        auto provider = credentials::create(load, role::server, clock).value();
+        auto original = provider.current().value();
+        certificate_collection roots(ctx);
+        (void)roots.add(certificate_loader::load(ctx, encode(root.cert.get())).value()).value();
+        auto client = binding::prepare(tls::certificate_context::create(issue(ctx, role::client), {}, true,
+            tls::certificate_trust::create_for_x509_collection(roots)).value(), role::client).value();
+        connection live(client, original->credentials, "service.test", false);
+        const bool connected = live.handshake();
+        expect(connected) << "initial handshake" << SSL_get_verify_result(live.client.get()) << fatal;
+        expect(std::ranges::equal(encode(SSL_get0_peer_certificate(live.client.get())), first.raw_data()));
+
+        store.add(pending).value();
+        expect(provider.refresh().value() == tls::refresh_status::unchanged);
+        auto errors = provider.selection_errors().value();
+        expect(errors.size() == 1u && errors.front().index == 1u && errors.front().reason.code == crypto::key_errc::key_not_found);
+        store.remove(first).value();
+        auto missing_key = provider.refresh();
+        expect(!missing_key && missing_key.error().code == crypto::key_errc::key_not_found);
+        store.remove(pending).value();
+        auto missing = provider.refresh();
+        expect(!missing && missing.error().code == store_errc::not_found);
+        unavailable = true;
+        auto io = provider.refresh();
+        expect(!io && io.error().code == errc::io_error);
+        expect(provider.current().value() == original);
+        now = first.not_after().value();
+        expect(!provider.current());
+
+        unavailable = false;
+        now -= minutes(1);
+        store.add(first).value();
+        store.add(renewal).value();
+        expect(provider.refresh().value() == tls::refresh_status::replaced);
+        auto fresh = provider.current().value();
+        expect(fresh != original && provider.selection_errors().value().empty());
+        connection next(client, fresh->credentials, "service.test", false);
+        const bool renewed = next.handshake();
+        expect(renewed) << "renewed handshake" << SSL_get_verify_result(next.client.get()) << fatal;
+        expect(std::ranges::equal(encode(SSL_get0_peer_certificate(next.client.get())), renewal.raw_data()));
+        provider.withdraw().value();
+        expect(!provider.current());
+        char byte = 0;
+        expect(SSL_write(live.client.get(), "a", 1) == 1 && SSL_read(live.server.get(), &byte, 1) == 1 && byte == 'a');
+        expect(SSL_write(next.client.get(), "b", 1) == 1 && SSL_read(next.server.get(), &byte, 1) == 1 && byte == 'b');
+        expect(provider.refresh().value() == tls::refresh_status::replaced);
+    };
+
+    "refresh_detects_selected_chain_and_peer_trust_changes_without_a_new_leaf"_test = [&] {
+        authority root("SSC Refresh Root");
+        authority issuer("SSC Refresh Issuer", &root);
+        auto anchor = certificate_loader::load(ctx, encode(root.cert.get())).value();
+        auto intermediate = certificate_loader::load(ctx, encode(issuer.cert.get())).value();
+        certificate_collection roots(ctx);
+        (void)roots.add(anchor).value();
+        tls::certificate_inputs inputs{certificate_collection(ctx), certificate_collection(ctx),
+            tls::certificate_trust::create_for_x509_collection(roots)};
+        (void)inputs.identities.add(issue(ctx, role::server, &issuer)).value();
+        auto provider = credentials::create([&] { return inputs; }, role::server).value();
+        auto first = provider.current().value();
+        auto client = binding::prepare(tls::certificate_context::create(issue(ctx, role::client, &root), {}, true,
+            inputs.trust).value(), role::client).value();
+        connection partial(client, first->credentials, "service.test", false);
+        expect(!partial.handshake());
+        (void)inputs.additional_certificates.add(intermediate).value();
+        expect(provider.refresh().value() == tls::refresh_status::replaced);
+        auto complete = provider.current().value();
+        connection trusted(client, complete->credentials, "service.test", true);
+        expect(trusted.handshake());
+        expect(provider.refresh().value() == tls::refresh_status::unchanged);
+        expect(complete == provider.current().value());
+        inputs.trust = tls::certificate_trust::create_for_x509_collection(certificate_collection(ctx));
+        (void)inputs.additional_certificates.add(anchor).value();
+        expect(provider.refresh().value() == tls::refresh_status::replaced);
+        auto changed = provider.current().value();
+        connection rejected(client, changed->credentials, "service.test", true);
+        expect(!rejected.handshake() && SSL_get_verify_result(rejected.server.get()) != X509_V_OK);
+    };
+
+    "expiry_during_preparation_preserves_the_snapshot_but_updates_selection_errors"_test = [&] {
+        auto old = issue(ctx, role::client, nullptr, nullptr, key_usage_flags::digital_signature, std::chrono::hours(2));
+        auto short_lived = issue(ctx, role::client);
+        auto pending = certificate_loader::load(ctx, old.raw_data()).value();
+        auto now = short_lived.not_before().value() + std::chrono::minutes(30);
+        tls::certificate_inputs inputs{certificate_collection(ctx), {},
+            tls::certificate_trust::create_for_x509_collection(certificate_collection(ctx))};
+        inputs.identities.add_range(std::array{pending, old}).value();
+        bool advance = false;
+        auto provider = credentials::create([&] { return inputs; }, role::client, [&] {
+            auto at = now;
+            if (advance) now = short_lived.not_after().value();
+            return at;
+        }).value();
+        auto previous = provider.current().value();
+        auto errors = provider.selection_errors().value();
+        expect(errors.size() == 1u && errors.front().index == 0u);
+        inputs.identities.clear();
+        inputs.identities.add_range(std::array{short_lived, pending}).value();
+        advance = true;
+        auto refresh = provider.refresh();
+        expect(!refresh && refresh.error().code == store_errc::not_found);
+        expect(provider.current().value() == previous);
+        errors = provider.selection_errors().value();
+        expect(errors.size() == 1u && errors.front().index == 1u && errors.front().reason.code == crypto::key_errc::key_not_found);
+    };
+
+    "reimporting_the_same_key_is_unchanged_unless_its_export_policy_changes"_test = [&] {
+        using namespace std::chrono;
+        using namespace ssc::crypto;
+        auto key = private_key::generate_ec(ctx, ec_curve::nist_p256, key_export_policy::exportable).value();
+        auto encoded = key.export_unencrypted_pkcs8().value();
+        auto request = certificate_request::create("CN=service.test", key, signature_scheme::ecdsa_p256_sha256).value();
+        auto now = floor<seconds>(system_clock::now());
+        auto cert = request.create_self_signed(now - hours(1), now + hours(1)).value();
+        auto policy = key_export_policy::exportable;
+        auto provider = credentials::create([&] {
+            auto reloaded = private_key::import_unencrypted_der(ctx, private_key_format::pkcs8, encoded.bytes(), policy).value();
+            auto leaf = certificate_loader::load(ctx, cert.raw_data()).value();
+            tls::certificate_inputs inputs{certificate_collection(ctx), {},
+                tls::certificate_trust::create_for_x509_collection(certificate_collection(ctx))};
+            (void)inputs.identities.add(leaf.copy_with_private_key(reloaded).value()).value();
+            return inputs;
+        }, role::server).value();
+        auto first = provider.current().value();
+        expect(provider.refresh().value() == tls::refresh_status::unchanged);
+        expect(provider.current().value() == first);
+        policy = key_export_policy::non_exportable;
+        expect(provider.refresh().value() == tls::refresh_status::replaced);
+        auto current = provider.current().value();
+        auto denied = current->identity.get_private_key().value().export_unencrypted_pkcs8();
+        expect(!denied && denied.error().code == key_errc::key_not_exportable);
+    };
+
+    "readers_can_use_the_previous_generation_during_a_blocked_refresh"_test = [&] {
+        using namespace std::chrono;
+        auto initial = issue(ctx, role::client);
+        auto renewal = issue(ctx, role::client);
+        std::promise<void> entered, resume;
+        bool pause = false;
+        auto provider = credentials::create([&] {
+            tls::certificate_inputs inputs{certificate_collection(ctx), {},
+                tls::certificate_trust::create_for_x509_collection(certificate_collection(ctx))};
+            if (pause) {
+                entered.set_value();
+                resume.get_future().wait();
+            }
+            (void)inputs.identities.add(pause ? renewal : initial).value();
+            return inputs;
+        }, role::client).value();
+        auto before = provider.current().value();
+        pause = true;
+        auto writer = std::async(std::launch::async, [&] { return provider.refresh(); });
+        entered.get_future().wait();
+        auto reader = std::async(std::launch::async, [&] { return provider.current(); });
+        auto status = reader.wait_for(seconds(5));
+        resume.set_value();
+        expect(status == std::future_status::ready && reader.get().value() == before);
+        expect(writer.get().value() == tls::refresh_status::replaced);
+        expect(std::ranges::equal(provider.current().value()->identity.raw_data(), renewal.raw_data()));
     };
 
     "bindings_present_the_selected_chain_and_verify_peers_over_memory_bios"_test = [&] {

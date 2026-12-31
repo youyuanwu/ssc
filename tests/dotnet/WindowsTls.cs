@@ -8,11 +8,28 @@ static partial class Checks
     {
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 20348))
             throw new PlatformNotSupportedException("Schannel TLS 1.3 requires Windows 11 or Server 2022 or newer");
-        Probe.Run(executable, "windows-tls", [], CheckWindowsTls);
+        RunWindowsTls(executable);
     }
 
     [SupportedOSPlatform("windows")]
-    static void CheckWindowsTls(Probe probe)
+    static void RunWindowsTls(string executable)
+    {
+        var directory = Directory.CreateTempSubdirectory("ssc-tls-");
+        string bundle = Path.Combine(directory.FullName, "roots.pem");
+        try
+        {
+            File.WriteAllText(bundle, "");
+            Probe.Run(executable, "windows-tls", [], probe => CheckWindowsTls(probe, bundle), bundle, "");
+        }
+        finally
+        {
+            File.Delete(bundle);
+            directory.Delete();
+        }
+    }
+
+    [SupportedOSPlatform("windows")]
+    static void CheckWindowsTls(Probe probe, string bundle)
     {
         bool client = probe.Provider == "cng";
         string name = $"SSC-Test-{Guid.NewGuid():N}";
@@ -65,6 +82,13 @@ static partial class Checks
                 if (!probe.ReadBytes("ranked").AsSpan().SequenceEqual(candidate.RawData))
                     throw new InvalidDataException("Unexpected TLS renewal order");
             var identity = ranked[0];
+            if (!client)
+            {
+                if (probe.Read("system-trust") != "untrusted") throw new InvalidDataException("Expected empty trust");
+                File.WriteAllText(bundle, identity.ExportCertificatePem());
+                probe.Send("refresh", "ready");
+                if (probe.Read("system-trust") != "trusted") throw new InvalidDataException("Trust refresh failed");
+            }
 
             foreach (var protocol in new[] { SslProtocols.Tls12, SslProtocols.Tls13 })
             {

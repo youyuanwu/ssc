@@ -69,10 +69,13 @@ int main()
 #ifdef USE_TLS_OPENSSL
     ssc::x509::certificate_collection identities(*ctx);
     if (!identities.add(*identity)) return 14;
-    auto selection = ssc::tls::certificate_selector::select<ssc::tls::openssl::binding>(identities,
-        {ssc::tls::role::client, std::chrono::sys_seconds{}});
-    if (!selection || selection->candidates.size() != 1 || !selection->errors.empty()) return 14;
-    auto connection = SSL_new(selection->candidates.front().credentials.native_handle());
+    auto provider = ssc::tls::certificate_provider<ssc::tls::openssl::binding>::create(
+        [&] { return ssc::tls::certificate_inputs{identities}; }, ssc::tls::role::client,
+        [] { return std::chrono::sys_seconds{}; });
+    if (!provider || provider->refresh() != ssc::tls::refresh_status::unchanged) return 14;
+    auto snapshot = provider->current();
+    if (!snapshot) return 14;
+    auto connection = SSL_new((*snapshot)->credentials.native_handle());
     if (!connection) return 15;
     SSL_free(connection);
 #endif

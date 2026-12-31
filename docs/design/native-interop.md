@@ -29,11 +29,9 @@ OpenSSL key. SSC's key export policy controls SSC APIs, not external SDK calls.
 
 `native_handle()` borrows from the binding. The caller must not free or
 reconfigure it. Retain the binding for every connection using that generation.
-For rotation, prepare a fresh binding before replacing the active one. Publish
-the snapshot and binding together; destroy failed candidates without changing
-the old generation. `on_change` observes success, not an opportunity to veto
-publication. A native consumer registers preparation as part of refresh, not
-as an `on_change` callback.
+For [explicit rotation](tls.md#explicit-refresh), keep the result of
+`current()` for each connection. The provider prepares a replacement before
+publication; failed candidates do not change the active generation.
 
 ### OpenSSL (Linux and Windows)
 

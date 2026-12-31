@@ -317,5 +317,26 @@ int main(int argc, char** argv)
         auto replacement = binding::prepare(context, role::server);
         expect(!replacement && replacement.error().code == crypto::key_errc::incompatible_key);
         expect(mutual.transfer_byte()) << "after failed replacement";
+
+        tls::certificate_inputs inputs{certificate_collection(ctx), {}, trust(ctx, root)};
+        (void)inputs.identities.add(client_cert).value();
+        auto provider = tls::certificate_provider<binding>::create([&] { return inputs; }, role::client).value();
+        auto initial = provider.current().value();
+        connection existing(initial->credentials, inbound, true);
+        expect(initial->credentials.verify_peer(existing.client.handle, "service.test").value());
+        expect(provider.refresh().value() == tls::refresh_status::unchanged);
+        inputs.identities.clear();
+        (void)inputs.identities.add(make_cert(private_key::generate_ec(ctx, crypto::ec_curve::nist_p256).value(),
+            "CN=Ephemeral", enhanced_key_usage::client_auth)).value();
+        auto failed = provider.refresh();
+        expect(!failed && failed.error().code == errc::not_supported && provider.current().value() == initial);
+        inputs.identities.clear();
+        (void)inputs.identities.add(client_cert).value();
+        inputs.trust = empty;
+        expect(provider.refresh().value() == tls::refresh_status::replaced);
+        auto next = provider.current().value();
+        connection updated(next->credentials, inbound, true);
+        expect(!next->credentials.verify_peer(updated.client.handle, "service.test").value());
+        expect(existing.transfer_byte());
     };
 }

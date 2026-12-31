@@ -2,6 +2,7 @@ import std;
 import ssc.tls.openssl;
 import ssc.native.openssl;
 import ssc.crypto.openssl;
+import ssc.crypto.keys;
 import ssc.x509.backend;
 
 using namespace ssc::native::openssl;
@@ -11,6 +12,13 @@ namespace ssc::tls::openssl {
 void binding::release::operator()(SSL_CTX* ctx) const noexcept
 {
     SSL_CTX_free(ctx);
+}
+
+bool binding::same_credential(const binding& other) const
+{
+    // A reloaded PEM has a fresh EVP_PKEY, but its public key was matched to the same leaf.
+    return key_policy_ == other.key_policy_ && system_trust_ == other.system_trust_ &&
+        context_.same_material(other.context_);
 }
 
 static std::unexpected<error> failure(std::string_view operation)
@@ -86,13 +94,13 @@ static void free_issuers(X509_stack* issuers) noexcept
 }
 
 static result<void> configure_verification(SSL_CTX* ctx, role usage,
-    const std::optional<x509::certificate_collection>& trust)
+    const std::optional<x509::certificate_collection>& trust, bytes& system_trust)
 {
     auto store = SSL_CTX_get_cert_store(ctx);
     if (!store) return failure("SSL_CTX_get_cert_store");
     std::unique_ptr<X509_stack, decltype(&free_issuers)> issuers(sk_X509_new_null(), free_issuers);
     if (!issuers) return failure("sk_X509_new_null");
-    auto loaded = x509::detail::openssl_load_peer_trust(store, issuers.get(), trust);
+    auto loaded = x509::detail::openssl_load_peer_trust(store, issuers.get(), trust, system_trust);
     if (!loaded) return loaded;
 
     // Check the actual TLS role on every element after native path validation
@@ -113,7 +121,7 @@ static result<void> configure_verification(SSL_CTX* ctx, role usage,
     return {};
 }
 
-static result<void> install(SSL_CTX* ctx, const certificate_context& context, role usage)
+static result<crypto::key_export_policy> install(SSL_CTX* ctx, const certificate_context& context, role usage)
 {
     auto leaf = x509::detail::openssl_handle(context.target_certificate());
     const int purpose = usage == role::client ? X509_PURPOSE_SSL_CLIENT : X509_PURPOSE_SSL_SERVER;
@@ -138,7 +146,7 @@ static result<void> install(SSL_CTX* ctx, const certificate_context& context, ro
     if (!(modes & SSL_MODE_NO_AUTO_CHAIN)) return failure("SSL_CTX_set_mode");
     if (SSL_CTX_use_cert_and_key(ctx, leaf, native, chain.get(), 0) != 1) return failure("SSL_CTX_use_cert_and_key");
     if (SSL_CTX_check_private_key(ctx) != 1) return failure("SSL_CTX_check_private_key");
-    return {};
+    return crypto::detail::private_key_impl::retain(*key)->policy;
 }
 
 result<binding> binding::prepare(const certificate_context& context, role usage)
@@ -153,10 +161,12 @@ result<binding> binding::prepare(const certificate_context& context, role usage)
     auto prepared = [&]() -> result<binding> {
         owner ctx(SSL_CTX_new(usage == role::client ? TLS_client_method() : TLS_server_method()));
         if (!ctx) return failure("SSL_CTX_new");
-        if (auto status = install(ctx.get(), context, usage); !status) return std::unexpected(status.error());
-        auto status = configure_verification(ctx.get(), usage, context.trust_);
+        auto policy = install(ctx.get(), context, usage);
+        if (!policy) return std::unexpected(policy.error());
+        binding prepared(context, std::move(ctx), *policy);
+        auto status = configure_verification(prepared.handle_.get(), usage, context.trust_, prepared.system_trust_);
         if (!status) return std::unexpected(status.error());
-        return binding(context, std::move(ctx));
+        return prepared;
     }();
     if (marked) ERR_pop_to_mark();
     else ERR_clear_error();

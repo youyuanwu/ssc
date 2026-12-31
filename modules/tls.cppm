@@ -12,4 +12,8 @@ export namespace ssc::tls {
     using ::ssc::tls::selection_error;
     using ::ssc::tls::selection_result;
     using ::ssc::tls::certificate_selector;
+    using ::ssc::tls::certificate_inputs;
+    using ::ssc::tls::refresh_status;
+    using ::ssc::tls::credential_snapshot;
+    using ::ssc::tls::certificate_provider;
 }

@@ -111,7 +111,7 @@ static result<bool> add_root(X509_STORE* roots, X509* cert)
 }
 
 result<void> openssl_load_peer_trust(X509_STORE* roots, X509_stack* issuers,
-    const std::optional<certificate_collection>& trust)
+    const std::optional<certificate_collection>& trust, bytes& system_trust)
 {
     auto add = [&](X509* cert) -> result<void> {
         auto added = add_root(roots, cert);
@@ -135,8 +135,17 @@ result<void> openssl_load_peer_trust(X509_STORE* roots, X509_stack* issuers,
     } else {
         auto system = openssl::system_certificates();
         if (!system) return std::unexpected(system.error());
+        // The SSL_CTX captures system trust at preparation time, including non-root issuers.
+        system_trust.reserve(system->size() * 32);
         for (const auto& cert : *system) {
             if (auto status = add(cert.get()); !status) return status;
+            std::array<unsigned char, EVP_MAX_MD_SIZE> digest;
+            unsigned size = 0;
+            if (X509_digest(cert.get(), EVP_sha256(), digest.data(), &size) != 1 || size != 32) {
+                return openssl::failure("X509_digest(system trust)", errc::provider_failure);
+            }
+            auto id = std::as_bytes(std::span(digest).first(size));
+            system_trust.insert(system_trust.end(), id.begin(), id.end());
         }
     }
     return {};

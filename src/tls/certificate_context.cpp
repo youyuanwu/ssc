@@ -3,6 +3,17 @@ import ssc.tls;
 
 namespace ssc::tls {
 
+bool certificate_context::same_material(const certificate_context& other) const
+{
+    auto same = [](const x509::certificate& a, const x509::certificate& b) {
+        return std::ranges::equal(a.raw_data(), b.raw_data());
+    };
+    return same(target_, other.target_) && target_.source_path() == other.target_.source_path() &&
+        std::ranges::equal(intermediates_, other.intermediates_, same) &&
+        trust_.has_value() == other.trust_.has_value() &&
+        (!trust_ || std::ranges::equal(*trust_, *other.trust_, same));
+}
+
 certificate_trust certificate_trust::create_for_x509_collection(x509::certificate_collection certificates)
 {
     return certificate_trust(std::move(certificates));

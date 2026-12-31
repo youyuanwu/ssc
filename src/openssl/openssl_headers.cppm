@@ -71,7 +71,7 @@ using ::X509_get_serialNumber, ::X509_get_subject_name, ::X509_get_version, ::X5
 using ::X509_set_issuer_name, ::X509_set_pubkey, ::X509_set_subject_name, ::X509_set_version, ::X509_sign_ctx;
 using ::X509_STORE, ::X509_STORE_new, ::X509_STORE_free, ::X509_STORE_add_cert, ::X509_verify_cert;
 using ::X509_get_default_cert_file, ::X509_get_default_cert_dir, ::X509_get_default_cert_file_env, ::X509_get_default_cert_dir_env;
-using ::PEM_read_bio_X509, ::X509_cmp;
+using ::PEM_read_bio_X509, ::X509_cmp, ::X509_digest;
 using ::X509_STORE_CTX, ::X509_STORE_CTX_new, ::X509_STORE_CTX_free, ::X509_STORE_CTX_init, ::X509_STORE_CTX_set_time;
 using ::X509_STORE_CTX_get_error, ::X509_STORE_CTX_get_error_depth, ::X509_STORE_CTX_get0_chain;
 using ::X509_ALGOR, ::X509_ALGOR_free, ::X509_ALGOR_get0, ::X509_PUBKEY_get0_param, ::X509_SIG, ::X509_SIG_free;

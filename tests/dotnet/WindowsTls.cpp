@@ -145,6 +145,30 @@ tls::certificate_trust peer_trust(const provider_context& ctx, const certificate
     return tls::certificate_trust::create_for_x509_collection(std::move(roots));
 }
 
+void check_system_refresh(const provider_context& ctx, const crypto::private_key& key,
+    const tls::schannel::binding& server, byte_view server_der)
+{
+    using namespace std::chrono;
+    auto request = certificate_request::create("CN=SSC Client", key, crypto::signature_scheme::ecdsa_p256_sha256).value();
+    auto now = floor<seconds>(system_clock::now());
+    tls::certificate_inputs inputs{certificate_collection(ctx)};
+    (void)inputs.identities.add(request.create_self_signed(now - hours(1), now + hours(1)).value()).value();
+    auto provider = tls::certificate_provider<tls::openssl::binding>::create([&] { return inputs; }, tls::role::client).value();
+    auto connect = [&](const auto& snapshot) {
+        openssl_endpoint client(snapshot->credentials, true, false, TLS1_2_VERSION, "service.test", server_der);
+        return negotiate(client, server, false, false, "service.test");
+    };
+    auto previous = provider.current().value();
+    if (connect(previous) != "openssl-trust") throw std::runtime_error("Expected empty system bundle");
+    std::cout << "system-trust=untrusted" << std::endl;
+    if (read_text("refresh") != "ready" || provider.refresh().value() != tls::refresh_status::replaced ||
+        connect(provider.current().value()) != "accepted" || connect(previous) != "openssl-trust" ||
+        provider.refresh().value() != tls::refresh_status::unchanged) {
+        throw std::runtime_error("OpenSSL system trust rotation");
+    }
+    std::cout << "system-trust=trusted" << std::endl;
+}
+
 }
 
 void check_windows_tls(const provider_context& client)
@@ -168,9 +192,21 @@ void check_windows_tls(const provider_context& client)
     if (selected.candidates.empty()) throw std::runtime_error("No usable TLS identities");
     std::cout << "count=" << selected.candidates.size() << std::endl;
     for (const auto& candidate : selected.candidates) send("ranked", candidate.identity.raw_data());
-    const auto& preferred = selected.candidates.front();
-    auto der = preferred.identity.raw_data();
+    tls::certificate_inputs inputs{certificate_collection(windows), {}, policy.trust};
+    (void)inputs.identities.add(identities.at(0)).value();
+    auto provider = tls::certificate_provider<tls::schannel::binding>::create([&] { return inputs; }, policy.usage).value();
+    inputs.identities = identities;
+    if (provider.refresh().value() != tls::refresh_status::replaced ||
+        provider.refresh().value() != tls::refresh_status::unchanged) {
+        throw std::runtime_error("Schannel renewal refresh");
+    }
+    auto preferred = provider.current().value();
+    auto der = preferred->identity.raw_data();
+    if (!std::ranges::equal(der, selected.candidates.front().identity.raw_data())) {
+        throw std::runtime_error("Schannel refresh did not publish the preferred renewal");
+    }
     auto anchor = certificate_loader::load(openssl, der).value();
+    if (!windows_client) check_system_refresh(openssl, key, preferred->credentials, der);
 
     for (;;) {
         auto protocol = read_text("protocol");
@@ -194,11 +230,11 @@ void check_windows_tls(const provider_context& client)
         if (windows_client && !mutual) {
             alternate = tls::schannel::binding::prepare_client(peer_trust(windows, root, trusted)).value();
         } else if (!trusted) {
-            auto untrusted = tls::certificate_context::create(preferred.identity, {}, true, peer_trust(windows, root, false));
+            auto untrusted = tls::certificate_context::create(preferred->identity, {}, true, peer_trust(windows, root, false));
             alternate = tls::schannel::binding::prepare(untrusted.value(), policy.usage).value();
         }
         openssl_endpoint native(binding, !windows_client, mutual, version, host.c_str(), der);
-        auto outcome = negotiate(native, alternate ? *alternate : preferred.credentials, windows_client, mutual, host.c_str());
+        auto outcome = negotiate(native, alternate ? *alternate : preferred->credentials, windows_client, mutual, host.c_str());
         std::cout << "native=" << outcome << std::endl;
         openssl_endpoint managed(binding, !windows_client, mutual, version, host.c_str(), der);
         exchange(managed);

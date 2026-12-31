@@ -22,6 +22,8 @@ public:
     [[nodiscard]] result<bool> verify_peer(_SecHandle& connection, std::string_view expected_host = {}) const;
 
 private:
+    friend class tls::certificate_provider<binding>;
+    bool same_credential(const binding& other) const;
     struct state;
     explicit binding(std::unique_ptr<state> value) noexcept;
     std::unique_ptr<state> state_;

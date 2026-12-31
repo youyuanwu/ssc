@@ -9,7 +9,7 @@ headers. Available components:
 | `ssc.crypto` | `<ssc/crypto.hpp>` | Provider selection, one-shot and incremental SHA-256/384/512, HMAC-SHA256/512, ephemeral RSA and EC keys, named Windows keys, encrypted and plain PKCS#8, signatures, public key inspection, SPKI export and fingerprints |
 | `ssc.x509` | `<ssc/x509.hpp>` | Self-signed certificates, public DER/PEM certificates, private key association, names, validity, serials, version, signature OID, SHA-2 fingerprints, legacy SHA-1 lookup, raw and typed extensions, PEM and PKCS#7 collections, single-identity PFX, memory, directory and Windows system stores, typed searches |
 | `ssc.cms` | `<ssc/cms.hpp>` | Multi-recipient RSA-OAEP SHA-256/AES-256-CBC EnvelopedData and single-signer attached or detached SignedData |
-| `ssc.tls` | `<ssc/tls.hpp>` | Offline certificate contexts and ranked identity selection with an explicit native adapter |
+| `ssc.tls` | `<ssc/tls.hpp>` | Offline certificate contexts, ranked selection and explicit credential refresh with a native adapter |
 | `ssc.tls.openssl` | `<ssc/tls/openssl.hpp>` | Optional client and server `SSL_CTX` bindings on Linux and Windows |
 | `ssc.tls.schannel` | `<ssc/tls/schannel.hpp>` | Optional Windows SSPI credentials and post-handshake peer verification |
 
@@ -177,6 +177,39 @@ for the latest-expiring usable certificate. Keep it alive for its connections.
 For Windows CNG, import `ssc.tls.schannel` and select `ssc::tls::schannel::binding`.
 This [stateless selection](docs/design/tls.md#selecting-credentials) does not
 watch stores or replace active connections.
+
+## Refresh TLS credentials
+
+Supply a loader that returns a fresh set of matching identities on every
+call. For example, with an open Windows certificate store:
+
+```cpp
+#include <expected>
+#include <utility>
+import ssc.tls.schannel;
+
+using provider = ssc::tls::certificate_provider<ssc::tls::schannel::binding>;
+auto load = [&store]() -> ssc::result<ssc::tls::certificate_inputs> {
+    auto all = store.certificates();
+    if (!all) return std::unexpected(all.error());
+    auto matches = all->find(ssc::x509::by_dns_san{"service.example.com"});
+    if (!matches) return std::unexpected(matches.error());
+    return ssc::tls::certificate_inputs{std::move(*matches)};
+};
+auto server = provider::create(load, ssc::tls::role::server).value();
+auto active = server.current().value(); // Retain for this connection.
+auto handle = active->credentials.native_handle();
+```
+
+Creation and refresh rank all matches but stop at the first successful
+native acquisition. `server.selection_errors()` reports only the failures
+encountered along the way. Use the stateless selector for exhaustive results.
+
+Keep the captured store alive. Call `server.refresh()` after installing
+a renewal and check its result. New connections take a fresh `current()`;
+existing ones keep their own snapshot. A failed or empty scan does not
+withdraw an unexpired credential. Use `withdraw()` to stop new use explicitly.
+See [refresh and failure semantics](docs/design/tls.md#explicit-refresh).
 
 ## Bind an identity to OpenSSL
 

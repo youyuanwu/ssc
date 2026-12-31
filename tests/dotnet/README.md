@@ -96,13 +96,17 @@ negotiated protocol, peer identity and encrypted application data.
 The RSA server and P-256 client switch providers. Windows uses overlapping
 self-signed renewals with a fresh named key. The runner independently ranks
 the .NET certificates by validity, descending expiry and SHA-256, including
-equal expiries, then compares every selected DER and uses the preferred
-identity for handshakes. This tests SSC policy, not implicit selection by
+equal expiries, then compares every selected DER. The probe starts with the
+older identity, refreshes to the preferred renewal and verifies that a repeat
+scan is unchanged. This tests SSC policy, not implicit selection by
 `SslStream`. The OpenSSL endpoint generates its own
 non-exportable key and sends its public key for .NET to issue a leaf under
 a disposable intermediate. No private key crosses the pipes. Only public
 certificates, key names, case settings and TLS records are exchanged. No
-network sockets or system certificate store writes are needed. As with
+network sockets or system certificate store writes are needed. The probe
+also checks a change to an isolated OpenSSL trust bundle: the refreshed
+client accepts the server while the previous snapshot still rejects it.
+As with
 the [key checks](#disposable-windows-keys), let cleanup finish.
 
 The matrix covers one-way and mutual authentication, Any EKU, wrong host
