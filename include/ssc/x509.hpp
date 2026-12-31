@@ -194,6 +194,7 @@ private:
     struct decoder {
         certificate_limits limits;
         const detail::backend* backend = nullptr;
+        bool for_hostname = false;
 
         template<class T>
         result<std::optional<typed_extension<T>>> get(result<std::optional<extension>> found) const
@@ -237,6 +238,8 @@ public:
     [[nodiscard]] result<distinguished_name> subject_name() const;
     [[nodiscard]] result<distinguished_name> issuer_name() const;
     [[nodiscard]] result<std::string> get_name_info(name_type type, bool for_issuer = false) const;
+    [[nodiscard]] result<bool> matches_hostname(std::string_view hostname,
+        bool allow_wildcards = true, bool allow_common_name = true) const;
     [[nodiscard]] result<std::string> serial_number() const;
     [[nodiscard]] result<bytes> serial_number_bytes() const;
     [[nodiscard]] result<bytes> normalized_serial_number() const;

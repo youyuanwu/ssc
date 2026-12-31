@@ -11,7 +11,8 @@ headers. Available components:
 | `ssc.cms` | `<ssc/cms.hpp>` | Multi-recipient RSA-OAEP SHA-256/AES-256-CBC EnvelopedData and single-signer attached or detached SignedData |
 
 [Offline chain validation](docs/design/validation.md) supports system trust,
-custom roots and application policies. Hostname checks and revocation are planned.
+custom roots and application policies. [Hostname matching](docs/design/identity.md#names)
+is a separate certificate operation. Revocation checking is planned.
 See [intentional differences from .NET and OpenSF](docs/design/api-parity.md#intentional-differences)
 for certificate identity, lookup, store mutation and signing semantics.
 
@@ -103,6 +104,24 @@ trusts nothing in custom mode. Supplying custom roots in system mode is an
 error. `application_policy` is empty by default. Use `client_auth` instead
 for client certificates, or supply numeric OIDs. All requested purposes
 must be allowed by the chain. This does not verify a hostname or revocation.
+
+## Match a hostname
+
+Use the expected DNS name or IP address from the caller, not a name read
+from the peer certificate. Require **both** a trusted path with the appropriate
+purpose and a positive name match.
+
+```cpp
+auto match = leaf.matches_hostname("api.example.org", true, false);
+if (!match) return std::unexpected(match.error());
+return path.trusted && *match;
+```
+
+Like .NET, `matches_hostname(hostname, allow_wildcards, allow_common_name)`
+defaults both switches to `true`. The example allows single-label DNS
+wildcards but requires a subject alternative name (SAN). Without that last
+`false`, a missing SAN of the requested type permits a literal common-name
+match, including for IP addresses. See [matching rules](docs/design/identity.md#names).
 
 ## Inspect a certificate's public key
 

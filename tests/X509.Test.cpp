@@ -215,6 +215,41 @@ int main()
         }
     };
 
+    "hostname_matching_uses_only_the_requested_san_type_before_literal_cn"_test = [] {
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = checked(provider_context::create(choice));
+            auto key = checked(crypto::private_key::generate_ec(ctx, crypto::ec_curve::nist_p256));
+            auto request = checked(certificate_request::create("CN=127.0.0.1", key,
+                crypto::signature_scheme::ecdsa_p256_sha256));
+            auto start = sys_days{year{2025}/January/1};
+            auto bare = checked(request.create_self_signed(start, start + 24h));
+            expect(checked(bare.matches_hostname("127.0.0.1")));
+            expect(!checked(bare.matches_hostname("127.0.0.1", true, false)));
+            expect(!checked(bare.matches_hostname("127.1")));
+            subject_alternative_name names;
+            names.dns_names = {"api.test", "*.svc.test", "192.0.2.1"};
+            names.ip_addresses = {bytes(16)};
+            names.ip_addresses.front().back() = std::byte{1};
+            request.add_extension(names, false).value();
+            auto cert = checked(request.create_self_signed(start, start + 24h));
+            expect(checked(cert.matches_hostname("API.TEST.")));
+            expect(checked(cert.matches_hostname("node.SVC.test")));
+            expect(!checked(cert.matches_hostname("node.svc.test", false)));
+            expect(!checked(cert.matches_hostname("a.b.svc.test")));
+            expect(!checked(cert.matches_hostname("svc.test")));
+            expect(!checked(cert.matches_hostname("192.0.2.1")));
+            expect(!checked(cert.matches_hostname("127.0.0.1")));
+            expect(checked(cert.matches_hostname("[0:0:0:0:0:0:0:1]")));
+            expect(!checked(cert.matches_hostname("::1%3")));
+            for (auto invalid : {""sv, "api.test\0.bad"sv, "::1\0.bad"sv, "*.svc.test"sv, "a..test"sv,
+                    "https://api.test"sv, "api.test:443"sv, "a:::b"sv, "b\xc3\xbc" "cher.test"sv}) {
+                auto match = cert.matches_hostname(invalid);
+                expect(!match && match.error().code == errc::invalid_argument);
+            }
+        }
+    };
+
     "chains_keep_extra_certificates_untrusted_and_return_public_certificates"_test = [] {
         for (auto choice : {provider::cng, provider::openssl}) {
             if (!provider_context::available(choice)) continue;
@@ -729,10 +764,16 @@ int main()
             expect(!repeated && repeated.error().code == certificate_errc::duplicate_extension);
             auto dns = duplicate.get_name_info(name_type::dns_name);
             expect(!dns && dns.error().code == certificate_errc::duplicate_extension);
+            auto repeated_match = duplicate.matches_hostname("example.test");
+            expect(!repeated_match && repeated_match.error().code == certificate_errc::duplicate_extension);
             auto malformed = certificate_loader::load(ctx, changed(der, "example.test"sv, 1, 0)).value();
             expect(malformed.find_extension(subject_alternative_name::oid).value().has_value());
             expect(!malformed.get_extension<subject_alternative_name>());
             expect(!malformed.get_name_info(name_type::dns_name));
+            expect(!checked(malformed.matches_hostname("example.test")));
+            auto invalid_ia5 = certificate_loader::load(ctx, changed(der, "example.test"sv, 1, 0xff)).value();
+            auto match = invalid_ia5.matches_hostname("example.test");
+            expect(!match && match.error().code == certificate_errc::invalid_extension);
         }
     };
 

@@ -1,3 +1,8 @@
+module;
+#ifdef TEST_OPENSSL
+#include <openssl/err.h>
+#endif
+
 export module ssc.tests.dotnet;
 import std;
 import ssc.cms;
@@ -8,6 +13,7 @@ using namespace ssc::x509;
 export void check_certificates(const provider_context&, std::span<char*> paths, bool exchanging);
 export void check_stores(const provider_context&);
 export void check_chains(const provider_context&);
+export void check_hostnames(const provider_context&);
 export void check_windows_keys(const provider_context&, std::string_view profile);
 #ifdef TEST_CNG
 export void check_windows_identities(const provider_context&, std::string_view profile);
@@ -23,6 +29,23 @@ certificate issue_leaf(const provider_context&, crypto::signature_scheme);
 certificate self_signed(const crypto::private_key&, crypto::signature_scheme);
 certificate persisted_certificate(const crypto::private_key&, crypto::signature_scheme);
 void check_persisted_cms(const provider_context&, const certificate& identity, byte_view message);
+
+template<class Operation>
+auto check_error_queue([[maybe_unused]] const provider_context& ctx, Operation operation)
+{
+#ifdef TEST_OPENSSL
+    if (ctx.selected_provider() == provider::openssl) {
+        ERR_raise(ERR_LIB_USER, 42);
+        auto expected = ERR_peek_last_error();
+        auto result = operation();
+        if (!expected || ERR_get_error() != expected || ERR_peek_error() != 0) {
+            throw std::runtime_error("Operation changed the caller's OpenSSL error queue");
+        }
+        return result;
+    }
+#endif
+    return operation();
+}
 
 export std::string read_text(std::string_view name)
 {

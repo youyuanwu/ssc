@@ -72,13 +72,9 @@ result<distinguished_name> detail::certificate_impl::make_name(byte_view encoded
         if (!set || set->tag != 0x31 || rdn.empty()) return der::invalid("X.500 RDN");
         der::reader entries(set->value);
         for (auto& attr : rdn) {
-            auto entry = entries.take();
-            if (!entry || entry->tag != 0x30) return der::invalid("X.500 attribute");
-            der::reader fields(entry->value);
-            auto oid = fields.take();
-            auto value = fields.take();
-            if (!oid || oid->tag != 0x06 || !value || !fields.empty()) return der::invalid("X.500 value");
-            attr.encoded_value.assign(value->encoded.begin(), value->encoded.end());
+            auto field = der::take_name_field(entries);
+            if (!field) return std::unexpected(field.error());
+            attr.encoded_value.assign(field->value.encoded.begin(), field->value.encoded.end());
         }
         if (!entries.empty()) return der::invalid("X.500 RDN");
     }

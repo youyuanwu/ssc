@@ -52,6 +52,9 @@ OpenSSL 3 builds) returns `not_supported`. At the exact `notAfter` second,
 OpenSSL 3 reports expiration while Crypt32 and OpenSSL 4 accept that second.
 SSC does not adjust the requested time. Both modes correspond to .NET `NoCheck` and
 `DisableCertificateDownloads = true`. Neither mode checks revocation or hostname.
+For a named server, also require a positive
+[`leaf.matches_hostname(expected_host)`](identity.md#names) result. Pass
+`true, false` after the host to allow wildcards but require SANs.
 
 In custom mode, Crypt32 uses an exclusive root store and runs the same
 offline base chain policy. Its exclusive engine cannot also

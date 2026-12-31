@@ -71,6 +71,7 @@ target_sources(ssc_x509 PRIVATE
     src/x509/der.cpp
     src/x509/distinguished_name.cpp
     src/x509/extensions.cpp
+    src/x509/hostname.cpp
     src/x509/pem_bundle.cpp
     src/x509/pkcs7.cpp
     src/x509/pkcs12.cpp
@@ -100,15 +101,15 @@ target_sources(ssc_core_internal PUBLIC FILE_SET CXX_MODULES
     BASE_DIRS src FILES src/core/random.cppm)
 if(WIN32)
     target_sources(ssc_core PRIVATE src/windows/windows_core.cpp)
-    target_sources(ssc_x509 PRIVATE src/windows/windows_identity_file.cpp)
+    target_sources(ssc_x509 PRIVATE src/windows/windows_identity_file.cpp src/windows/windows_hostname.cpp)
     target_sources(ssc_core_internal PUBLIC FILE_SET CXX_MODULES FILES
         src/windows/windows_headers.cppm src/windows/windows_sdk.cppm)
     target_link_libraries(ssc_crypto_internal PUBLIC ssc_core_internal)
     target_link_libraries(ssc_core PRIVATE bcrypt)
-    target_link_libraries(ssc_x509 PRIVATE advapi32)
+    target_link_libraries(ssc_x509 PRIVATE advapi32 ws2_32)
 else()
     target_sources(ssc_core PRIVATE src/linux/linux_core.cpp)
-    target_sources(ssc_x509 PRIVATE src/linux/linux_identity_file.cpp)
+    target_sources(ssc_x509 PRIVATE src/linux/linux_identity_file.cpp src/linux/linux_hostname.cpp)
 endif()
 target_sources(ssc_crypto_internal PUBLIC FILE_SET CXX_MODULES
     BASE_DIRS src FILES

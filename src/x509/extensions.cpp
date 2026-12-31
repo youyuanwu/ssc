@@ -79,7 +79,16 @@ result<void> extension_collection::decoder::decode(byte_view input, enhanced_key
 
 result<void> extension_collection::decoder::decode(byte_view input, subject_alternative_name& value) const
 {
-    return backend->alt_names(input, value);
+    auto status = backend->alt_names(input, value);
+    if (!status || for_hostname) return status;
+    if (value.dns_names.empty() && value.ip_addresses.empty() && value.uris.empty() &&
+        value.emails.empty() && value.other_names.empty()) return der::invalid("subject alternative name");
+    auto invalid = [](const auto& name) { return name.empty() || name.contains('\0'); };
+    if (std::ranges::any_of(value.dns_names, invalid) || std::ranges::any_of(value.uris, invalid) ||
+        std::ranges::any_of(value.emails, invalid)) {
+        return der::invalid("GeneralName text");
+    }
+    return {};
 }
 
 result<void> extension_collection::decoder::decode(byte_view input, subject_key_identifier& value) const

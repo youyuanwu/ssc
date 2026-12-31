@@ -5,6 +5,7 @@ module;
 #define WIN32_NO_STATUS
 #define CMSG_ENVELOPED_ENCODE_INFO_HAS_CMS_FIELDS
 #include <windows.h>
+#include <ws2tcpip.h>
 #include <sddl.h>
 #undef WIN32_NO_STATUS
 #include <bcrypt.h>
@@ -26,6 +27,7 @@ export namespace ssc::native::windows {
 using ::PUCHAR, ::ULONG, ::BCryptGenRandom;
 using ::DWORD, ::GetLastError, ::LocalFree, ::CloseHandle;
 using ::GetEnvironmentVariableW, ::SetLastError;
+using ::inet_pton;
 using ::SECURITY_ATTRIBUTES, ::ConvertStringSecurityDescriptorToSecurityDescriptorW;
 using ::CreateFileW, ::WriteFile, ::FlushFileBuffers, ::GetVolumeInformationByHandleW;
 using ::SetFileInformationByHandle, ::FILE_RENAME_INFO, ::FileRenameInfo, ::FILE_DISPOSITION_INFO, ::FileDispositionInfo;
@@ -82,6 +84,7 @@ using ::CryptMsgClose, ::CryptMsgGetParam, ::CryptMsgOpenToEncode, ::CryptMsgUpd
 namespace ssc::native::windows::values {
 
 inline constexpr auto bcrypt_use_system_preferred_rng = BCRYPT_USE_SYSTEM_PREFERRED_RNG;
+inline constexpr auto af_inet6 = AF_INET6;
 inline constexpr auto sddl_revision_1 = SDDL_REVISION_1;
 inline constexpr auto error_envvar_not_found = ERROR_ENVVAR_NOT_FOUND;
 inline constexpr auto generic_write = GENERIC_WRITE;

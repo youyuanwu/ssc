@@ -32,6 +32,16 @@ require explicit opt-in.
 
 ### Coverage
 
+The [hostname suite](../../tests/dotnet/Hostnames.cs) compares each provider
+to `X509Certificate2.MatchesHostname` for all four combinations of wildcard
+and CN fallback settings. It covers SAN precedence by type, ambiguous CNs,
+literal CN comparison, trailing dots, wildcard depth, IPv4 and IPv6 forms,
+empty and NUL-containing SAN entries, malformed SANs and invalid arguments.
+Raw CN fixtures exercise unsupported string types, invalid character sets
+and trailing versus interior NULs. The VisibleString case runs only on CNG:
+OpenSSL rejects that certificate at load time, as does .NET on Linux.
+The probe also checks that each match leaves the OpenSSL error queue intact.
+
 The [chain suite](../../tests/dotnet/Chains.cs) issues a disposable RSA
 hierarchy and compares `X509Chain.Build` against each SSC provider at fixed
 times. It checks verdicts, path DER, status and depth for a valid path,
@@ -275,6 +285,6 @@ deterministic fixture suite.
 
 For each [parity entry](api-parity.md), record the passing test and provider
 matrix before marking it supported. An intentional difference needs an
-explicit expected result, not a skipped assertion. For example, use .NET's
-`allowCommonName: false` for portable hostname comparisons, then separately
-test the legacy opt-in.
+explicit expected result, not a skipped assertion. For example, the native
+tests check SSC's requirement for ASCII hostnames separately from .NET's
+broader input grammar.

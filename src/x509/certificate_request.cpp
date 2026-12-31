@@ -1,6 +1,7 @@
 import std;
 import ssc.x509;
 import ssc.x509.backend;
+import ssc.x509.name_match;
 import ssc.crypto.keys;
 
 namespace ssc::x509 {
@@ -108,22 +109,6 @@ result<certificate_request> certificate_request::create(const distinguished_name
     return certificate_request(bytes(der.begin(), der.end()), std::move(*key), scheme);
 }
 
-static bool valid_dns(std::string_view name)
-{
-    if (name.empty() || name.size() > 253) return false;
-    if (name.starts_with("*.")) name.remove_prefix(2);
-    for (;;) {
-        auto dot = name.find('.');
-        auto label = name.substr(0, dot);
-        if (label.empty() || label.size() > 63 || label.front() == '-' || label.back() == '-' ||
-            label.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-") != label.npos) {
-            return false;
-        }
-        if (dot == name.npos) return true;
-        name.remove_prefix(dot + 1);
-    }
-}
-
 result<void> certificate_request::add_extension(request_extension value, bool critical)
 {
     if (!signer_) return std::unexpected(error{errc::invalid_state, "certificate_request::add_extension"});
@@ -158,7 +143,9 @@ result<void> certificate_request::add_extension(request_extension value, bool cr
             return std::unexpected(error{errc::limit_exceeded, "SAN count"});
         }
         if ((san->dns_names.empty() && san->ip_addresses.empty()) ||
-            !std::ranges::all_of(san->dns_names, valid_dns) ||
+            !std::ranges::all_of(san->dns_names, [](const auto& name) {
+                return detail::valid_dns(name, detail::dns_usage::issuance);
+            }) ||
             !std::ranges::all_of(san->ip_addresses, [](const bytes& ip) { return ip.size() == 4 || ip.size() == 16; })) {
             return bad_request("subject alternative name");
         }

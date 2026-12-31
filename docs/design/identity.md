@@ -31,29 +31,51 @@ SPKI pins. Use SHA-256 for new identifiers.
 
 ## Names
 
-`certificate::matches_hostname(host, options)` returns `ssc::result<bool>`.
-Like [.NET MatchesHostname](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.x509certificates.x509certificate2.matcheshostname?view=net-11.0),
-separate invalid inputs or malformed extensions from valid non-matches.
+`certificate::matches_hostname(hostname, allow_wildcards = true, allow_common_name = true)`
+returns `ssc::result<bool>`. Like [.NET MatchesHostname](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.x509certificates.x509certificate2.matcheshostname?view=net-11.0),
+it distinguishes an ordinary mismatch (`false`) from an invalid argument,
+malformed extension or duplicate SAN extension (an error).
 
-- Match a parsed IP address against IP SAN bytes, never a DNS string or CN.
-- Compare ASCII DNS names case-insensitively. Require IDNA A-labels for
-  internationalized hosts. Reject embedded nulls and malformed names.
+- An IP address matches only IP SAN bytes, never a DNS SAN. IPv4 and
+  IPv4-mapped IPv6 are distinct. Like .NET, classify short, octal and hex
+  IPv4 forms as addresses before trying DNS. IPv6 may be bracketed. A
+  nonzero numeric scope cannot match an unscoped IP SAN.
+- Compare DNS SANs ignoring ASCII case and one final dot on either side.
+  As in .NET, labels start with a letter or digit and can contain hyphens
+  and underscores. An empty or NUL-containing DNS entry cannot match but
+  blocks DNS CN fallback. Other entries can still match. An empty SAN
+  sequence has no entries of either type. Empty email and URI entries
+  do not affect matching. Ordinary typed extension lookup remains strict.
 - A permitted wildcard occupies the entire leftmost label and matches just
   one label. `*.example.org` matches `api.example.org`, not `example.org`
   or `a.b.example.org`. Allow callers to disable wildcards.
-- Unlike .NET's default, disable CN fallback. A legacy opt-in permits one
-  unambiguous literal CN only when there is no DNS SAN, never after a mismatch.
+- If there are no SANs of the requested type, allow one subject CN in a
+  single-valued RDN. Compare the original hostname literally ignoring ASCII
+  case, without wildcard expansion, final-dot removal or IP normalization.
+  Multiple CNs or a CN in a multi-valued RDN never match. Pass `false` as
+  the last argument to require SANs for both DNS and IP.
+- CN fallback follows [.NET's single-element string types](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/X500RelativeDistinguishedName.cs):
+  UTF8String, BMPString, T61String, IA5String, NumericString and PrintableString.
+  Unsupported types do not match; invalid NumericString or PrintableString
+  characters are encoding errors. Trim trailing NULs only after interpreting
+  the CN value. An interior NUL never terminates the comparison.
 - `by_dns_san` is a [literal search](stores.md), not this verifier. Keep
   URI SANs separate: an exact SPIFFE URI match does not validate the trust
   domain, confer a role or substitute for a TLS hostname.
 
-Use the same SSC matcher for standalone queries and the hostname step in
-`chain::build`. Decode typed SANs and subject fields through the provider.
-Do not rely on native defaults: [OpenSSL](https://docs.openssl.org/3.4/man3/X509_check_host/)
+SSC accepts a bounded host identifier, not a URL or endpoint. Supply IDNA
+A-labels rather than Unicode, up to 253 ASCII bytes plus an optional final
+dot and 63 bytes per label. Embedded NULs, ports and named IPv6 zones are
+invalid. These limits are narrower than .NET's URI and address parsers.
+
+The [shared matcher](../../src/x509/hostname.cpp) uses provider-decoded
+SANs and the original subject DER. Display strings can lose the CN tag or
+truncate a value at a NUL. The matcher does not rely on native defaults:
+[OpenSSL](https://docs.openssl.org/3.4/man3/X509_check_host/)
 allows partial wildcards by default, while [Crypt32's SSL policy](https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/ns-wincrypt-httpspolicycallbackdata)
 does not expose independent CN-fallback and wildcard switches. Request path
-and purpose checks separately from name matching. An SSC mismatch produces
-`name_mismatch`; never override a failed native path or TLS check.
+and purpose checks separately via `chain::build`. A match never overrides
+a failed native path or TLS check.
 
 ## Pins and OpenSF
 

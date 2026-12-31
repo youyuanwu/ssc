@@ -140,13 +140,10 @@ result<void> policy_encoding(const extension& entry, certificate_limits limits, 
     return {};
 }
 
-result<void> alt_names(byte_view input, subject_alternative_name& value)
+static result<void> decode_alt_names(byte_view input, subject_alternative_name& value)
 {
     auto names = decode<d2i_GENERAL_NAMES, GENERAL_NAMES_free>(input);
     if (!names) return failure("d2i_GENERAL_NAMES");
-    if (sk_GENERAL_NAME_num(names.get()) == 0) {
-        return std::unexpected(error{certificate_errc::invalid_extension, "subject alternative name"});
-    }
     for (int i = 0; i < sk_GENERAL_NAME_num(names.get()); ++i) {
         auto name = sk_GENERAL_NAME_value(names.get(), i);
         switch (name->type) {
@@ -156,7 +153,7 @@ result<void> alt_names(byte_view input, subject_alternative_name& value)
             auto s = name->type == GEN_DNS ? name->d.dNSName :
                 name->type == GEN_EMAIL ? name->d.rfc822Name : name->d.uniformResourceIdentifier;
             std::string_view text(reinterpret_cast<const char*>(ASN1_STRING_get0_data(s)), ASN1_STRING_length(s));
-            if (text.empty() || !std::ranges::all_of(text, [](unsigned char c) { return c && c < 128; })) {
+            if (!std::ranges::all_of(text, [](unsigned char c) { return c < 128; })) {
                 return std::unexpected(error{certificate_errc::invalid_extension, "GeneralName text"});
             }
             auto& out = name->type == GEN_DNS ? value.dns_names :
@@ -180,6 +177,15 @@ result<void> alt_names(byte_view input, subject_alternative_name& value)
         }
     }
     return {};
+}
+
+result<void> alt_names(byte_view input, subject_alternative_name& value)
+{
+    const bool marked = ERR_set_mark() == 1;
+    auto status = decode_alt_names(input, value);
+    if (marked) ERR_pop_to_mark();
+    else ERR_clear_error();
+    return status;
 }
 
 }

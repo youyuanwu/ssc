@@ -58,44 +58,37 @@ result<void> purposes(byte_view input, enhanced_key_usage& value)
 
 result<void> alt_names(byte_view input, subject_alternative_name& value)
 {
-    auto names = decode_object<CERT_ALT_NAME_INFO>(X509_ALTERNATE_NAME, input);
-    if (!names) return win_error("CryptDecodeObjectEx(X509_ALTERNATE_NAME)");
-    if (!names->cAltEntry) return der::invalid("subject alternative name");
-    // Crypt32 returns NUL-terminated strings and drops the original GeneralName tags.
+    // Crypt32 truncates trailing NULs and rejects interior NULs in IA5Strings.
+    // Preserve the full length; only the hostname matcher permits such entries.
     auto sequence = der::reader(input).take();
     if (!sequence || sequence->tag != 0x30) return der::invalid("subject alternative name");
     der::reader raw(sequence->value);
-    for (DWORD i = 0; i < names->cAltEntry; ++i) {
+    while (!raw.empty()) {
         auto item = raw.take();
-        const auto& entry = names->rgAltEntry[i];
-        if (!item || item->value.empty() || (item->tag & 31) + 1 != entry.dwAltNameChoice) {
-            return der::invalid("GeneralName");
-        }
-        switch (entry.dwAltNameChoice) {
-        case CERT_ALT_NAME_DNS_NAME:
-        case CERT_ALT_NAME_RFC822_NAME:
-        case CERT_ALT_NAME_URL: {
-            auto kind = entry.dwAltNameChoice;
-            auto text = kind == CERT_ALT_NAME_DNS_NAME ? entry.pwszDNSName :
-                kind == CERT_ALT_NAME_RFC822_NAME ? entry.pwszRfc822Name : entry.pwszURL;
-            if (!text || !std::ranges::equal(std::wstring_view(text), item->value,
-                [](wchar_t c, std::byte b) { return c < 128 && c == der::octet(b); })) {
+        if (!item) return der::invalid("GeneralName");
+        switch (item->tag) {
+        case 0x81:
+        case 0x82:
+        case 0x86: {
+            if (!std::ranges::all_of(item->value, [](std::byte b) { return der::octet(b) < 128; })) {
                 return der::invalid("GeneralName text");
             }
-            auto& out = kind == CERT_ALT_NAME_DNS_NAME ? value.dns_names :
-                kind == CERT_ALT_NAME_RFC822_NAME ? value.emails : value.uris;
+            auto& out = item->tag == 0x82 ? value.dns_names : item->tag == 0x81 ? value.emails : value.uris;
             out.emplace_back(reinterpret_cast<const char*>(item->value.data()), item->value.size());
             break;
         }
-        case CERT_ALT_NAME_IP_ADDRESS:
-            if (entry.IPAddress.cbData != 4 && entry.IPAddress.cbData != 16) return der::invalid("IP address");
-            value.ip_addresses.push_back(copy_bytes(entry.IPAddress.pbData, entry.IPAddress.cbData));
+        case 0x87:
+            if (item->value.size() != 4 && item->value.size() != 16) return der::invalid("IP address");
+            value.ip_addresses.emplace_back(item->value.begin(), item->value.end());
             break;
         default:
+            if (item->value.empty()) return der::invalid("GeneralName");
             value.other_names.emplace_back(item->encoded.begin(), item->encoded.end());
         }
     }
-    if (!raw.empty()) return der::invalid("GeneralName");
+    if (!value.other_names.empty() && !decode_object<CERT_ALT_NAME_INFO>(X509_ALTERNATE_NAME, input)) {
+        return win_error("CryptDecodeObjectEx(X509_ALTERNATE_NAME)");
+    }
     return {};
 }
 

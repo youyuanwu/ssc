@@ -25,25 +25,27 @@ cmake --build build\windows-dev --target ssc_dotnet_check --parallel 1
 ```
 
 The [CMake target](../CMakeLists.txt) builds `ssc_dotnet_probe` and runs
-all six deterministic suites with the seven public fixtures in [tests](..).
+all seven deterministic suites with the seven public fixtures in [tests](..).
 To rerun one suite, use the built probe:
 
 ```powershell
 $probe = 'build\windows-dev\tests\ssc_dotnet_probe.exe'
 dotnet run --project tests\dotnet -- $probe --suite pkcs12
 dotnet run --project tests\dotnet -- $probe --suite chains
+dotnet run --project tests\dotnet -- $probe --suite hostnames
 dotnet run --project tests\dotnet -- $probe --suite certificates tests\certificate.pem tests\authority.pem
 ```
 
 `dotnet run` rebuilds the C# project, **not the C++ probe**. After a native
 change, rebuild `ssc_dotnet_probe` or rerun `ssc_dotnet_check`. Passing
-certificate paths without `--suite` runs all six suites with those fixtures.
+certificate paths without `--suite` runs all seven suites with those fixtures.
 Supply only public certificates, one per file.
 
 | Suite | What it checks | Implementations |
 | --- | --- | --- |
 | `certificates` | Metadata, extensions, searches, collections, PEM and PKCS#7 | [C#](Certificates.cs) / [C++](Certificates.cpp) |
 | `chains` | Offline system and custom trust, application policy and EKU, mixed issuer stores, rotation, verification time, path order and rejection statuses | [C#](Chains.cs) / [C++](Chains.cpp) |
+| `hostnames` | DNS and IP SANs, wildcard and CN settings, malformed names and extensions | [C#](Hostnames.cs) / [C++](Hostnames.cpp) |
 | `enveloped` | CMS encryption and decryption with two RSA recipients | [C#](Enveloped.cs) / [C++](Enveloped.cpp) |
 | `signatures` | Key interchange, raw signatures and self-signed certificates | [C#](Signatures.cs) / [C++](Signatures.cpp) |
 | `signed` | Attached and detached CMS signatures | [C#](Signed.cs) / [C++](Signed.cpp) |
@@ -174,6 +176,13 @@ For `chains`, each case sends `verification-time` as Unix seconds, `trust-mode`
 and `extra` lists and a `leaf` certificate. An empty field
 ends each list; an empty `verification-time` ends the provider's cases.
 Only public DER certificates cross the pipe for this suite.
+
+For `hostnames`, send a public DER `certificate` followed by `hostname`
+fields. An empty hostname ends the list; an empty certificate ends the
+provider. Each `matches` response gives four outcomes: defaults, no wildcards,
+no CN fallback, neither. `1` and `0` mean match and mismatch; `I` and `E`
+mean invalid input and certificate decoding error (SAN or CN). The probe
+checks OpenSSL error queue preservation on each call, including failures.
 
 Keep stdout reserved for the protocol. Send native diagnostics to stderr.
 Never log pipe contents or put private material on the command line. Use

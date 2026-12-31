@@ -4,6 +4,7 @@ export import :headers;
 export namespace ssc::native::windows {
 
 inline constexpr auto BCRYPT_USE_SYSTEM_PREFERRED_RNG = values::bcrypt_use_system_preferred_rng;
+inline constexpr auto AF_INET6 = values::af_inet6;
 inline constexpr auto SDDL_REVISION_1 = values::sddl_revision_1;
 inline constexpr auto ERROR_ENVVAR_NOT_FOUND = values::error_envvar_not_found;
 inline constexpr auto GENERIC_WRITE = values::generic_write;
