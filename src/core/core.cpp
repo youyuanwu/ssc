@@ -1,16 +1,5 @@
-#ifndef _WIN32
-#include <cerrno>
-#include <string.h>
-#include <sys/random.h>
-#endif
-
 import std;
 import ssc.core;
-import ssc.core.random;
-#ifdef _WIN32
-import ssc.native.windows;
-using namespace ssc::native::windows;
-#endif
 
 namespace ssc {
 
@@ -35,16 +24,6 @@ std::error_code make_error_code(errc code) noexcept
     };
     static const category instance;
     return {static_cast<int>(code), instance};
-}
-
-void secure_erase(std::span<std::byte> buffer) noexcept
-{
-    if (buffer.empty()) return;
-#ifdef _WIN32
-    SecureZeroMemory(buffer.data(), buffer.size());
-#else
-    explicit_bzero(buffer.data(), buffer.size());
-#endif
 }
 
 bool fixed_time_equals(byte_view left, byte_view right) noexcept
@@ -99,33 +78,6 @@ std::string_view secure_string::view() const noexcept
     auto value = storage_.bytes();
     if (value.empty()) return {};
     return {reinterpret_cast<const char*>(value.data()), value.size()};
-}
-
-result<void> random::fill(std::span<std::byte> output) noexcept
-{
-    return detail::fill_random(output, [](std::span<std::byte> buffer) -> result<std::size_t> {
-        const auto count = std::min<std::size_t>(buffer.size(), 1024 * 1024);
-#ifdef _WIN32
-        auto status = BCryptGenRandom(nullptr, reinterpret_cast<PUCHAR>(buffer.data()),
-            static_cast<ULONG>(count), BCRYPT_USE_SYSTEM_PREFERRED_RNG);
-        if (!BCRYPT_SUCCESS(status)) {
-            return std::unexpected(error{errc::random_failure, "BCryptGenRandom",
-                error_source::bcrypt, static_cast<ULONG>(status)});
-        }
-        return count;
-#else
-        ssize_t n;
-        do {
-            n = getrandom(buffer.data(), count, 0);
-        } while (n < 0 && errno == EINTR);
-        if (n < 0) {
-            const auto native = static_cast<unsigned>(errno);
-            return std::unexpected(error{errc::random_failure, "getrandom",
-                error_source::posix, native});
-        }
-        return static_cast<std::size_t>(n);
-#endif
-    });
 }
 
 }

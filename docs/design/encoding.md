@@ -241,10 +241,10 @@ before publication it attempts to remove its staging file and reports
 cleanup failures. Atomic publication is not a guarantee against power loss
 or staging files left by process termination.
 
-- Linux verifies ownership and mode `0600` on the opened file. Creation and
+- [Linux](../../src/linux/linux_identity_file.cpp) verifies ownership and mode `0600` on the opened file. Creation and
   `renameat2(RENAME_NOREPLACE)` use the same open directory descriptor.
   The final parent component cannot be a symlink.
-- Windows requires persistent ACL support. A protected DACL grants full
+- [Windows](../../src/windows/windows_identity_file.cpp) requires persistent ACL support. A protected DACL grants full
   access only to OWNER RIGHTS. Rename and failure cleanup use the original
   file handle. The writer accepts extended drive and UNC paths and applies
   the extended prefix independently to long destination and staging paths.

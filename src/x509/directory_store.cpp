@@ -16,12 +16,7 @@ static std::unexpected<error> directory_error(std::string_view operation, std::e
     } else if (ec == std::errc::no_such_file_or_directory || ec == std::errc::not_a_directory) {
         code = store_errc::store_not_found;
     }
-#ifdef _WIN32
-    constexpr auto source = error_source::win32;
-#else
-    constexpr auto source = error_source::posix;
-#endif
-    return std::unexpected(error{code, operation, source, static_cast<std::uint64_t>(ec.value())});
+    return std::unexpected(error{code, operation, detail::file_error_source, static_cast<std::uint64_t>(ec.value())});
 }
 
 static bool certificate_file(const fs::path& path)
