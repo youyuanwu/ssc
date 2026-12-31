@@ -40,6 +40,7 @@ namespace ssc::x509 {
 namespace detail {
     struct backend;
     struct certificate_impl;
+    struct crl_impl;
     struct store_impl;
     struct directory_store;
 }
@@ -189,6 +190,7 @@ private:
     friend class certificate;
     friend class certificate_request;
     friend class chain;
+    friend struct detail::crl_impl;
     static bool valid_oid(std::string_view oid);
     static result<void> check_purpose_oids(std::span<const std::string> purposes);
     struct decoder {
@@ -268,6 +270,7 @@ public:
 
 private:
     friend class certificate_loader;
+    friend class certificate_revocation_list;
     friend class certificate_collection;
     friend class chain;
     friend class certificate_store;
@@ -371,6 +374,63 @@ private:
         byte_view input, certificate_collection_limits limits, std::size_t remaining_der);
     static result<certificate> load_der(const provider_context& ctx, byte_view input,
         certificate_limits limits, bytes* storage = nullptr);
+};
+
+enum class revocation_reason {
+    unspecified = 0,
+    key_compromise = 1,
+    ca_compromise = 2,
+    affiliation_changed = 3,
+    superseded = 4,
+    cessation_of_operation = 5,
+    certificate_hold = 6,
+    remove_from_crl = 8,
+    privilege_withdrawn = 9,
+    aa_compromise = 10,
+    weak_algorithm_or_key = 11
+};
+
+struct revoked_certificate {
+    bytes serial_number;
+    std::chrono::sys_seconds revocation_time;
+    std::optional<revocation_reason> reason;
+};
+
+struct crl_limits {
+    std::size_t max_input_bytes = 16 * 1024 * 1024;
+    std::size_t max_der_bytes = 8 * 1024 * 1024;
+    std::size_t max_entries = 100'000;
+};
+
+class certificate_revocation_list {
+public:
+    [[nodiscard]] static result<certificate_revocation_list> load(byte_view input, crl_limits limits = {});
+    [[nodiscard]] static result<certificate_revocation_list> load(const provider_context& ctx, byte_view input,
+        crl_limits limits = {});
+    [[nodiscard]] static result<certificate_revocation_list> load_file(const std::filesystem::path& path,
+        crl_limits limits = {});
+    [[nodiscard]] static result<certificate_revocation_list> load_file(const provider_context& ctx,
+        const std::filesystem::path& path, crl_limits limits = {});
+
+    [[nodiscard]] provider selected_provider() const noexcept;
+    [[nodiscard]] std::string issuer() const;
+    [[nodiscard]] const distinguished_name& issuer_name() const & noexcept;
+    const distinguished_name& issuer_name() const && = delete;
+    [[nodiscard]] std::optional<x509::authority_key_identifier> authority_key_identifier() const;
+    [[nodiscard]] std::optional<bytes> number() const;
+    [[nodiscard]] std::chrono::sys_seconds this_update() const noexcept;
+    [[nodiscard]] std::optional<std::chrono::sys_seconds> next_update() const noexcept;
+    [[nodiscard]] std::span<const revoked_certificate> entries() const & noexcept;
+    std::span<const revoked_certificate> entries() const && = delete;
+    [[nodiscard]] std::optional<revoked_certificate> find(byte_view serial_number) const;
+    // Signature only. Does not establish issuer trust, coverage, freshness or revocation status.
+    [[nodiscard]] result<bool> verify_signature(const certificate& issuer) const;
+    [[nodiscard]] bytes export_der() const;
+    [[nodiscard]] result<std::string> export_pem() const;
+
+private:
+    explicit certificate_revocation_list(std::shared_ptr<const detail::crl_impl> impl) : impl_(std::move(impl)) {}
+    std::shared_ptr<const detail::crl_impl> impl_;
 };
 
 struct by_fingerprint { crypto::digest id; };

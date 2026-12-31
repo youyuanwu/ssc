@@ -12,7 +12,8 @@ headers. Available components:
 
 [Offline chain validation](docs/design/validation.md) supports system trust,
 custom roots and application policies. [Hostname matching](docs/design/identity.md#names)
-is a separate certificate operation. Revocation checking is planned.
+is a separate certificate operation. SSC can [inspect and verify CRLs](#inspect-a-certificate-revocation-list);
+chain builds do not yet check revocation.
 See [intentional differences from .NET and OpenSF](docs/design/api-parity.md#intentional-differences)
 for certificate identity, lookup, store mutation and signing semantics.
 
@@ -122,6 +123,28 @@ defaults both switches to `true`. The example allows single-label DNS
 wildcards but requires a subject alternative name (SAN). Without that last
 `false`, a missing SAN of the requested type permits a literal common-name
 match, including for IP addresses. See [matching rules](docs/design/identity.md#names).
+
+## Inspect a certificate revocation list
+
+```cpp
+import std;
+import ssc.x509;
+
+ssc::result<bool> check_crl_signature(const ssc::provider_context& ctx,
+    const std::filesystem::path& path, const ssc::x509::certificate& issuer)
+{
+    auto list = ssc::x509::certificate_revocation_list::load_file(ctx, path);
+    if (!list) return std::unexpected(list.error());
+    return list->verify_signature(issuer);
+}
+```
+
+Load one full, direct CRL from DER or `X509 CRL` PEM. `entries()` exposes
+the serial bytes, UTC revocation time and optional reason for each entry.
+Pass the exact bytes from `certificate::serial_number_bytes()` to `find`.
+A valid signature alone does not establish trust, freshness or coverage.
+A missing serial is **not** proof that the certificate is good. See
+[CRL inspection and limits](docs/design/revocation.md#crl-objects-and-verification).
 
 ## Inspect a certificate's public key
 

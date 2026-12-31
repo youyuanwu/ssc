@@ -11,16 +11,6 @@ namespace ssc::x509::detail {
 
 using namespace openssl;
 
-static result<std::chrono::sys_seconds> read_time(const ASN1_TIME* time)
-{
-    using namespace std::chrono;
-    std::tm t{};
-    if (ASN1_TIME_to_tm(time, &t) != 1) return failure("ASN1_TIME_to_tm");
-    // Widen before adding sub-day components: minutes can have a 32-bit representation.
-    sys_seconds date = sys_days(year{t.tm_year + 1900} / (t.tm_mon + 1) / t.tm_mday);
-    return date + hours(t.tm_hour) + minutes(t.tm_min) + seconds(t.tm_sec);
-}
-
 struct openssl_certificate final : certificate_impl {
     using owner = std::unique_ptr<X509, decltype(&X509_free)>;
     openssl_certificate(provider_context ctx, certificate_limits limits, owner cert, bytes der)
@@ -181,6 +171,6 @@ static result<certificate_ptr> load_openssl(provider_context ctx, certificate_li
 const backend openssl_backend{encode_pkcs7, pkcs12::openssl_verify_mac, pkcs12::openssl_export, load_openssl, decode_name,
     openssl::constraints, openssl::usage, openssl::purposes, openssl::alt_names,
     openssl::subject_id, openssl::authority_id,
-    openssl_subject, openssl_self_sign, openssl_chain, openssl_memory};
+    openssl_subject, openssl_self_sign, openssl_chain, openssl_crl, openssl_memory};
 
 }

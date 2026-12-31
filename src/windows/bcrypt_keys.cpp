@@ -71,6 +71,15 @@ result<key_ptr> generate_cng_key(provider_context ctx, signature_scheme scheme, 
     return std::make_shared<cng_private_key>(ctx, scheme, bits, policy, std::move(key));
 }
 
+static result<bcrypt_key> import_public_key(CERT_PUBLIC_KEY_INFO& info)
+{
+    BCRYPT_KEY_HANDLE handle = nullptr;
+    if (!CryptImportPublicKeyInfoEx2(X509_ASN_ENCODING, &info, CRYPT_OID_INFO_PUBKEY_SIGN_KEY_FLAG, nullptr, &handle)) {
+        return crypt_failure("CryptImportPublicKeyInfoEx2");
+    }
+    return bcrypt_key(handle, BCryptDestroyKey);
+}
+
 static result<bcrypt_key> import_public_key(signature_scheme scheme, byte_view spki)
 {
     CERT_PUBLIC_KEY_INFO* info = nullptr;
@@ -91,11 +100,7 @@ static result<bcrypt_key> import_public_key(signature_scheme scheme, byte_view s
             return std::unexpected(error{key_errc::incompatible_key, "ECDSA P-256"});
         }
     }
-    BCRYPT_KEY_HANDLE handle = nullptr;
-    if (!CryptImportPublicKeyInfoEx2(X509_ASN_ENCODING, info, CRYPT_OID_INFO_PUBKEY_SIGN_KEY_FLAG, nullptr, &handle)) {
-        return crypt_failure("CryptImportPublicKeyInfoEx2");
-    }
-    return bcrypt_key(handle, BCryptDestroyKey);
+    return import_public_key(*info);
 }
 
 result<bytes> public_blob(BCRYPT_KEY_HANDLE key, LPCWSTR type)
@@ -128,6 +133,28 @@ result<bool> cng_private_key::matches(byte_view spki) const
     return matches_public_blob(scheme, *expected, spki);
 }
 
+// BCrypt and Crypt32 can report an argument error when a wrong key's signature is >= the modulus.
+static result<bool> rsa_signature_out_of_range(BCRYPT_KEY_HANDLE key, byte_view signature)
+{
+    auto blob = public_blob(key, BCRYPT_RSAPUBLIC_BLOB);
+    if (!blob) return std::unexpected(blob.error());
+    BCRYPT_RSAKEY_BLOB header{};
+    if (blob->size() < sizeof(header)) return std::unexpected(error{ssc::errc::provider_failure, "RSA public blob"});
+    std::memcpy(&header, blob->data(), sizeof(header));
+    if (header.Magic != BCRYPT_RSAPUBLIC_MAGIC || blob->size() != sizeof(header) + header.cbPublicExp + header.cbModulus) {
+        return std::unexpected(error{ssc::errc::provider_failure, "RSA public blob"});
+    }
+    return signature.size() != header.cbModulus ||
+        !std::ranges::lexicographical_compare(signature, byte_view(*blob).last(header.cbModulus));
+}
+
+result<bool> rsa_signature_out_of_range(CERT_PUBLIC_KEY_INFO& info, byte_view signature)
+{
+    auto key = import_public_key(info);
+    if (!key) return std::unexpected(key.error());
+    return rsa_signature_out_of_range(key->get(), signature);
+}
+
 result<bool> cng_verify(signature_scheme scheme, byte_view spki, byte_view digest, byte_view signature)
 {
     auto key = import_public_key(scheme, spki);
@@ -140,18 +167,9 @@ result<bool> cng_verify(signature_scheme scheme, byte_view spki, byte_view diges
         padding.flags);
     if (status == STATUS_INVALID_SIGNATURE) return false;
     if (rsa && status == STATUS_INVALID_PARAMETER) {
-        // BCrypt can report an argument error when a wrong key's signature is >= the modulus.
-        auto blob = public_blob(key->get(), BCRYPT_RSAPUBLIC_BLOB);
-        if (!blob) return std::unexpected(blob.error());
-        BCRYPT_RSAKEY_BLOB header{};
-        if (blob->size() >= sizeof(header)) {
-            std::memcpy(&header, blob->data(), sizeof(header));
-            if (header.Magic == BCRYPT_RSAPUBLIC_MAGIC && header.cbModulus == signature.size() &&
-                blob->size() == sizeof(header) + header.cbPublicExp + signature.size()) {
-                auto modulus = byte_view(*blob).last(signature.size());
-                if (!std::ranges::lexicographical_compare(signature, modulus)) return false;
-            }
-        }
+        auto outside = rsa_signature_out_of_range(key->get(), signature);
+        if (!outside) return std::unexpected(outside.error());
+        if (*outside) return false;
     }
     if (!BCRYPT_SUCCESS(status)) return key_failure("BCryptVerifySignature", status);
     return true;

@@ -25,7 +25,7 @@ cmake --build build\windows-dev --target ssc_dotnet_check --parallel 1
 ```
 
 The [CMake target](../CMakeLists.txt) builds `ssc_dotnet_probe` and runs
-all seven deterministic suites with the seven public fixtures in [tests](..).
+all eight deterministic suites with the seven public fixtures in [tests](..).
 To rerun one suite, use the built probe:
 
 ```powershell
@@ -33,12 +33,13 @@ $probe = 'build\windows-dev\tests\ssc_dotnet_probe.exe'
 dotnet run --project tests\dotnet -- $probe --suite pkcs12
 dotnet run --project tests\dotnet -- $probe --suite chains
 dotnet run --project tests\dotnet -- $probe --suite hostnames
+dotnet run --project tests\dotnet -- $probe --suite crls
 dotnet run --project tests\dotnet -- $probe --suite certificates tests\certificate.pem tests\authority.pem
 ```
 
 `dotnet run` rebuilds the C# project, **not the C++ probe**. After a native
 change, rebuild `ssc_dotnet_probe` or rerun `ssc_dotnet_check`. Passing
-certificate paths without `--suite` runs all seven suites with those fixtures.
+certificate paths without `--suite` runs all eight suites with those fixtures.
 Supply only public certificates, one per file.
 
 | Suite | What it checks | Implementations |
@@ -46,6 +47,7 @@ Supply only public certificates, one per file.
 | `certificates` | Metadata, extensions, searches, collections, PEM and PKCS#7 | [C#](Certificates.cs) / [C++](Certificates.cpp) |
 | `chains` | Offline system and custom trust, application policy and EKU, mixed issuer stores, rotation, verification time, path order and rejection statuses | [C#](Chains.cs) / [C++](Chains.cpp) |
 | `hostnames` | DNS and IP SANs, wildcard and CN settings, malformed names and extensions | [C#](Hostnames.cs) / [C++](Hostnames.cpp) |
+| `crls` | CRL inspection, signature verification, serial lookup, DER and PEM interoperability | [C#](Crls.cs) / [C++](Crls.cpp) |
 | `enveloped` | CMS encryption and decryption with two RSA recipients | [C#](Enveloped.cs) / [C++](Enveloped.cpp) |
 | `signatures` | Key interchange, raw signatures and self-signed certificates | [C#](Signatures.cs) / [C++](Signatures.cpp) |
 | `signed` | Attached and detached CMS signatures | [C#](Signed.cs) / [C++](Signed.cpp) |
@@ -183,6 +185,12 @@ provider. Each `matches` response gives four outcomes: defaults, no wildcards,
 no CN fallback, neither. `1` and `0` mean match and mismatch; `I` and `E`
 mean invalid input and certificate decoding error (SAN or CN). The probe
 checks OpenSSL error queue preservation on each call, including failures.
+
+For `crls`, send a signed DER `crl`, the public `issuer` and a same-name
+`wrong-issuer` and an `incompatible-issuer` from the other key family.
+The probe checks signature verdicts and errors and returns DER, PEM,
+issuer and authority identifiers, CRL number, update times and the entries
+in order. An empty `crl` ends the provider's cases.
 
 Keep stdout reserved for the protocol. Send native diagnostics to stderr.
 Never log pipe contents or put private material on the command line. Use

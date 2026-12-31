@@ -51,6 +51,31 @@ struct certificate_impl {
 
 using certificate_ptr = std::shared_ptr<const certificate_impl>;
 
+struct crl_fields {
+    std::vector<revoked_certificate> entries;
+    bool has_next_update = false;
+    bool predates_filetime = false;
+    std::size_t signature_size = 0;
+};
+
+struct crl_impl {
+    explicit crl_impl(provider_context ctx) : context(ctx) {}
+    virtual ~crl_impl() = default;
+    virtual result<bool> verify_signature(const certificate& issuer) const = 0;
+    result<void> read_extensions(std::span<const extension> extensions, revoked_certificate* entry = nullptr);
+
+    provider_context context;
+    bytes encoded;
+    distinguished_name issuer;
+    std::optional<authority_key_identifier> authority;
+    std::optional<bytes> number;
+    std::chrono::sys_seconds this_update;
+    std::optional<std::chrono::sys_seconds> next_update;
+    std::vector<revoked_certificate> entries;
+};
+
+using crl_ptr = std::shared_ptr<const crl_impl>;
+
 struct store_impl {
     explicit store_impl(provider_context ctx) : context(ctx) {}
     virtual ~store_impl() = default;
@@ -107,6 +132,7 @@ struct backend {
     result<bytes> (*encode_subject)(const subject_fields&);
     result<bytes> (*self_sign)(const issuance&);
     result<chain_result> (*build_chain)(const certificate&, const chain_policy&, std::chrono::sys_seconds);
+    result<crl_ptr> (*load_crl)(provider_context, byte_view, crl_fields);
     result<store_ptr> (*open_memory)(provider_context);
     result<store_ptr> (*open_system)(provider_context, store_name, store_location, open_mode) = nullptr;
 };

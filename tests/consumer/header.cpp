@@ -19,6 +19,8 @@ bool mixed_round_trip()
     if (!matches || matches->size() != 1) return false;
     auto hostname = matches->at(0).matches_hostname("EXAMPLE.test.", false, false);
     if (!hostname || !*hostname) return false;
+    auto invalid_crl = ssc::x509::certificate_revocation_list::load(matches->at(0).raw_data());
+    if (invalid_crl || invalid_crl.error().code != ssc::x509::certificate_errc::invalid_encoding) return false;
     ssc::x509::chain_policy policy;
     policy.trust_mode = ssc::x509::chain_trust_mode::custom_root_trust;
     auto path = ssc::x509::chain::build(matches->at(0), policy);

@@ -4,6 +4,7 @@ module;
 #define NOMINMAX
 #define WIN32_NO_STATUS
 #define CMSG_ENVELOPED_ENCODE_INFO_HAS_CMS_FIELDS
+#define CRYPT_OID_INFO_HAS_EXTRA_FIELDS
 #include <windows.h>
 #include <ws2tcpip.h>
 #include <sddl.h>
@@ -68,6 +69,8 @@ using ::HCERTCHAINENGINE, ::CERT_CHAIN_ENGINE_CONFIG, ::CERT_CHAIN_PARA, ::CERT_
 using ::CERT_CHAIN_POLICY_PARA, ::CERT_CHAIN_POLICY_STATUS, ::CertVerifyCertificateChainPolicy;
 using ::CertCreateCertificateChainEngine, ::CertFreeCertificateChainEngine, ::CertGetCertificateChain, ::CertFreeCertificateChain;
 using ::CertCreateCertificateContext, ::CertDeleteCertificateFromStore, ::CertDuplicateCertificateContext;
+using ::CRL_CONTEXT, ::CertCreateCRLContext, ::CertFreeCRLContext, ::CryptVerifyCertificateSignatureEx;
+using ::CryptFindOIDInfo;
 using ::CertEnumCertificateContextProperties, ::CertEnumCertificatesInStore, ::CertFindCertificateInStore;
 using ::CertFindExtension, ::CertFreeCertificateContext, ::CertGetCertificateContextProperty, ::CertGetNameStringW;
 using ::CertGetPublicKeyLength, ::CertOpenStore, ::CertSaveStore, ::CertSetCertificateContextProperty;
@@ -178,6 +181,9 @@ inline constexpr auto ncrypt_pad_pkcs1_flag = NCRYPT_PAD_PKCS1_FLAG;
 inline constexpr auto ncrypt_pad_pss_flag = NCRYPT_PAD_PSS_FLAG;
 inline constexpr auto ncrypt_silent_flag = NCRYPT_SILENT_FLAG;
 inline constexpr auto nte_bad_data = NTE_BAD_DATA;
+inline constexpr auto nte_bad_signature = NTE_BAD_SIGNATURE;
+inline constexpr auto crypt_verify_cert_sign_subject_crl = CRYPT_VERIFY_CERT_SIGN_SUBJECT_CRL;
+inline constexpr auto crypt_verify_cert_sign_issuer_pubkey = CRYPT_VERIFY_CERT_SIGN_ISSUER_PUBKEY;
 inline constexpr auto nte_bad_keyset = NTE_BAD_KEYSET;
 inline constexpr auto nte_bad_len = NTE_BAD_LEN;
 inline constexpr auto nte_invalid_parameter = NTE_INVALID_PARAMETER;
@@ -195,6 +201,11 @@ inline constexpr auto crypt_encode_no_signature_byte_reversal_flag = CRYPT_ENCOD
 inline constexpr auto crypt_e_exists = CRYPT_E_EXISTS;
 inline constexpr auto crypt_e_not_found = CRYPT_E_NOT_FOUND;
 inline constexpr auto crypt_oid_info_pubkey_sign_key_flag = CRYPT_OID_INFO_PUBKEY_SIGN_KEY_FLAG;
+inline constexpr auto crypt_oid_info_oid_key = CRYPT_OID_INFO_OID_KEY;
+inline constexpr auto crypt_sign_alg_oid_group_id = CRYPT_SIGN_ALG_OID_GROUP_ID;
+inline constexpr auto crypt_oid_disable_search_ds_flag = CRYPT_OID_DISABLE_SEARCH_DS_FLAG;
+inline constexpr auto crypt_oid_info_ecc_parameters_algorithm = CRYPT_OID_INFO_ECC_PARAMETERS_ALGORITHM;
+inline constexpr auto error_invalid_data = ERROR_INVALID_DATA;
 inline constexpr auto crypt_string_base64 = CRYPT_STRING_BASE64;
 inline constexpr auto crypt_string_nocr = CRYPT_STRING_NOCR;
 inline constexpr auto crypt_string_strict = CRYPT_STRING_STRICT;

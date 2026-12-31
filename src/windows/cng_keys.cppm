@@ -15,6 +15,7 @@ result<secure_buffer> cng_decrypt_aes256_cbc(byte_view key, byte_view iv, byte_v
 result<key_ptr> generate_cng_key(provider_context ctx, signature_scheme scheme, unsigned bits, key_export_policy policy);
 result<key_ptr> import_cng_key(provider_context ctx, const key_input& input, key_export_policy policy);
 result<bool> cng_verify(signature_scheme scheme, byte_view spki, byte_view digest, byte_view signature);
+result<bool> rsa_signature_out_of_range(CERT_PUBLIC_KEY_INFO& info, byte_view signature);
 
 enum class ncrypt_operation { sign, decrypt };
 struct ncrypt_key_name {

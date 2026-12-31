@@ -79,7 +79,8 @@ the caller has permission to use the key.
 | `X509RevocationMode`, `X509RevocationFlag` | `ApplyCrlCheckingFlag` | [Explicit mode, independent scope, offline CRLs](revocation.md) | Planned |
 | `X509VerificationFlags` (revocation exceptions) | `IgnoreCrlOfflineError` | [Stage and depth diagnostics](validation.md); only OpenSF decides exceptions | Planned |
 | Online revocation and caching | CRL availability diagnostics | [Bounded CRL retrieval and OCSP](revocation.md) | Planned |
-| `CertificateRevocationListBuilder` | Test CA fixtures | [CRL signing and delta processing](revocation.md) | Deferred |
+| `CertificateRevocationListBuilder.Load` / `LoadPem`, `X509RevocationReason` | Offline revocation evidence | [Immutable full CRLs, signed serial bytes, metadata, export and signature verification](revocation.md#crl-objects-and-verification) | Supported |
+| `CertificateRevocationListBuilder.Build` | Test CA fixtures | [CRL signing and delta processing](revocation.md) | Deferred |
 | `SslStreamCertificateContext` | `SecurityCredentials::AcquireSsl` | [Retained TLS identity and intermediates](tls.md) | Planned |
 | Platform TLS integration | `SSL_CTX` and SSPI credentials | [Optional native bindings](native-interop.md) | Planned |
 | No direct equivalent | `X509NameMap::MatchIssuer`, `X509PubKey` | [Name-bound leaf and issuer pins](identity.md) | Planned |

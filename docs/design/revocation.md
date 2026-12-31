@@ -2,13 +2,15 @@
 
 [Design index](README.md) | [Interfaces](modules.md) | `import ssc.x509;` or `#include <ssc/x509.hpp>`
 
-**Proposal.** Revocation is part of [chain validation](validation.md), not a
+**Implemented:** [CRL loading, inspection, export and signature verification](#crl-objects-and-verification).
+Chain integration, retrieval, OCSP and CRL generation are proposed.
+Revocation is part of [chain validation](validation.md), not a
 separate module or a property of a certificate in isolation. A Certificate
 Revocation List (CRL) covers certificates within an issuer's stated scope.
 An Online Certificate Status Protocol (OCSP) response reports status for
 specific certificate identifiers. Neither establishes trust in an issuer.
 
-## Policy and .NET equivalents
+## Proposed policy and .NET equivalents
 
 Keep **where to get evidence** independent of **which certificates to check**.
 
@@ -34,7 +36,7 @@ and [X509RevocationFlag](https://learn.microsoft.com/en-us/dotnet/api/system.sec
 Information Access (AIA), not all revocation traffic. SSC disables issuer
 downloads by default; `online` alone does not enable them.
 
-## Example: check a server using supplied CRLs
+## Proposed example: check a server using supplied CRLs
 
 ```cpp
 #include <expected>
@@ -78,19 +80,50 @@ admits SSC-managed local evidence, never ambient OS revocation caches.
 
 ## CRL objects and verification
 
-`certificate_revocation_list` is an immutable, owning value bound to a
+[`certificate_revocation_list`](../../include/ssc/x509.hpp) is an immutable, owning value bound to a
 [provider](providers.md). `load(bytes)` and `load_file(path)` accept one
 DER or PEM (`X509 CRL`) object, with optional leading context overloads.
-Bound input size and entry count. Reject malformed or trailing objects.
-Loading and `crls.add()` do **not** authenticate the list.
+Unlike .NET `LoadPem`, SSC requires a single object and rejects trailing
+objects. `crl_limits` defaults to 16 MiB input, 8 MiB DER and 100,000
+entries. Callers can lower these limits. The DER reader also bounds depth
+to 32 and element count to 1,000,000. Loading does **not** authenticate the list.
 
 | API | Contract |
 | --- | --- |
-| `issuer()`, `authority_key_identifier()`, `number()` | Preserve the issuer name and optional identifiers without narrowing large integers. |
-| `this_update()`, `next_update()` | UTC publication time and optional next update. |
-| `entries()`, `find(serial)` | Inspect serial bytes, revocation time and optional reason. A miss alone is not a verdict. |
+| `issuer()`, `issuer_name()` | Formatted issuer and a borrowed structured name with the original encoding. |
+| `authority_key_identifier()`, `number()` | Optional typed AKI and unsigned big-endian CRL number bytes without sign padding. Zero is one zero byte; absence is distinct from zero. |
+| `this_update()`, `next_update()` | UTC publication time and optional next update. An encoded `1601-01-01T00:00:00Z` is distinct from an omitted field. |
+| `entries()`, `find(serial)` | Borrow entries in encoded order or copy the last exact match, following .NET `RemoveEntry` search order. A miss alone is not a verdict. |
 | `verify_signature(issuer)` | Return `ssc::result<bool>` for the signature only. This does not establish scope, freshness or issuer trust. |
 | `export_der()`, `export_pem()` | Return public, signed CRL data without re-signing it. |
+
+`revoked_certificate::serial_number` holds the original big-endian INTEGER
+contents, including a leading sign byte as in .NET `SerialNumberBytes`.
+Use `certificate::serial_number_bytes()`, not the normalized magnitude.
+`revocation_time` is UTC and `reason` is an optional `revocation_reason`
+using .NET's numeric values. Missing and explicit `unspecified` are distinct.
+
+The [shared loader](../../src/x509/crl.cpp) checks the signed envelope,
+v1 (version omitted) or v2, matching inner and outer signature algorithm
+encodings, entry limits and extension identifiers before native import.
+Duplicate identifiers in one extension list return `duplicate_extension`.
+Delta indicators,
+issuing distribution points, certificate-issuer entries, `remove_from_crl`
+and unrecognized critical extensions return `not_supported`.
+Crypt32 cannot represent dates before the Windows FILETIME epoch (1601);
+the Windows native provider reports `not_supported` for these dates and
+`invalid_encoding` for malformed dates.
+
+[Crypt32](../../src/windows/crypt32_crl.cpp)
+and [OpenSSL](../../src/openssl/openssl_crl.cpp) decode the native list,
+issuer, times and extensions, and verify the original signature with the
+supplied certificate's public key. The certificate and CRL must use the
+same provider. A mismatched RSA/ECDSA key family returns
+`crypto::key_errc::incompatible_key`. A bad signature or a wrong key of
+the expected family returns `false`; operational errors are separate.
+There are no downloads, store changes or implicit chain builds.
+
+## Proposed offline evaluation
 
 Initially support full, direct CRLs. Use one SSC evaluator on both backends.
 Build and validate the path with native revocation processing off, preserving

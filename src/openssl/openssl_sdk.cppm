@@ -20,6 +20,7 @@ inline constexpr auto EVP_MAX_MD_SIZE = values::evp_max_md_size;
 
 inline constexpr auto EVP_PKEY_EC = values::evp_pkey_ec;
 inline constexpr auto EVP_PKEY_RSA = values::evp_pkey_rsa;
+inline constexpr auto EVP_PKEY_RSA_PSS = values::evp_pkey_rsa_pss;
 inline constexpr auto RSA_PKCS1_OAEP_PADDING = values::rsa_pkcs1_oaep_padding;
 inline constexpr auto RSA_PKCS1_PADDING = values::rsa_pkcs1_padding;
 inline constexpr auto RSA_PKCS1_PSS_PADDING = values::rsa_pkcs1_pss_padding;

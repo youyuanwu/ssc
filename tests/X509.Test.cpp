@@ -250,6 +250,136 @@ int main()
         }
     };
 
+    "crl_inspection_preserves_v1_entries_without_assuming_trust_or_freshness"_test = [] {
+        using crl = certificate_revocation_list;
+        // A v1 list with no nextUpdate or extensions and a deliberately invalid signature.
+        constexpr auto encoded =
+            "\x30\x59\x30\x44"
+            "\x30\x0d\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x0b\x05\x00"
+            "\x30\x0e\x31\x0c\x30\x0a\x06\x03\x55\x04\x03\x0c\x03" "CRL"
+            "\x17\x0d" "250101000000Z"
+            "\x30\x14\x30\x12\x02\x01\x01\x17\x0d" "241231235959Z"
+            "\x30\x0d\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x0b\x05\x00"
+            "\x03\x02\x00\x01"sv;
+        auto input = as_bytes(encoded);
+        auto issued = sys_days{year{2025}/January/1};
+        temporary_directory directory;
+        auto path = directory.path / "issuer.crl";
+        std::ofstream(path, std::ios::binary).write(encoded.data(), encoded.size());
+        auto der = checked(crl::load_file(path)).export_der();
+        expect(std::ranges::equal(der, input));
+        auto pem = checked(checked(crl::load(der)).export_pem());
+        auto pem_path = directory.path / "issuer.pem";
+        std::ofstream(pem_path, std::ios::binary) << pem;
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = checked(provider_context::create(choice));
+            auto list = checked(crl::load_file(ctx, pem_path));
+            expect(list.selected_provider() == choice && list.export_der() == der);
+            expect(list.issuer() == "CN=CRL" && !list.number() && !list.authority_key_identifier());
+            expect(list.this_update() == issued && !list.next_update() && list.entries().size() == 1);
+            auto entry = list.find(as_bytes("\x01"sv));
+            expect(entry && !entry->reason && entry->revocation_time == issued - 1s);
+            expect(!list.find(as_bytes("\x00\x01"sv)) && !list.find(as_bytes("\x02"sv)));
+            auto other = choice == provider::cng ? provider::openssl : provider::cng;
+            if (provider_context::available(other)) {
+                auto issuer = checked(certificate_loader::load_file(checked(provider_context::create(other)), "rsa.pem"));
+                auto status = list.verify_signature(issuer);
+                expect(!status && status.error().code == errc::provider_mismatch);
+            }
+            auto limited = crl::load(ctx, input, {.max_entries = 0});
+            expect(!limited && limited.error().code == errc::limit_exceeded);
+            auto file_limit = crl::load_file(ctx, path, {.max_input_bytes = input.size() - 1});
+            expect(!file_limit && file_limit.error().code == errc::limit_exceeded);
+            auto der_limit = crl::load(ctx, as_bytes(pem), {.max_der_bytes = input.size() - 1});
+            expect(!der_limit && der_limit.error().code == errc::limit_exceeded);
+            auto invalid = crl::load(ctx, input, {.max_entries = crl_limits{}.max_entries + 1});
+            expect(!invalid && invalid.error().code == errc::invalid_argument);
+            auto trailing = der;
+            trailing.push_back(std::byte{});
+            expect(!crl::load(ctx, trailing) && !crl::load(ctx, as_bytes(pem + "\n" + pem)));
+            expect(!crl::load(ctx, input.first(input.size() - 1)));
+            auto different_algorithm = changed(der, "\x0b\x05\x00"sv, 0, 0x0c);
+            expect(!crl::load(ctx, different_algorithm));
+        }
+    };
+
+    "crl_loading_rejects_unsupported_scope_and_invalid_numbers"_test = [] {
+        // v2 with CRL number 1. Loading checks extensions independently of the signature.
+        auto input = as_bytes(
+            "\x30\x56\x30\x41\x02\x01\x01"
+            "\x30\x0d\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x0b\x05\x00"
+            "\x30\x0e\x31\x0c\x30\x0a\x06\x03\x55\x04\x03\x0c\x03" "CRL"
+            "\x17\x0d" "250101000000Z"
+            "\xa0\x0e\x30\x0c\x30\x0a\x06\x03\x55\x1d\x14\x04\x03\x02\x01\x01"
+            "\x30\x0d\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x0b\x05\x00"
+            "\x03\x02\x00\x01"sv);
+        auto der = bytes(input.begin(), input.end());
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = checked(provider_context::create(choice));
+            auto load = [&](byte_view data) { return certificate_revocation_list::load(ctx, data); };
+            auto list = checked(load(der));
+            expect(std::ranges::equal(list.number().value(), as_bytes("\x01"sv)) && list.entries().empty());
+            constexpr auto number = "\x06\x03\x55\x1d\x14\x04\x03\x02\x01\x01"sv;
+            auto delta = load(changed(der, number, 4, 0x1b));
+            expect(!delta && delta.error().code == errc::not_supported);
+            auto negative = load(changed(der, number, 9, 0xff));
+            expect(!negative && negative.error().code == certificate_errc::invalid_extension);
+            auto partial_oid = load(changed(der, number, 4, 0x81));
+            expect(!partial_oid && partial_oid.error().code == certificate_errc::invalid_encoding);
+            auto version = load(changed(der, "\x02\x01\x01"sv, 2, 0));
+            expect(!version && version.error().code == certificate_errc::invalid_encoding);
+        }
+    };
+
+    "crl_preflight_keeps_extension_diagnostics_and_explicit_epoch_dates"_test = [] {
+        constexpr auto algorithm = "\x30\x0d\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x0b\x05\x00"sv;
+        constexpr auto name = "\x30\x0e\x31\x0c\x30\x0a\x06\x03\x55\x04\x03\x0c\x03" "CRL"sv;
+        constexpr auto epoch = "\x18\x0f" "16010101000000Z"sv;
+        constexpr auto early = "\x18\x0f" "16001231235959Z"sv;
+        constexpr auto invalid = "\x18\x0f" "15000229000000Z"sv;
+        auto make_list = [&](std::string_view updated, std::string_view fields) {
+            auto tbs = std::string("\x02\x01\x01"sv).append(algorithm).append(name).append(updated).append(fields);
+            auto outer = std::string{'\x30', static_cast<char>(tbs.size())}.append(tbs).append(algorithm)
+                .append("\x03\x02\x00\x01"sv);
+            auto encoded = std::string{'\x30', static_cast<char>(outer.size())}.append(outer);
+            auto data = as_bytes(encoded);
+            return bytes(data.begin(), data.end());
+        };
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = checked(provider_context::create(choice));
+            auto load = [&](std::string_view updated, std::string_view fields) {
+                return certificate_revocation_list::load(ctx, make_list(updated, fields));
+            };
+            auto duplicate = load(epoch, "\xa0\x1a\x30\x18"
+                "\x30\x0a\x06\x03\x55\x1d\x14\x04\x03\x02\x01\x01"
+                "\x30\x0a\x06\x03\x55\x1d\x14\x04\x03\x02\x01\x02"sv);
+            expect(!duplicate && duplicate.error().code == certificate_errc::duplicate_extension);
+            auto indirect = load("\x17\x0d" "250101000000Z"sv, std::string("\x30\x36\x30\x34\x02\x01\x01\x17\x0d" "250101000000Z"
+                "\x30\x20\x30\x1e\x06\x03\x55\x1d\x1d\x01\x01\xff\x04\x14\x30\x12\xa4\x10"sv).append(name));
+            expect(!indirect && indirect.error().code == errc::not_supported);
+            auto list = checked(load(epoch, epoch));
+            expect(list.next_update() && *list.next_update() == sys_days{year{1601}/January/1});
+            auto bad_date = load(invalid, epoch);
+            expect(!bad_date && bad_date.error().code == certificate_errc::invalid_encoding);
+            auto before = load(early, epoch);
+            auto next = load(epoch, early);
+            auto entry = load(epoch, "\x30\x16\x30\x14\x02\x01\x01\x18\x0f" "16001231235959Z"sv);
+            if (choice == provider::cng) {
+                expect(!before && before.error().code == errc::not_supported);
+                expect(!next && next.error().code == errc::not_supported);
+                expect(!entry && entry.error().code == errc::not_supported);
+            } else {
+                auto expected = sys_days{year{1601}/January/1} - 1s;
+                expect(before && before->this_update() == expected);
+                expect(next && next->next_update() == expected);
+                expect(entry && entry->entries().front().revocation_time == expected);
+            }
+        }
+    };
+
     "chains_keep_extra_certificates_untrusted_and_return_public_certificates"_test = [] {
         for (auto choice : {provider::cng, provider::openssl}) {
             if (!provider_context::available(choice)) continue;

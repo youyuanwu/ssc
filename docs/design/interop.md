@@ -32,6 +32,16 @@ require explicit opt-in.
 
 ### Coverage
 
+The [CRL suite](../../tests/dotnet/Crls.cs) builds full lists with .NET 11
+`CertificateRevocationListBuilder` using RSA PKCS#1, RSA-PSS, P-256 and P-384.
+It reloads SSC's DER and PEM exports, checks exact serial bytes, times,
+reason presence, large CRL numbers and both forms of authority identifier.
+The native probe distinguishes incompatible key families from wrong keys
+of the same family, including a P-256 key with a P-384 signature. It also
+rejects modified signatures and out-of-range RSA values without changing
+the OpenSSL error queue. Native fixtures cover the Windows epoch boundary,
+duplicate CRL numbers and unsupported indirect lists.
+
 The [hostname suite](../../tests/dotnet/Hostnames.cs) compares each provider
 to `X509Certificate2.MatchesHostname` for all four combinations of wildcard
 and CN fallback settings. It covers SAN precedence by type, ambiguous CNs,

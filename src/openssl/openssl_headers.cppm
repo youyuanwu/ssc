@@ -58,6 +58,11 @@ using ::X509_STORE_CTX, ::X509_STORE_CTX_new, ::X509_STORE_CTX_free, ::X509_STOR
 using ::X509_STORE_CTX_get_error, ::X509_STORE_CTX_get_error_depth, ::X509_STORE_CTX_get0_chain;
 using ::X509_ALGOR, ::X509_ALGOR_free, ::X509_ALGOR_get0, ::X509_PUBKEY_get0_param, ::X509_SIG, ::X509_SIG_free;
 using ::X509_EXTENSION_get_critical, ::X509_EXTENSION_get_data, ::X509_EXTENSION_get_object;
+using ::X509_CRL, ::d2i_X509_CRL, ::X509_CRL_free, ::X509_CRL_verify, ::X509_CRL_get_issuer;
+using ::X509_CRL_get_signature_nid, ::OBJ_find_sigid_algs;
+using ::X509_CRL_get0_lastUpdate, ::X509_CRL_get0_nextUpdate, ::X509_CRL_get_REVOKED;
+using ::X509_CRL_get_ext_count, ::X509_CRL_get_ext, ::X509_REVOKED, ::X509_REVOKED_get0_revocationDate;
+using ::X509_REVOKED_get_ext_count, ::X509_REVOKED_get_ext;
 using ::X509_NAME, ::X509_NAME_ENTRY_get_data, ::X509_NAME_ENTRY_get_object, ::X509_NAME_ENTRY_set;
 using ::X509_NAME_add_entry_by_txt, ::X509_NAME_entry_count, ::X509_NAME_free, ::X509_NAME_get0_der;
 using ::X509_NAME_get_entry, ::X509_NAME_get_index_by_NID, ::X509_NAME_new;
@@ -94,6 +99,11 @@ using ::BIO_eof;
 #endif
 
 int (sk_GENERAL_NAME_num)(const GENERAL_NAMES* names) { return sk_GENERAL_NAME_num(names); }
+int (sk_X509_REVOKED_num)(const STACK_OF(X509_REVOKED)* entries) { return sk_X509_REVOKED_num(entries); }
+const X509_REVOKED* (sk_X509_REVOKED_value)(const STACK_OF(X509_REVOKED)* entries, int i)
+{
+    return sk_X509_REVOKED_value(entries, i);
+}
 int (sk_ASN1_OBJECT_num)(const EXTENDED_KEY_USAGE* ids) { return sk_ASN1_OBJECT_num(ids); }
 int (sk_CMS_RecipientInfo_num)(const STACK_OF(CMS_RecipientInfo)* entries) { return sk_CMS_RecipientInfo_num(entries); }
 GENERAL_NAME* (sk_GENERAL_NAME_value)(const GENERAL_NAMES* names, int i) { return sk_GENERAL_NAME_value(names, i); }
@@ -127,6 +137,7 @@ inline constexpr auto evp_max_md_size = EVP_MAX_MD_SIZE;
 
 inline constexpr auto evp_pkey_ec = EVP_PKEY_EC;
 inline constexpr auto evp_pkey_rsa = EVP_PKEY_RSA;
+inline constexpr auto evp_pkey_rsa_pss = EVP_PKEY_RSA_PSS;
 inline constexpr auto rsa_pkcs1_oaep_padding = RSA_PKCS1_OAEP_PADDING;
 inline constexpr auto rsa_pkcs1_padding = RSA_PKCS1_PADDING;
 inline constexpr auto rsa_pkcs1_pss_padding = RSA_PKCS1_PSS_PADDING;
