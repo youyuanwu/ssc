@@ -215,6 +215,182 @@ int main()
         }
     };
 
+    "hostname_matching_uses_only_the_requested_san_type_before_literal_cn"_test = [] {
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = checked(provider_context::create(choice));
+            auto key = checked(crypto::private_key::generate_ec(ctx, crypto::ec_curve::nist_p256));
+            auto request = checked(certificate_request::create("CN=127.0.0.1", key,
+                crypto::signature_scheme::ecdsa_p256_sha256));
+            auto start = sys_days{year{2025}/January/1};
+            auto bare = checked(request.create_self_signed(start, start + 24h));
+            expect(checked(bare.matches_hostname("127.0.0.1")));
+            expect(!checked(bare.matches_hostname("127.0.0.1", true, false)));
+            expect(!checked(bare.matches_hostname("127.1")));
+            subject_alternative_name names;
+            names.dns_names = {"api.test", "*.svc.test", "192.0.2.1"};
+            names.ip_addresses = {bytes(16)};
+            names.ip_addresses.front().back() = std::byte{1};
+            request.add_extension(names, false).value();
+            auto cert = checked(request.create_self_signed(start, start + 24h));
+            expect(checked(cert.matches_hostname("API.TEST.")));
+            expect(checked(cert.matches_hostname("node.SVC.test")));
+            expect(!checked(cert.matches_hostname("node.svc.test", false)));
+            expect(!checked(cert.matches_hostname("a.b.svc.test")));
+            expect(!checked(cert.matches_hostname("svc.test")));
+            expect(!checked(cert.matches_hostname("192.0.2.1")));
+            expect(!checked(cert.matches_hostname("127.0.0.1")));
+            expect(checked(cert.matches_hostname("[0:0:0:0:0:0:0:1]")));
+            expect(!checked(cert.matches_hostname("::1%3")));
+            for (auto invalid : {""sv, "api.test\0.bad"sv, "::1\0.bad"sv, "*.svc.test"sv, "a..test"sv,
+                    "https://api.test"sv, "api.test:443"sv, "a:::b"sv, "b\xc3\xbc" "cher.test"sv}) {
+                auto match = cert.matches_hostname(invalid);
+                expect(!match && match.error().code == errc::invalid_argument);
+            }
+        }
+    };
+
+    "chains_keep_extra_certificates_untrusted_and_return_public_certificates"_test = [] {
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = checked(provider_context::create(choice));
+            auto path = [&] {
+                auto signer = checked(crypto::private_key::generate_ec(ctx, crypto::ec_curve::nist_p256));
+                auto request = checked(certificate_request::create("CN=SSC Chain", signer,
+                    crypto::signature_scheme::ecdsa_p256_sha256));
+                auto start = sys_days{year{2025}/January/1};
+                auto leaf = checked(request.create_self_signed(start, start + 24h));
+                chain_policy policy(ctx);
+                policy.verification_time = start + 12h;
+                checked(policy.extra_store.add(leaf));
+                auto system = checked(chain::build(leaf, policy));
+                expect(!system.trusted && system.status == chain_status_flags::untrusted_root);
+                policy.trust_mode = chain_trust_mode::custom_root_trust;
+                auto denied = checked(chain::build(leaf, policy));
+                expect(!denied.trusted && denied.status == chain_status_flags::untrusted_root);
+                expect(denied.native_status != 0);
+                checked(policy.custom_trust_store.add(leaf));
+                policy.verification_time = start + 24h;
+                auto boundary = checked(chain::build(leaf, policy));
+#ifdef TEST_OPENSSL_3
+                if (choice == provider::openssl) {
+                    expect(!boundary.trusted && boundary.status == chain_status_flags::not_time_valid);
+                } else
+#endif
+                {
+                    expect(boundary.trusted && boundary.status == chain_status_flags::none);
+                }
+                for (auto time : {start - 1s, start + 24h + 1s}) {
+                    policy.verification_time = time;
+                    auto rejected = checked(chain::build(leaf, policy));
+                    expect(!rejected.trusted && rejected.status == chain_status_flags::not_time_valid);
+                    expect(rejected.elements.at(0).status == rejected.status);
+                    expect(rejected.elements.at(0).native_status != 0);
+                }
+                policy.verification_time = sys_seconds::max();
+                auto invalid = chain::build(leaf, policy);
+                expect(!invalid && invalid.error().code == errc::invalid_argument);
+                policy.verification_time = start + 12h;
+                return checked(chain::build(leaf, policy));
+            }();
+            expect(path.trusted && path.status == chain_status_flags::none && path.native_status == 0);
+            expect(path.elements.size() == 1);
+            const auto& cert = path.elements.at(0).cert;
+            expect(!cert.has_private_key() && cert.subject().value() == "CN=SSC Chain");
+        }
+    };
+
+    "chain_application_policy_checks_all_purposes_and_keeps_time_errors"_test = [] {
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = checked(provider_context::create(choice));
+            auto signer = checked(crypto::private_key::generate_ec(ctx, crypto::ec_curve::nist_p256));
+            auto request = checked(certificate_request::create("CN=SSC EKU", signer,
+                crypto::signature_scheme::ecdsa_p256_sha256));
+            request.add_extension(enhanced_key_usage{{enhanced_key_usage::server_auth, "1.2.3.4"}}, true).value();
+            auto start = sys_days{year{2025}/January/1};
+            auto cert = checked(request.create_self_signed(start, start + 24h));
+            chain_policy policy(ctx);
+            policy.trust_mode = chain_trust_mode::custom_root_trust;
+            checked(policy.custom_trust_store.add(cert));
+            policy.verification_time = start + 12h;
+            policy.application_policy = {"1.2.3.4", enhanced_key_usage::server_auth};
+            expect(checked(chain::build(cert, policy)).trusted);
+            policy.application_policy.push_back(enhanced_key_usage::client_auth);
+            auto denied = checked(chain::build(cert, policy));
+            expect(!denied.trusted && denied.status == chain_status_flags::not_valid_for_usage);
+            expect(denied.elements.at(0).status == denied.status);
+            policy.verification_time = start + 25h;
+            auto expired = checked(chain::build(cert, policy));
+            expect(!expired.trusted && expired.status ==
+                (chain_status_flags::not_valid_for_usage | chain_status_flags::not_time_valid));
+            policy.verification_time = start + 12h;
+            policy.application_policy.clear();
+            expect(checked(chain::build(cert, policy)).trusted);
+        }
+    };
+
+    "chain_rejects_invalid_application_policy_before_native_evaluation"_test = [] {
+        auto cert = checked(certificate_loader::load_file("authority.pem"));
+        chain_policy policy;
+        for (auto id : {""sv, "serverAuth"sv, "1.40.1"sv, "1.2.03"sv, "1.2.3\0.4"sv}) {
+            policy.application_policy = {std::string(id)};
+            auto invalid = chain::build(cert, policy);
+            expect(!invalid && invalid.error().code == errc::invalid_argument);
+        }
+        policy.application_policy.assign(129, enhanced_key_usage::server_auth);
+        auto excessive = chain::build(cert, policy);
+        expect(!excessive && excessive.error().code == errc::limit_exceeded);
+    };
+
+    "chains_report_unsupported_critical_extensions_on_the_certificate"_test = [] {
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = checked(provider_context::create(choice));
+            auto cert = checked(certificate_loader::load_file(ctx, "certificate.pem"));
+            chain_policy policy(ctx);
+            policy.trust_mode = chain_trust_mode::custom_root_trust;
+            policy.verification_time = sys_days{year{2026}/January/1};
+            checked(policy.custom_trust_store.add(cert));
+            auto path = checked(chain::build(cert, policy));
+            auto expected = chain_status_flags::has_not_supported_critical_extension;
+            if (choice == provider::cng) expected = expected | chain_status_flags::invalid_extension;
+            expect(!path.trusted && path.status == expected);
+            expect(path.elements.at(0).status == expected);
+        }
+    };
+
+    "chain_policy_rejects_invalid_and_mixed_trust_modes"_test = [] {
+        auto cert = checked(certificate_loader::load_file("authority.pem"));
+        chain_policy policy;
+        checked(policy.custom_trust_store.add(cert));
+        auto mixed = chain::build(cert, policy);
+        expect(!mixed && mixed.error().code == errc::invalid_argument);
+        policy.custom_trust_store.clear();
+        policy.trust_mode = static_cast<chain_trust_mode>(-1);
+        auto invalid = chain::build(cert, policy);
+        expect(!invalid && invalid.error().code == errc::invalid_argument);
+    };
+
+    "chain_policy_rejects_foreign_providers_and_excess_certificates"_test = [] {
+        auto cert = checked(certificate_loader::load_file("authority.pem"));
+        chain_policy policy;
+        policy.trust_mode = chain_trust_mode::custom_root_trust;
+        checked(policy.custom_trust_store.add(cert));
+        auto other = cert.selected_provider() == provider::cng ? provider::openssl : provider::cng;
+        if (provider_context::available(other)) {
+            auto ctx = checked(provider_context::create(other));
+            auto foreign = checked(certificate_loader::load(ctx, cert.raw_data()));
+            auto mismatch = chain::build(foreign, policy);
+            expect(!mismatch && mismatch.error().code == errc::provider_mismatch);
+        }
+        for (std::size_t i = 0; i < certificate_collection_limits{}.max_certificates; ++i) {
+            checked(policy.extra_store.add(cert));
+        }
+        auto excessive = chain::build(cert, policy);
+        expect(!excessive && excessive.error().code == errc::limit_exceeded);
+    };
+
     "self_signed_root_requires_explicit_ca_and_signing_usage"_test = [] {
         using enum key_usage_flags;
         auto start = sys_days{year{2025}/January/1};
@@ -229,6 +405,18 @@ int main()
             auto last = sys_days{year{10000}/January/1} - 1s;
             auto boundary = request.create_self_signed(first, last).value();
             expect(boundary.not_before().value() == first && boundary.not_after().value() == last);
+            chain_policy policy(ctx);
+            policy.trust_mode = chain_trust_mode::custom_root_trust;
+            checked(policy.custom_trust_store.add(boundary));
+            for (auto time : {first + 1s, last - 1s}) {
+                policy.verification_time = time;
+                auto path = chain::build(boundary, policy);
+                if (choice == provider::openssl && !path) {
+                    expect(path.error().code == errc::not_supported && path.error().source == error_source::openssl);
+                } else {
+                    expect(checked(std::move(path)).trusted);
+                }
+            }
             expect(!request.create_self_signed(first - 1s, last));
             expect(!certificate_request::create("CN=" + std::string(65, 'a'), key,
                 crypto::signature_scheme::ecdsa_p256_sha256));
@@ -576,10 +764,16 @@ int main()
             expect(!repeated && repeated.error().code == certificate_errc::duplicate_extension);
             auto dns = duplicate.get_name_info(name_type::dns_name);
             expect(!dns && dns.error().code == certificate_errc::duplicate_extension);
+            auto repeated_match = duplicate.matches_hostname("example.test");
+            expect(!repeated_match && repeated_match.error().code == certificate_errc::duplicate_extension);
             auto malformed = certificate_loader::load(ctx, changed(der, "example.test"sv, 1, 0)).value();
             expect(malformed.find_extension(subject_alternative_name::oid).value().has_value());
             expect(!malformed.get_extension<subject_alternative_name>());
             expect(!malformed.get_name_info(name_type::dns_name));
+            expect(!checked(malformed.matches_hostname("example.test")));
+            auto invalid_ia5 = certificate_loader::load(ctx, changed(der, "example.test"sv, 1, 0xff)).value();
+            auto match = invalid_ia5.matches_hostname("example.test");
+            expect(!match && match.error().code == certificate_errc::invalid_extension);
         }
     };
 

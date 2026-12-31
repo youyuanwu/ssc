@@ -10,8 +10,9 @@ headers. Available components:
 | `ssc.x509` | `<ssc/x509.hpp>` | Self-signed certificates, public DER/PEM certificates, private key association, names, validity, serials, version, signature OID, SHA-2 fingerprints, legacy SHA-1 lookup, raw and typed extensions, PEM and PKCS#7 collections, single-identity PFX, memory, directory and Windows system stores, typed searches |
 | `ssc.cms` | `<ssc/cms.hpp>` | Multi-recipient RSA-OAEP SHA-256/AES-256-CBC EnvelopedData and single-signer attached or detached SignedData |
 
-Chain validation and TLS are
-[planned](docs/design/README.md), not implemented yet.
+[Offline chain validation](docs/design/validation.md) supports system trust,
+custom roots and application policies. [Hostname matching](docs/design/identity.md#names)
+is a separate certificate operation. Revocation checking is planned.
 See [intentional differences from .NET and OpenSF](docs/design/api-parity.md#intentional-differences)
 for certificate identity, lookup, store mutation and signing semantics.
 
@@ -67,6 +68,60 @@ See [certificate limits and ownership](docs/design/x509.md).
 uppercase hex, `serial_number_bytes()` includes the ASN.1 sign byte, and
 `normalized_serial_number()` returns the unsigned magnitude. `raw_data()`
 borrows DER from the certificate; `export_der()` makes an owning copy.
+
+## Validate a chain
+
+`ssc::x509::chain::build(leaf)` defaults to the leaf provider's system trust:
+the current user's Windows chain engine for CNG, or OpenSSL's default CA
+file and directories. Only use trusted CA directories: ordinary PEM files
+as well as hashed links can supply roots. OpenSSL on Windows does not use the Windows root store.
+Use `extra_store` to supply untrusted intermediates in either mode.
+
+To replace system trust and require the server authentication purpose:
+
+```cpp
+#include <expected>
+import ssc.x509;
+
+namespace x509 = ssc::x509;
+
+ssc::result<x509::chain_result> evaluate(const ssc::provider_context& ctx,
+    const x509::certificate& leaf, const x509::certificate& issuer, const x509::certificate& root)
+{
+    x509::chain_policy policy(ctx);
+    policy.trust_mode = x509::chain_trust_mode::custom_root_trust;
+    policy.application_policy = {x509::enhanced_key_usage::server_auth};
+    if (auto added = policy.custom_trust_store.add(root); !added) return std::unexpected(added.error());
+    if (auto added = policy.extra_store.add(issuer); !added) return std::unexpected(added.error());
+    return x509::chain::build(leaf, policy);
+}
+```
+
+Check `result->trusted` after checking the operation succeeded. `elements`
+contains public certificates in leaf-first order, including on rejected paths.
+`verification_time` defaults to the current time. An empty custom trust store
+trusts nothing in custom mode. Supplying custom roots in system mode is an
+error. `application_policy` is empty by default. Use `client_auth` instead
+for client certificates, or supply numeric OIDs. All requested purposes
+must be allowed by the chain. This does not verify a hostname or revocation.
+
+## Match a hostname
+
+Use the expected DNS name or IP address from the caller, not a name read
+from the peer certificate. Require **both** a trusted path with the appropriate
+purpose and a positive name match.
+
+```cpp
+auto match = leaf.matches_hostname("api.example.org", true, false);
+if (!match) return std::unexpected(match.error());
+return path.trusted && *match;
+```
+
+Like .NET, `matches_hostname(hostname, allow_wildcards, allow_common_name)`
+defaults both switches to `true`. The example allows single-label DNS
+wildcards but requires a subject alternative name (SAN). Without that last
+`false`, a missing SAN of the requested type permits a literal common-name
+match, including for IP addresses. See [matching rules](docs/design/identity.md#names).
 
 ## Inspect a certificate's public key
 
@@ -495,7 +550,7 @@ With tests enabled and the .NET 11 SDK installed, run the optional
 cmake --build build\windows-dev --target ssc_dotnet_check --parallel 2
 ```
 
-It compares the public fixtures and exchanges PFX identities, CMS envelopes and signatures with each enabled
+It compares public fixtures and custom-root chains and exchanges PFX identities, CMS envelopes and signatures with each enabled
 provider. The [checker README](tests/dotnet/README.md) explains the runner,
 native probe and exchange protocol. Rerun individual suites
 with `--suite`, for example:

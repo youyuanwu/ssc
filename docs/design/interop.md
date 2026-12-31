@@ -32,6 +32,45 @@ require explicit opt-in.
 
 ### Coverage
 
+The [hostname suite](../../tests/dotnet/Hostnames.cs) compares each provider
+to `X509Certificate2.MatchesHostname` for all four combinations of wildcard
+and CN fallback settings. It covers SAN precedence by type, ambiguous CNs,
+literal CN comparison, trailing dots, wildcard depth, IPv4 and IPv6 forms,
+empty and NUL-containing SAN entries, malformed SANs and invalid arguments.
+Mixed SANs combine NUL-containing DNS names, a registered ID, a valid DNS
+name and an IP address. Raw CN fixtures exercise unsupported string types,
+invalid character sets and trailing versus interior NULs. VisibleString and
+invalid UTF-8 CN fixtures run only on CNG because OpenSSL rejects those
+certificates at load time. A malformed CN must not affect a DNS SAN match.
+The probe also checks that each match leaves the OpenSSL error queue intact.
+
+The [chain suite](../../tests/dotnet/Chains.cs) issues a disposable RSA
+hierarchy and compares `X509Chain.Build` against each SSC provider at fixed
+times. It checks verdicts, path DER, status and depth for a valid path,
+missing issuer, bad signature, early and expired leaf, path length violation,
+non-root trust entry and untrusted root. Four-certificate paths exercise
+intermediates split across both stores and duplicate issuers. The checker
+also covers missing `keyCertSign` and same-name issuer rotation with and
+without an authority key identifier, including [provider differences](validation.md).
+Crypt32 reports partial chains at path level; OpenSSL also identifies the
+final available element.
+
+Application policy comparisons cover client/server and private OIDs, multiple
+required purposes, absent, empty and wildcard EKUs, root and intermediate
+restrictions and their inherited error depths. They also check Microsoft
+Application Policies precedence, opaque qualifiers, and the structure of
+issuance policies, mappings, constraints and Inhibit Any Policy. Malformed
+extensions are tested without a purpose and with matching and nonmatching
+EKUs, including the combined error flags and affected certificate depth.
+
+For system trust, both providers reject a disposable root supplied only in
+`ExtraStore`. The OpenSSL child uses isolated default paths to check empty
+settings, a mixed CA bundle, plain and hashed filenames, and valid PEM
+certificates before a malformed suffix. Compare the resulting path to .NET
+with the same root explicitly trusted. The probe also verifies that an
+existing OpenSSL error survives evaluation. Empty custom trust must still
+reject a system root.
+
 The checker restores `System.Security.Cryptography.Pkcs` for .NET 11 and
 exchanges `EnvelopedCms` messages in both directions. It checks two RSA
 recipients (2048 and 3072 bits), both recipient identifier forms, DER set
@@ -142,8 +181,10 @@ dotnet run --project tests\dotnet -- build\windows-dev\tests\ssc_dotnet_probe.ex
 SSC and .NET open existing `Root` and `CA` stores read-only for CurrentUser
 and LocalMachine. The check compares counts, a digest of the sorted SHA-256
 thumbprints (including duplicates) and the number of matches for the first
-sorted thumbprint in each nonempty store. No individual certificates or
-thumbprints are printed. The stores can change between reads, so this is
+sorted thumbprint in each nonempty store. For each current-user root and CA
+certificate, compare the system trust verdict and aggregate status with .NET.
+Empty custom trust must reject the system's trusted roots. No individual
+certificates or thumbprints are printed. The stores can change between reads, so this is
 not part of the deterministic fixture suite. The [mutation tests](../../tests/WindowsStore.Test.cpp)
 use a private Crypt32 collection backed by memory, never a real personal
 or trust store.
@@ -246,6 +287,6 @@ deterministic fixture suite.
 
 For each [parity entry](api-parity.md), record the passing test and provider
 matrix before marking it supported. An intentional difference needs an
-explicit expected result, not a skipped assertion. For example, use .NET's
-`allowCommonName: false` for portable hostname comparisons, then separately
-test the legacy opt-in.
+explicit expected result, not a skipped assertion. For example, the native
+tests check SSC's requirement for ASCII hostnames separately from .NET's
+broader input grammar.

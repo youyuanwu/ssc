@@ -108,7 +108,7 @@ re-export internal modules.
 | `ssc_x509` | [`ssc.x509.der`](../../src/x509/der.cppm) | Certificate-specific structural checks |
 | `ssc_x509` | [`ssc.x509.pkcs12`](../../src/x509/pkcs12.cppm) | Staged PFX processing, native integrity checks and export |
 | `ssc_x509` | [`ssc.x509.input`](../../src/x509/input.cppm), [`ssc.x509.file`](../../src/x509/file.cppm) | Certificate PEM decoding, input limits, bounded reads and private file publication |
-| `ssc_x509` | [`ssc.x509.name_match`](../../src/x509/name_match.cppm) | ASCII comparison for directory extensions and name filters |
+| `ssc_x509` | [`ssc.x509.name_match`](../../src/x509/name_match.cppm) | ASCII comparison for directory extensions and name filters, DNS validation and IPv6 parsing |
 | `ssc_cms_internal` | [`ssc.cms.backend`](../../src/cms/backend.cppm) | EnvelopedData and SignedData admission, identity selection and native provider contracts |
 | `ssc_cms` | [`ssc.cms.der`](../../src/cms/cms_der.cppm) | Shared ContentInfo framing, issuer/serial, SHA-256 and MGF1 checks |
 
@@ -120,7 +120,7 @@ shared only within its owning module:
   native codec needs the private key or certificate implementation.
 - `ssc.x509.backend` re-exports its `:types` interface partition. Its
   provider units import `:windows_names`, `:windows_extensions`,
-  `:openssl_names` or `:openssl_extensions` as needed. The Windows store and
+  `:openssl_names`, `:openssl_extensions` or [the system trust reader](../../src/openssl/openssl_trust.cppm) as needed. The Windows store and
   certificate loader also share `:windows_certificate` for context ownership.
   None of these implementation partitions is re-exported.
 
@@ -145,6 +145,9 @@ only to the test build.
 for randomness and secure erasure, and the corresponding
 [Windows](../../src/windows/windows_identity_file.cpp) or
 [Linux](../../src/linux/linux_identity_file.cpp) implementation of `ssc.x509.file`.
+For hostname matching, `inet_pton` comes from
+[Winsock](../../src/windows/windows_hostname.cpp) or
+[libc](../../src/linux/linux_hostname.cpp); neither performs DNS resolution.
 The [shared writer](../../src/x509/identity_file.cpp) handles encoding and
 staging names. OS selection is independent of `SSC_ENABLE_CNG` and
 `SSC_ENABLE_OPENSSL`: an OpenSSL-only Windows build still uses Win32 file APIs.

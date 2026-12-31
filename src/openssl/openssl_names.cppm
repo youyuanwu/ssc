@@ -13,6 +13,20 @@ std::unexpected<error> failure(std::string_view operation,
     return std::unexpected(error{code, operation, error_source::openssl, ERR_peek_last_error()});
 }
 
+template<auto Encode, class T>
+result<bytes> encode_der(const T* value)
+{
+    int size = Encode(value, nullptr);
+    if (size <= 0) return failure("OpenSSL certificate encoding", errc::provider_failure);
+    if (static_cast<std::size_t>(size) > certificate_limits{}.max_der_bytes) {
+        return std::unexpected(error{errc::limit_exceeded, "OpenSSL certificate encoding"});
+    }
+    bytes output(size);
+    auto cursor = reinterpret_cast<unsigned char*>(output.data());
+    if (Encode(value, &cursor) != size) return failure("OpenSSL certificate encoding", errc::provider_failure);
+    return output;
+}
+
 template<auto Decode, auto Free>
 auto decode(byte_view input)
 {
@@ -55,6 +69,30 @@ result<byte_view> name_der(const X509_NAME* name)
     std::size_t length = 0;
     if (X509_NAME_get0_der(name, &encoded, &length) != 1) return failure("X509_NAME_get0_der");
     return std::as_bytes(std::span(encoded, length));
+}
+
+result<std::string> hostname_cn(const X509_NAME* name)
+{
+    int index = X509_NAME_get_index_by_NID(name, NID_commonName, -1);
+    if (index == -1) return std::string{};
+    if (index < 0) return failure("X509_NAME_get_index_by_NID");
+    int next = X509_NAME_get_index_by_NID(name, NID_commonName, index);
+    if (next < -1) return failure("X509_NAME_get_index_by_NID");
+    if (next != -1) return std::string{};
+
+    // Entries in a multi-valued RDN are contiguous and share a set index.
+    auto entry = X509_NAME_get_entry(name, index);
+    auto set = X509_NAME_ENTRY_set(entry);
+    if ((index > 0 && X509_NAME_ENTRY_set(X509_NAME_get_entry(name, index - 1)) == set) ||
+        (index + 1 < X509_NAME_entry_count(name) && X509_NAME_ENTRY_set(X509_NAME_get_entry(name, index + 1)) == set)) {
+        return std::string{};
+    }
+    auto value = X509_NAME_ENTRY_get_data(entry);
+    std::string_view text(reinterpret_cast<const char*>(ASN1_STRING_get0_data(value)), ASN1_STRING_length(value));
+    auto allowed = certificate_impl::check_hostname_cn(ASN1_STRING_type(value), text);
+    if (!allowed) return std::unexpected(allowed.error());
+    if (!*allowed) return std::string{};
+    return utf8(value);
 }
 
 result<distinguished_name> read_name(const X509_NAME* name)

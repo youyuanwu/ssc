@@ -17,6 +17,12 @@ bool mixed_round_trip()
     if (!collection) return false;
     auto matches = collection->find(ssc::x509::by_dns_san{"EXAMPLE.TEST"});
     if (!matches || matches->size() != 1) return false;
+    auto hostname = matches->at(0).matches_hostname("EXAMPLE.test.", false, false);
+    if (!hostname || !*hostname) return false;
+    ssc::x509::chain_policy policy;
+    policy.trust_mode = ssc::x509::chain_trust_mode::custom_root_trust;
+    auto path = ssc::x509::chain::build(matches->at(0), policy);
+    if (!path || path->trusted || path->status == ssc::x509::chain_status_flags::none) return false;
     auto memory = ssc::x509::certificate_store::open_memory();
     if (!memory) return false;
     auto install = memory->import_identity(matches->at(0), "unused");

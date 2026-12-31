@@ -109,7 +109,7 @@ the backend, not a named OpenSSL 3 algorithm provider.
 | Memory stores | Supported | Supported |
 | Public PEM/DER directory stores | Read-only | Read-only |
 | Windows named stores and native key associations | Not exposed by this backend | Windows certificate store APIs |
-| Default trust source | OpenSSL default trust paths | Windows system trust |
+| [Chain trust](validation.md) | Default CA file and directories (plain and hashed PEM files), or explicit custom roots | Current-user system chain engine, or explicit custom roots |
 | [Optional TLS bindings](native-interop.md) | OpenSSL `libssl` | Schannel |
 
 `cng` names the Windows-native backend; CNG itself does not implement every

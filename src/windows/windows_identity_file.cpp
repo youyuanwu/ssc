@@ -10,6 +10,23 @@ namespace ssc::x509::detail {
 namespace fs = std::filesystem;
 
 const error_source file_error_source = error_source::win32;
+const fs::path::value_type path_list_separator = L';';
+
+result<fs::path::string_type> path_setting(const char* variable, const char* fallback)
+{
+    auto name = fs::path(variable).native();
+    std::wstring value(32767, L'\0');
+    SetLastError(0);
+    DWORD length = GetEnvironmentVariableW(name.c_str(), value.data(), static_cast<DWORD>(value.size()));
+    if (!length) {
+        auto code = GetLastError();
+        if (code == ERROR_ENVVAR_NOT_FOUND) return fs::path(fallback).native();
+        if (code) return std::unexpected(error{errc::io_error, "GetEnvironmentVariableW", error_source::win32, code});
+    }
+    if (length >= value.size()) return std::unexpected(error{errc::limit_exceeded, "environment path"});
+    value.resize(length);
+    return value;
+}
 
 std::error_code last_file_error() noexcept
 {

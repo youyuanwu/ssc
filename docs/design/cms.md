@@ -99,7 +99,7 @@ framing and operational failures return errors. Do not authorize a sender
 from the embedded certificate alone. The signature covers the content,
 not the certificate or signer identifier. Check the verdict and apply a
 separate trust policy, such as an independently configured certificate pin.
-[Chain evaluation](validation.md) remains planned.
+[Custom-root chain evaluation](validation.md) is a separate operation on `signer`.
 
 Use `SignedCms` with `id-data`, a single `CmsSigner`, issuer and serial number,
 `X509IncludeOption.EndCertOnly` and no attributes. SSC requires exactly one

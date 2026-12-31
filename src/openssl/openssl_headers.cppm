@@ -18,6 +18,7 @@ export module ssc.native.openssl:headers;
 export namespace ssc::native::openssl {
 
 using ::ERR_clear_error, ::ERR_peek_error, ::ERR_peek_last_error, ::ERR_pop_to_mark, ::ERR_set_mark;
+using ::OPENSSL_gmtime;
 
 using ::BIO, ::BIO_free, ::BIO_free_all, ::BIO_new_mem_buf, ::BIO_read_ex;
 using ::EVP_ENCODE_CTX, ::EVP_ENCODE_CTX_free, ::EVP_ENCODE_CTX_new;
@@ -43,13 +44,18 @@ using ::ASN1_OCTET_STRING, ::ASN1_OCTET_STRING_free, ::ASN1_OCTET_STRING_new, ::
 using ::ASN1_STRING, ::ASN1_STRING_get0_data, ::ASN1_STRING_length, ::ASN1_STRING_set;
 using ::ASN1_STRING_to_UTF8, ::ASN1_STRING_type, ::ASN1_STRING_type_new;
 using ::ASN1_TIME, ::ASN1_TIME_adj, ::ASN1_TIME_check, ::ASN1_TIME_to_tm;
-using ::OBJ_obj2txt, ::OBJ_txt2nid, ::OBJ_txt2obj, ::d2i_ASN1_BIT_STRING, ::d2i_ASN1_OCTET_STRING;
+using ::OBJ_obj2txt, ::OBJ_txt2nid, ::OBJ_txt2obj, ::d2i_ASN1_BIT_STRING, ::d2i_ASN1_OBJECT, ::d2i_ASN1_OCTET_STRING;
 
 using ::X509, ::X509_free, ::X509_new, ::X509_add1_ext_i2d, ::X509_get_ext, ::X509_get_ext_by_OBJ, ::X509_get_ext_count;
 using ::X509_get0_notAfter, ::X509_get0_notBefore, ::X509_get0_pubkey, ::X509_get0_serialNumber;
 using ::X509_get0_tbs_sigalg, ::X509_get0_uids, ::X509_get_X509_PUBKEY, ::X509_get_issuer_name;
 using ::X509_get_serialNumber, ::X509_get_subject_name, ::X509_get_version, ::X509_getm_notAfter, ::X509_getm_notBefore;
 using ::X509_set_issuer_name, ::X509_set_pubkey, ::X509_set_subject_name, ::X509_set_version, ::X509_sign_ctx;
+using ::X509_STORE, ::X509_STORE_new, ::X509_STORE_free, ::X509_STORE_add_cert, ::X509_verify_cert;
+using ::X509_get_default_cert_file, ::X509_get_default_cert_dir, ::X509_get_default_cert_file_env, ::X509_get_default_cert_dir_env;
+using ::PEM_read_bio_X509, ::X509_cmp;
+using ::X509_STORE_CTX, ::X509_STORE_CTX_new, ::X509_STORE_CTX_free, ::X509_STORE_CTX_init, ::X509_STORE_CTX_set_time;
+using ::X509_STORE_CTX_get_error, ::X509_STORE_CTX_get_error_depth, ::X509_STORE_CTX_get0_chain;
 using ::X509_ALGOR, ::X509_ALGOR_free, ::X509_ALGOR_get0, ::X509_PUBKEY_get0_param, ::X509_SIG, ::X509_SIG_free;
 using ::X509_EXTENSION_get_critical, ::X509_EXTENSION_get_data, ::X509_EXTENSION_get_object;
 using ::X509_NAME, ::X509_NAME_ENTRY_get_data, ::X509_NAME_ENTRY_get_object, ::X509_NAME_ENTRY_set;
@@ -75,6 +81,8 @@ int ERR_GET_REASON(unsigned long code) { return ::ERR_GET_REASON(code); }
 
 // Parentheses suppress function-like macros in declarations, not in the calls.
 X509_stack* (sk_X509_new_null)() { return sk_X509_new_null(); }
+int (sk_X509_num)(const X509_stack* certs) { return sk_X509_num(certs); }
+X509* (sk_X509_value)(const X509_stack* certs, int i) { return sk_X509_value(certs, i); }
 int (sk_X509_push)(X509_stack* certs, X509* cert) { return sk_X509_push(certs, cert); }
 void (sk_X509_free)(X509_stack* certs) { sk_X509_free(certs); }
 void (OPENSSL_free)(void* data) { OPENSSL_free(data); }
@@ -136,6 +144,7 @@ inline constexpr auto v_asn1_universalstring = V_ASN1_UNIVERSALSTRING;
 inline constexpr auto v_asn1_utf8string = V_ASN1_UTF8STRING;
 inline constexpr auto v_asn1_visiblestring = V_ASN1_VISIBLESTRING;
 inline constexpr auto nid_undef = NID_undef;
+inline constexpr auto nid_common_name = NID_commonName;
 inline constexpr auto nid_aes_256_cbc = NID_aes_256_cbc;
 inline constexpr auto nid_p256 = NID_X9_62_prime256v1;
 inline constexpr auto nid_basic_constraints = NID_basic_constraints;
@@ -151,6 +160,30 @@ inline constexpr auto gen_email = GEN_EMAIL;
 inline constexpr auto gen_ipadd = GEN_IPADD;
 inline constexpr auto gen_uri = GEN_URI;
 inline constexpr auto x509v3_add_default = X509V3_ADD_DEFAULT;
+inline constexpr auto x509_v_ok = X509_V_OK;
+inline constexpr auto x509_v_err_cert_revoked = X509_V_ERR_CERT_REVOKED;
+inline constexpr auto x509_v_err_cert_rejected = X509_V_ERR_CERT_REJECTED;
+inline constexpr auto x509_v_err_ca_md_too_weak = X509_V_ERR_CA_MD_TOO_WEAK;
+inline constexpr auto err_r_malloc_failure = ERR_R_MALLOC_FAILURE;
+inline constexpr auto x509_v_err_unspecified = X509_V_ERR_UNSPECIFIED;
+inline constexpr auto x509_v_err_out_of_mem = X509_V_ERR_OUT_OF_MEM;
+inline constexpr auto x509_v_err_invalid_call = X509_V_ERR_INVALID_CALL;
+inline constexpr auto x509_v_err_store_lookup = X509_V_ERR_STORE_LOOKUP;
+inline constexpr auto x509_v_err_cert_not_yet_valid = X509_V_ERR_CERT_NOT_YET_VALID;
+inline constexpr auto x509_v_err_cert_has_expired = X509_V_ERR_CERT_HAS_EXPIRED;
+inline constexpr auto x509_v_err_cert_signature_failure = X509_V_ERR_CERT_SIGNATURE_FAILURE;
+inline constexpr auto x509_v_err_unable_to_get_issuer_cert = X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT;
+inline constexpr auto x509_v_err_unable_to_get_issuer_cert_locally = X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY;
+inline constexpr auto x509_v_err_unable_to_verify_leaf_signature = X509_V_ERR_UNABLE_TO_VERIFY_LEAF_SIGNATURE;
+inline constexpr auto x509_v_err_depth_zero_self_signed_cert = X509_V_ERR_DEPTH_ZERO_SELF_SIGNED_CERT;
+inline constexpr auto x509_v_err_self_signed_cert_in_chain = X509_V_ERR_SELF_SIGNED_CERT_IN_CHAIN;
+inline constexpr auto x509_v_err_cert_untrusted = X509_V_ERR_CERT_UNTRUSTED;
+inline constexpr auto x509_v_err_invalid_ca = X509_V_ERR_INVALID_CA;
+inline constexpr auto x509_v_err_invalid_extension = X509_V_ERR_INVALID_EXTENSION;
+inline constexpr auto x509_v_err_path_length_exceeded = X509_V_ERR_PATH_LENGTH_EXCEEDED;
+inline constexpr auto x509_v_err_invalid_purpose = X509_V_ERR_INVALID_PURPOSE;
+inline constexpr auto x509_v_err_keyusage_no_certsign = X509_V_ERR_KEYUSAGE_NO_CERTSIGN;
+inline constexpr auto x509_v_err_unhandled_critical_extension = X509_V_ERR_UNHANDLED_CRITICAL_EXTENSION;
 
 inline constexpr auto pkcs7_detached = PKCS7_DETACHED;
 inline constexpr auto pkcs7_partial = PKCS7_PARTIAL;

@@ -4,7 +4,8 @@ sealed class Probe(Process process, string provider)
 {
     public string Provider => provider;
 
-    public static void Run(string executable, string suite, IReadOnlyList<string> args, Action<Probe> check)
+    public static void Run(string executable, string suite, IReadOnlyList<string> args, Action<Probe> check,
+        string? opensslTrustFile = null, string? opensslTrustDirectory = null)
     {
         var start = new ProcessStartInfo(Path.GetFullPath(executable))
         {
@@ -14,6 +15,11 @@ sealed class Probe(Process process, string provider)
             StandardInputEncoding = new UTF8Encoding(false),
             ArgumentList = { "--" + suite }
         };
+        if (opensslTrustFile != null)
+        {
+            start.Environment["SSL_CERT_FILE"] = opensslTrustFile;
+            start.Environment["SSL_CERT_DIR"] = opensslTrustDirectory ?? Path.GetDirectoryName(opensslTrustFile);
+        }
         foreach (var arg in args) start.ArgumentList.Add(arg);
         string label = args.Count == 0 ? suite : $"{suite}/{args[0]}";
         using var process = Process.Start(start) ?? throw new InvalidOperationException($"Cannot start {label} probe");

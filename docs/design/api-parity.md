@@ -34,10 +34,9 @@ use [.NET 11](interop.md) and the [OpenSF baseline](opensf.md).
 | [Signature bytes](crypto.md#signature-profiles) | Require explicit profiles. ECDSA uses DER, not fixed-width `r \|\| s`. | .NET ECDSA defaults to P1363; request `Rfc3279DerSequence`. Raw signatures cannot replace OpenSF `SignMessage` output, which is a PKCS#7 message. |
 | [Self-signing](issuance.md) | Retain the signer, require explicit dates, and require CA status and certificate-signing usage together. | .NET permits more extension and subject forms. OpenSF backdates by one day and can write key material; SSC does neither implicitly. |
 | [CMS encryption](cms.md) | RSA-OAEP SHA-256, MGF1 SHA-256, AES-256-CBC and explicit recipient collections. SKI addressing requires an SKI extension. | Specify `RSAEncryptionPadding.OaepSHA256` in .NET. SSC rejects the legacy RSA key transport used by default OpenSF writers. |
-| [CMS signing](cms.md#signed-data) | One issuer/serial signer, one embedded certificate, SHA-256 and no attributes. Signing enforces KeyUsage. | Use `EndCertOnly` and `CheckSignature(true)` in .NET. SSC neither validates chains nor reproduces OpenSF account derivation. |
+| [CMS signing](cms.md#signed-data) | One issuer/serial signer, one embedded certificate, SHA-256 and no attributes. Signing enforces KeyUsage. | Use `EndCertOnly` and `CheckSignature(true)` in .NET. Chain validation is separate from signature verification. |
 
-Legacy Windows CryptoAPI key acquisition and chain validation are
-**not** intentional incompatibilities. Their status is tracked below.
+Legacy Windows CryptoAPI key acquisition is still pending.
 NCrypt acquisition is supported, but a Crypt32 property is not proof that
 the caller has permission to use the key.
 
@@ -74,8 +73,9 @@ the caller has permission to use the key.
 
 | .NET reference | OpenSF counterpart or use | SSC contract | Status |
 | --- | --- | --- | --- |
-| `MatchesHostname` | `SecurityContextSsl::VerifyAsServerAuthCert` | [DNS/IP matching](identity.md); CN fallback opt-in | Planned |
-| `X509Chain`, `X509ChainPolicy`, `X509ChainStatusFlags` | `GetCertificateChain`, `VerifyCertificate` | [Trust, extra intermediates, time, purposes and per-element status](validation.md) | Planned |
+| `MatchesHostname` | `SecurityContextSsl::VerifyAsServerAuthCert` | [DNS/IP matching](identity.md#names); wildcard and CN switches default on, bounded ASCII input | Supported |
+| `X509Chain`, `X509ChainPolicy`, `X509ChainTrustMode`, `X509ChainStatusFlags` | `GetCertificateChain`, `VerifyCertificate` | [System and custom root trust, extra intermediates, verification time and per-element status](validation.md) | Partial |
+| `X509ChainPolicy.ApplicationPolicy` | `GetCertChainContext`, `CertCheckEnhancedKeyUsage` | [All requested EKUs, including client/server purposes and issuer restrictions](validation.md#application-policy) | Supported |
 | `X509RevocationMode`, `X509RevocationFlag` | `ApplyCrlCheckingFlag` | [Explicit mode, independent scope, offline CRLs](revocation.md) | Planned |
 | `X509VerificationFlags` (revocation exceptions) | `IgnoreCrlOfflineError` | [Stage and depth diagnostics](validation.md); only OpenSF decides exceptions | Planned |
 | Online revocation and caching | CRL availability diagnostics | [Bounded CRL retrieval and OCSP](revocation.md) | Planned |

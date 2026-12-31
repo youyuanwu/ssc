@@ -8,6 +8,8 @@ import ssc.x509;
 export namespace ssc::x509::detail {
 
 extern const error_source file_error_source;
+extern const std::filesystem::path::value_type path_list_separator;
+result<std::filesystem::path::string_type> path_setting(const char* variable, const char* fallback);
 result<std::filesystem::path> identity_file_path(const std::filesystem::path& path);
 result<void> publish_identity_file(const std::filesystem::path& path,
     const std::filesystem::path& temporary, byte_view data);

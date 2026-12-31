@@ -47,6 +47,9 @@ target_link_libraries(ssc_test_identity PUBLIC ssc::x509_modules)
 
 add_executable(ssc_x509_test X509.Test.cpp)
 target_link_libraries(ssc_x509_test PRIVATE ssc_test_identity ${ssc_ut})
+if(SSC_ENABLE_OPENSSL AND OPENSSL_VERSION VERSION_LESS 4)
+    target_compile_definitions(ssc_x509_test PRIVATE TEST_OPENSSL_3)
+endif()
 add_test(NAME ssc.x509 COMMAND ssc_x509_test WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 
 add_executable(ssc_cms_test Cms.Test.cpp)
@@ -64,11 +67,15 @@ if(SSC_ENABLE_CNG)
 endif()
 
 add_executable(ssc_dotnet_probe EXCLUDE_FROM_ALL
-    dotnet/main.cpp dotnet/Identity.cpp dotnet/Certificates.cpp dotnet/Stores.cpp
-    dotnet/Enveloped.cpp dotnet/Signatures.cpp dotnet/Signed.cpp dotnet/Pkcs12.cpp
+    dotnet/main.cpp dotnet/Identity.cpp dotnet/Certificates.cpp dotnet/Stores.cpp dotnet/Chains.cpp
+    dotnet/Hostnames.cpp dotnet/Enveloped.cpp dotnet/Signatures.cpp dotnet/Signed.cpp dotnet/Pkcs12.cpp
     dotnet/WindowsKeys.cpp)
 target_sources(ssc_dotnet_probe PRIVATE FILE_SET CXX_MODULES FILES dotnet/Probe.cppm)
 target_link_libraries(ssc_dotnet_probe PRIVATE ssc::cms_modules)
+if(SSC_ENABLE_OPENSSL)
+    target_compile_definitions(ssc_dotnet_probe PRIVATE TEST_OPENSSL)
+    target_link_libraries(ssc_dotnet_probe PRIVATE OpenSSL::Crypto)
+endif()
 if(SSC_ENABLE_CNG)
     target_sources(ssc_dotnet_probe PRIVATE dotnet/WindowsIdentities.cpp)
     target_compile_definitions(ssc_dotnet_probe PRIVATE TEST_CNG)

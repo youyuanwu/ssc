@@ -1,6 +1,7 @@
 module ssc.x509.backend;
 import std;
 import ssc.native.windows;
+import :windows_certificate;
 
 using namespace ssc::native::windows;
 
@@ -61,8 +62,7 @@ static result<bytes> encode_extension(const request_extension& ext)
         return encode(X509_KEY_USAGE, &bits);
     }
     if (auto eku = std::get_if<enhanced_key_usage>(&ext)) {
-        std::vector<LPSTR> ids;
-        for (const auto& oid : eku->purposes) ids.push_back(const_cast<char*>(oid.c_str()));
+        auto ids = windows::purpose_ids(eku->purposes);
         CERT_ENHKEY_USAGE purposes{static_cast<DWORD>(ids.size()), ids.data()};
         return encode(X509_ENHANCED_KEY_USAGE, &purposes);
     }
@@ -85,13 +85,6 @@ static result<bytes> encode_extension(const request_extension& ext)
     }
     auto id = blob(std::get<subject_key_identifier>(ext).key_identifier);
     return encode(X509_OCTET_STRING, &id);
-}
-
-static FILETIME file_time(std::chrono::sys_seconds time)
-{
-    using namespace std::chrono;
-    auto ticks = static_cast<std::uint64_t>((time - sys_days{year{1601}/January/1}).count()) * 10'000'000;
-    return {static_cast<DWORD>(ticks), static_cast<DWORD>(ticks >> 32)};
 }
 
 result<bytes> windows_pss_parameters()
@@ -123,8 +116,8 @@ result<bytes> windows_self_sign(const issuance& request)
     info.SerialNumber = {sizeof(serial), serial};
     info.Subject = info.Issuer = blob(request.subject);
     info.SubjectPublicKeyInfo = *public_info;
-    info.NotBefore = file_time(request.not_before);
-    info.NotAfter = file_time(request.not_after);
+    info.NotBefore = windows::file_time(request.not_before);
+    info.NotAfter = windows::file_time(request.not_after);
     auto rsa = std::to_array(szOID_RSA_SSA_PSS);
     auto pkcs1 = std::to_array(szOID_RSA_SHA256RSA);
     auto ec = std::to_array(szOID_ECDSA_SHA256);

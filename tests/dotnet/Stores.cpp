@@ -17,6 +17,23 @@ void check_stores(const provider_context& ctx)
             std::cout << (location == store_location::current_user ? "CurrentUser." : "LocalMachine.")
                 << (name == store_name::root ? "Root" : "CertificateAuthority") << '='
                 << snapshot.size() << ':' << crypto::to_hex(digest.value) << ':' << hits << '\n';
+            if (location == store_location::current_user) {
+                for (;;) {
+                    auto der = read_bytes("system-certificate");
+                    if (der.empty()) break;
+                    auto cert = certificate_loader::load(ctx, der).value();
+                    auto path = chain::build(cert).value();
+                    std::cout << "system-trusted=" << path.trusted << "\nsystem-status="
+                        << std::to_underlying(path.status) << std::endl;
+                    if (name == store_name::root && path.trusted) {
+                        chain_policy policy(ctx);
+                        policy.trust_mode = chain_trust_mode::custom_root_trust;
+                        if (chain::build(cert, policy).value().trusted) {
+                            throw std::runtime_error("Empty custom trust accepted a system root");
+                        }
+                    }
+                }
+            }
         }
     }
 }

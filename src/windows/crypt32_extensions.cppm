@@ -1,6 +1,7 @@
 module ssc.x509.backend:windows_extensions;
 import std;
 import ssc.native.windows;
+import ssc.crypto.windows;
 import :types;
 import :windows_names;
 import ssc.x509.der;
@@ -58,44 +59,44 @@ result<void> purposes(byte_view input, enhanced_key_usage& value)
 
 result<void> alt_names(byte_view input, subject_alternative_name& value)
 {
-    auto names = decode_object<CERT_ALT_NAME_INFO>(X509_ALTERNATE_NAME, input);
+    // Crypt32 truncates trailing NULs and rejects interior NULs in IA5Strings.
+    // Preserve the full length; only the hostname matcher permits such entries.
+    auto sequence = decode_object<CRYPT_SEQUENCE_OF_ANY>(X509_SEQUENCE_OF_ANY, input);
+    if (!sequence) return win_error("CryptDecodeObjectEx(GeneralNames)");
+    std::vector<CRYPT_DER_BLOB> non_text;
+    for (const auto& blob : std::span(sequence->rgValue, sequence->cValue)) {
+        auto item = der::reader(std::as_bytes(std::span(blob.pbData, blob.cbData))).take();
+        if (!item) return der::invalid("GeneralName");
+        if (item->tag != 0x81 && item->tag != 0x82 && item->tag != 0x86) {
+            if (item->value.empty()) return der::invalid("GeneralName");
+            non_text.push_back(blob);
+            continue;
+        }
+        if (!std::ranges::all_of(item->value, [](std::byte b) { return der::octet(b) < 128; })) {
+            return der::invalid("GeneralName text");
+        }
+        auto& out = item->tag == 0x82 ? value.dns_names : item->tag == 0x81 ? value.emails : value.uris;
+        out.emplace_back(reinterpret_cast<const char*>(item->value.data()), item->value.size());
+    }
+    if (non_text.empty()) return {};
+
+    // Validate IP and other names independently of the length-delimited text.
+    auto encoded = crypto::detail::encode_sequence(non_text);
+    if (!encoded) return std::unexpected(encoded.error());
+    auto names = decode_object<CERT_ALT_NAME_INFO>(X509_ALTERNATE_NAME, *encoded);
     if (!names) return win_error("CryptDecodeObjectEx(X509_ALTERNATE_NAME)");
-    if (!names->cAltEntry) return der::invalid("subject alternative name");
-    // Crypt32 returns NUL-terminated strings and drops the original GeneralName tags.
-    auto sequence = der::reader(input).take();
-    if (!sequence || sequence->tag != 0x30) return der::invalid("subject alternative name");
-    der::reader raw(sequence->value);
+    if (names->cAltEntry != non_text.size()) return der::invalid("GeneralNames");
     for (DWORD i = 0; i < names->cAltEntry; ++i) {
-        auto item = raw.take();
         const auto& entry = names->rgAltEntry[i];
-        if (!item || item->value.empty() || (item->tag & 31) + 1 != entry.dwAltNameChoice) {
-            return der::invalid("GeneralName");
-        }
-        switch (entry.dwAltNameChoice) {
-        case CERT_ALT_NAME_DNS_NAME:
-        case CERT_ALT_NAME_RFC822_NAME:
-        case CERT_ALT_NAME_URL: {
-            auto kind = entry.dwAltNameChoice;
-            auto text = kind == CERT_ALT_NAME_DNS_NAME ? entry.pwszDNSName :
-                kind == CERT_ALT_NAME_RFC822_NAME ? entry.pwszRfc822Name : entry.pwszURL;
-            if (!text || !std::ranges::equal(std::wstring_view(text), item->value,
-                [](wchar_t c, std::byte b) { return c < 128 && c == der::octet(b); })) {
-                return der::invalid("GeneralName text");
-            }
-            auto& out = kind == CERT_ALT_NAME_DNS_NAME ? value.dns_names :
-                kind == CERT_ALT_NAME_RFC822_NAME ? value.emails : value.uris;
-            out.emplace_back(reinterpret_cast<const char*>(item->value.data()), item->value.size());
-            break;
-        }
-        case CERT_ALT_NAME_IP_ADDRESS:
-            if (entry.IPAddress.cbData != 4 && entry.IPAddress.cbData != 16) return der::invalid("IP address");
-            value.ip_addresses.push_back(copy_bytes(entry.IPAddress.pbData, entry.IPAddress.cbData));
-            break;
-        default:
-            value.other_names.emplace_back(item->encoded.begin(), item->encoded.end());
+        const auto& blob = non_text[i];
+        if (entry.dwAltNameChoice == CERT_ALT_NAME_IP_ADDRESS) {
+            const auto& ip = entry.IPAddress;
+            if (blob.pbData[0] != 0x87 || (ip.cbData != 4 && ip.cbData != 16)) return der::invalid("IP address");
+            value.ip_addresses.push_back(copy_bytes(ip.pbData, ip.cbData));
+        } else {
+            value.other_names.push_back(copy_bytes(blob.pbData, blob.cbData));
         }
     }
-    if (!raw.empty()) return der::invalid("GeneralName");
     return {};
 }
 

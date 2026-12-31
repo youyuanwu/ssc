@@ -1,6 +1,7 @@
 module ssc.x509.backend:windows_names;
 import std;
 import ssc.native.windows;
+import ssc.x509.der;
 import :types;
 
 using namespace ssc::native::windows;
@@ -37,6 +38,51 @@ result<std::string> utf8(std::wstring_view value)
         return win_error("WideCharToMultiByte");
     }
     return text;
+}
+
+result<std::string> hostname_cn(byte_view subject)
+{
+    // X509_UNICODE_NAME rejects interior NULs even in unrelated attributes.
+    // Keep the original RDNs until the single eligible CN has been selected.
+    auto sets = decode_object<CRYPT_SEQUENCE_OF_ANY>(X509_SEQUENCE_OF_ANY, subject);
+    if (!sets) return win_error("CryptDecodeObjectEx(subject RDNs)");
+    std::optional<der::element> cn;
+    for (const auto& blob : std::span(sets->rgValue, sets->cValue)) {
+        auto set = der::reader(std::as_bytes(std::span(blob.pbData, blob.cbData))).take();
+        if (!set || set->tag != 0x31 || set->value.empty()) return der::invalid("X.500 RDN");
+        der::reader entries(set->value);
+        bool first = true;
+        while (!entries.empty()) {
+            auto field = der::take_name_field(entries);
+            if (!field) return std::unexpected(field.error());
+            constexpr std::byte common_name[]{std::byte{0x55}, std::byte{0x04}, std::byte{0x03}};
+            if (std::ranges::equal(field->oid, common_name)) {
+                if (cn || !first || !entries.empty()) return std::string{};
+                cn = field->value;
+            }
+            first = false;
+        }
+    }
+    if (!cn || cn->value.empty()) return std::string{};
+    std::string_view text(reinterpret_cast<const char*>(cn->value.data()), cn->value.size());
+    auto allowed = certificate_impl::check_hostname_cn(cn->tag, text);
+    if (!allowed) return std::unexpected(allowed.error());
+    if (!*allowed) return std::string{};
+    if (cn->tag == 0x0c && !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(),
+        static_cast<int>(text.size()), nullptr, 0)) {
+        return win_error("MultiByteToWideChar(CN)");
+    }
+    if (cn->tag != 0x1e) return std::string(text);
+
+    // BMPString uses big-endian UCS-2, not UTF-16 surrogate pairs.
+    if (text.size() % 2) return der::invalid("CN BMPString");
+    std::wstring bmp(text.size() / 2, L'\0');
+    std::memcpy(bmp.data(), text.data(), text.size());
+    for (auto& unit : bmp) {
+        unit = std::byteswap(unit);
+        if (unit >= 0xd800 && unit <= 0xdfff) return der::invalid("CN BMPString");
+    }
+    return utf8(bmp);
 }
 
 result<distinguished_name> decode_name(byte_view input)

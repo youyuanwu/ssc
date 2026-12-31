@@ -144,6 +144,9 @@ struct key_usage {
 
 struct enhanced_key_usage {
     static constexpr std::string_view oid = "2.5.29.37";
+    static constexpr char server_auth[] = "1.3.6.1.5.5.7.3.1";
+    static constexpr char client_auth[] = "1.3.6.1.5.5.7.3.2";
+    static constexpr char any[] = "2.5.29.37.0";
     std::vector<std::string> purposes;
 };
 
@@ -185,10 +188,13 @@ public:
 private:
     friend class certificate;
     friend class certificate_request;
+    friend class chain;
     static bool valid_oid(std::string_view oid);
+    static result<void> check_purpose_oids(std::span<const std::string> purposes);
     struct decoder {
         certificate_limits limits;
         const detail::backend* backend = nullptr;
+        bool for_hostname = false;
 
         template<class T>
         result<std::optional<typed_extension<T>>> get(result<std::optional<extension>> found) const
@@ -232,6 +238,8 @@ public:
     [[nodiscard]] result<distinguished_name> subject_name() const;
     [[nodiscard]] result<distinguished_name> issuer_name() const;
     [[nodiscard]] result<std::string> get_name_info(name_type type, bool for_issuer = false) const;
+    [[nodiscard]] result<bool> matches_hostname(std::string_view hostname,
+        bool allow_wildcards = true, bool allow_common_name = true) const;
     [[nodiscard]] result<std::string> serial_number() const;
     [[nodiscard]] result<bytes> serial_number_bytes() const;
     [[nodiscard]] result<bytes> normalized_serial_number() const;
@@ -261,6 +269,7 @@ public:
 private:
     friend class certificate_loader;
     friend class certificate_collection;
+    friend class chain;
     friend class certificate_store;
     friend struct detail::backend;
     friend struct detail::store_impl;
@@ -423,6 +432,66 @@ private:
 
     provider_context context_;
     std::vector<certificate> entries_;
+};
+
+enum class chain_trust_mode { system, custom_root_trust };
+
+// No issuer downloads or revocation checks in either trust mode.
+struct chain_policy {
+    chain_policy() = default;
+    explicit chain_policy(const provider_context& ctx) : custom_trust_store(ctx), extra_store(ctx) {}
+
+    chain_trust_mode trust_mode = chain_trust_mode::system;
+    certificate_collection custom_trust_store;
+    certificate_collection extra_store;
+    std::optional<std::chrono::sys_seconds> verification_time;
+    // All requested application-purpose OIDs must be permitted by the path.
+    std::vector<std::string> application_policy;
+};
+
+enum class chain_status_flags : std::uint32_t {
+    none = 0,
+    not_time_valid = 0x1,
+    revoked = 0x4,
+    not_signature_valid = 0x8,
+    not_valid_for_usage = 0x10,
+    untrusted_root = 0x20,
+    invalid_extension = 0x100,
+    invalid_policy_constraints = 0x200,
+    invalid_basic_constraints = 0x400,
+    partial_chain = 0x10000,
+    has_weak_signature = 0x100000,
+    explicit_distrust = 0x04000000,
+    has_not_supported_critical_extension = 0x08000000,
+    other = 0x80000000
+};
+
+constexpr chain_status_flags operator|(chain_status_flags a, chain_status_flags b) noexcept
+{
+    return static_cast<chain_status_flags>(std::to_underlying(a) | std::to_underlying(b));
+}
+
+constexpr chain_status_flags operator&(chain_status_flags a, chain_status_flags b) noexcept
+{
+    return static_cast<chain_status_flags>(std::to_underlying(a) & std::to_underlying(b));
+}
+
+struct chain_element {
+    certificate cert;
+    chain_status_flags status = chain_status_flags::none;
+    std::uint32_t native_status = 0;
+};
+
+struct chain_result {
+    bool trusted = false;
+    chain_status_flags status = chain_status_flags::none;
+    std::uint32_t native_status = 0;
+    std::vector<chain_element> elements; // Leaf first; index is the certificate depth.
+};
+
+class chain {
+public:
+    [[nodiscard]] static result<chain_result> build(const certificate& leaf, const chain_policy& policy = {});
 };
 
 enum class store_name { my, root, certificate_authority };

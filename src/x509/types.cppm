@@ -33,6 +33,9 @@ struct certificate_impl {
     virtual result<distinguished_name> subject() const = 0;
     virtual result<distinguished_name> issuer() const = 0;
     virtual result<std::string> attribute(const char* oid, bool for_issuer) const = 0;
+    // Empty when there is no single, unambiguous CN usable for hostname matching.
+    virtual result<std::string> hostname_common_name() const = 0;
+    static result<bool> check_hostname_cn(unsigned tag, std::string_view text);
     virtual result<bytes> serial_number() const = 0;
     virtual result<std::chrono::sys_seconds> not_before() const = 0;
     virtual result<std::chrono::sys_seconds> not_after() const = 0;
@@ -87,6 +90,7 @@ struct issuance {
 
 struct backend {
     static const certificate_impl& native(const certificate& cert) { return *cert.impl_; }
+    static certificate public_copy(const certificate& cert) { return certificate(cert.impl_); }
 
     result<bytes> (*encode_pkcs7)(std::span<const certificate>);
     result<void> (*verify_pkcs12_mac)(byte_view, std::string_view);
@@ -102,6 +106,7 @@ struct backend {
     result<void> (*authority_id)(byte_view, authority_key_identifier&);
     result<bytes> (*encode_subject)(const subject_fields&);
     result<bytes> (*self_sign)(const issuance&);
+    result<chain_result> (*build_chain)(const certificate&, const chain_policy&, std::chrono::sys_seconds);
     result<store_ptr> (*open_memory)(provider_context);
     result<store_ptr> (*open_system)(provider_context, store_name, store_location, open_mode) = nullptr;
 };

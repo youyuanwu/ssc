@@ -10,6 +10,22 @@ using namespace ssc::native::windows;
 
 namespace ssc::x509::detail::windows {
 
+std::vector<LPSTR> purpose_ids(std::span<const std::string> purposes)
+{
+    // Crypt32 borrows the OID strings but declares its input array as LPSTR*.
+    std::vector<LPSTR> ids;
+    ids.reserve(purposes.size());
+    for (const auto& oid : purposes) ids.push_back(const_cast<char*>(oid.c_str()));
+    return ids;
+}
+
+FILETIME file_time(std::chrono::sys_seconds time)
+{
+    using namespace std::chrono;
+    auto ticks = static_cast<std::uint64_t>((time - sys_days{year{1601}/January/1}).count()) * 10'000'000;
+    return {static_cast<DWORD>(ticks), static_cast<DWORD>(ticks >> 32)};
+}
+
 std::chrono::sys_seconds from_file_time(FILETIME time)
 {
     using namespace std::chrono;
@@ -90,6 +106,7 @@ struct windows_certificate final : certificate_impl {
 
     result<distinguished_name> subject() const override { return encoded_name(false).and_then(decode_name); }
     result<distinguished_name> issuer() const override { return encoded_name(true).and_then(decode_name); }
+    result<std::string> hostname_common_name() const override { return encoded_name(false).and_then(hostname_cn); }
 
     result<std::string> attribute(const char* oid, bool for_issuer) const override
     {

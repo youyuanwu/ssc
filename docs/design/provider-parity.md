@@ -11,7 +11,7 @@ portable fixtures.
 | Operation | SSC owns | Provider owns |
 | --- | --- | --- |
 | [PFX and PEM](parsing.md) | Framing, limits, algorithm admission, association and publication | Bounded cryptographic operations and key handles |
-| [Hostname](identity.md) | One DNS/IP matcher, wildcard rules and explicit legacy CN option | Decode certificate fields; validate the path and purpose |
+| [Hostname](identity.md) | One DNS/IP matcher with independently configurable wildcards and CN fallback | Decode certificate fields; validate the path and purpose separately |
 | [Chain](validation.md) | Policy, normalized results, check coverage and final verdict | Build and validate a path against the configured roots |
 | [Offline CRLs](revocation.md) | Select evidence, scope, freshness, issuer authorization and per-depth status | Verify signatures with the selected issuer key |
 | [TLS](native-interop.md) | Snapshot lifetime, preparation and publication | OpenSSL context or Schannel credential acquisition |
@@ -38,7 +38,7 @@ portable fixtures.
 | Plain PKCS#8 PEM pair; wrong key; encrypted key without password | Explicit plain import succeeds; wrong association fails; no prompting or retry |
 | Encrypted PKCS#8 DER and PEM, empty or binary password | Cross-provider round trip; reject the wrong password, unsupported profiles and counts above 1,000,000; retain export policy |
 | PFX exceeding a nested limit | Reject before the offending operation on all providers |
-| CN-only server; DNS SAN mismatch with matching CN; partial wildcard | Default mismatch in each case; legacy CN opt-in affects only the first |
+| CN-only server; DNS SAN mismatch with matching CN; partial wildcard | Only the first matches by default; disabling CN fallback rejects all three |
 | Valid fixed path with current supplied CRLs | Trusted regardless of ambient revocation cache |
 | Same path with only a warm native cache and no supplied CRLs | Unknown and untrusted under the offline default |
 | Unavailable evidence plus expired intermediate or wrong name | Never eligible for an OpenSF offline-only exception |
