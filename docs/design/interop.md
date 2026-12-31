@@ -42,6 +42,13 @@ rejects modified signatures and out-of-range RSA values without changing
 the OpenSSL error queue. Native fixtures cover the Windows epoch boundary,
 duplicate CRL numbers and unsupported indirect lists.
 
+In reverse, .NET issues subordinate CA certificates for SSC-generated
+public keys. SSC signs empty and populated lists with RSA PKCS#1, RSA-PSS
+and P-256. .NET loads each result, compares the signed fields to its own
+builder (including the issuer/serial fallback without SKI) and verifies
+the original signature using the CA public key. No private key crosses
+the pipe.
+
 The [revocation suite](../../tests/dotnet/Revocation.cs) compares `X509Chain`
 offline verdicts and per-depth flags for a disposable hierarchy without
 cached evidence, with and without advertised CRL and OCSP URLs. .NET has

@@ -96,6 +96,33 @@ result<bytes> windows_pss_parameters()
     return encode(PKCS_RSA_SSA_PSS_PARAMETERS, &pss);
 }
 
+static result<bytes> sign_object(LPCSTR type, auto& info, const crypto::private_key& signer,
+    crypto::signature_scheme scheme)
+{
+    auto rsa = std::to_array(szOID_RSA_SSA_PSS);
+    auto pkcs1 = std::to_array(szOID_RSA_SHA256RSA);
+    auto ec = std::to_array(szOID_ECDSA_SHA256);
+    bytes parameters;
+    if (scheme == crypto::signature_scheme::rsa_pss_sha256) {
+        auto encoded = windows_pss_parameters();
+        if (!encoded) return std::unexpected(encoded.error());
+        parameters = std::move(*encoded);
+        info.SignatureAlgorithm = {rsa.data(), blob(parameters)};
+    } else if (scheme == crypto::signature_scheme::rsa_pkcs1_sha256) {
+        parameters = {std::byte{5}, std::byte{0}};
+        info.SignatureAlgorithm = {pkcs1.data(), blob(parameters)};
+    } else {
+        info.SignatureAlgorithm.pszObjId = ec.data();
+    }
+    auto tbs = encode(type, &info);
+    if (!tbs) return std::unexpected(tbs.error());
+    auto signature = signer.sign(scheme, *tbs);
+    if (!signature) return std::unexpected(signature.error());
+    CERT_SIGNED_CONTENT_INFO signed_object{blob(*tbs), info.SignatureAlgorithm,
+        {static_cast<DWORD>(signature->size()), reinterpret_cast<BYTE*>(signature->data()), 0}};
+    return encode(X509_CERT, &signed_object, CRYPT_ENCODE_NO_SIGNATURE_BYTE_REVERSAL_FLAG);
+}
+
 result<bytes> windows_self_sign(const issuance& request)
 {
     auto key = request.signer.public_key();
@@ -118,21 +145,6 @@ result<bytes> windows_self_sign(const issuance& request)
     info.SubjectPublicKeyInfo = *public_info;
     info.NotBefore = windows::file_time(request.not_before);
     info.NotAfter = windows::file_time(request.not_after);
-    auto rsa = std::to_array(szOID_RSA_SSA_PSS);
-    auto pkcs1 = std::to_array(szOID_RSA_SHA256RSA);
-    auto ec = std::to_array(szOID_ECDSA_SHA256);
-    bytes parameters;
-    if (request.scheme == crypto::signature_scheme::rsa_pss_sha256) {
-        auto encoded = windows_pss_parameters();
-        if (!encoded) return std::unexpected(encoded.error());
-        parameters = std::move(*encoded);
-        info.SignatureAlgorithm = {rsa.data(), blob(parameters)};
-    } else if (request.scheme == crypto::signature_scheme::rsa_pkcs1_sha256) {
-        parameters = {std::byte{5}, std::byte{0}};
-        info.SignatureAlgorithm = {pkcs1.data(), blob(parameters)};
-    } else {
-        info.SignatureAlgorithm.pszObjId = ec.data();
-    }
     std::vector<bytes> values;
     std::vector<CERT_EXTENSION> extensions;
     values.reserve(request.extensions.size());
@@ -144,13 +156,65 @@ result<bytes> windows_self_sign(const issuance& request)
     }
     info.cExtension = static_cast<DWORD>(extensions.size());
     info.rgExtension = extensions.data();
-    auto tbs = encode(X509_CERT_TO_BE_SIGNED, &info);
-    if (!tbs) return std::unexpected(tbs.error());
-    auto signature = request.signer.sign(request.scheme, *tbs);
-    if (!signature) return std::unexpected(signature.error());
-    CERT_SIGNED_CONTENT_INFO cert{blob(*tbs), info.SignatureAlgorithm,
-        {static_cast<DWORD>(signature->size()), reinterpret_cast<BYTE*>(signature->data()), 0}};
-    return encode(X509_CERT, &cert, CRYPT_ENCODE_NO_SIGNATURE_BYTE_REVERSAL_FLAG);
+    return sign_object(X509_CERT_TO_BE_SIGNED, info, request.signer, request.scheme);
+}
+
+result<bytes> windows_sign_crl(const crl_issuance& request)
+{
+    const auto& ca = *windows_handle(request.issuer)->pCertInfo;
+    CERT_AUTHORITY_KEY_ID2_INFO authority{};
+    CERT_ALT_NAME_ENTRY directory{};
+    if (!request.key_identifier.empty()) {
+        authority.KeyId = blob(request.key_identifier);
+    } else {
+        directory.dwAltNameChoice = CERT_ALT_NAME_DIRECTORY_NAME;
+        directory.DirectoryName = ca.Issuer;
+        authority.AuthorityCertIssuer = {1, &directory};
+        authority.AuthorityCertSerialNumber = ca.SerialNumber;
+    }
+    auto aki = encode(X509_AUTHORITY_KEY_ID2, &authority);
+    if (!aki) return std::unexpected(aki.error());
+    bytes magnitude(request.number.rbegin(), request.number.rend());
+    auto value = blob(magnitude);
+    auto number = encode(X509_MULTI_BYTE_UINT, &value);
+    if (!number) return std::unexpected(number.error());
+    auto authority_oid = std::to_array(szOID_AUTHORITY_KEY_IDENTIFIER2);
+    auto number_oid = std::to_array(szOID_CRL_NUMBER);
+    auto reason_oid = std::to_array(szOID_CRL_REASON_CODE);
+    CERT_EXTENSION extensions[]{{authority_oid.data(), false, blob(*aki)}, {number_oid.data(), false, blob(*number)}};
+
+    CRL_INFO info{};
+    info.dwVersion = CRL_V2;
+    info.Issuer = ca.Subject;
+    info.ThisUpdate = windows::file_time(request.this_update);
+    info.NextUpdate = windows::file_time(request.next_update);
+    info.cExtension = std::size(extensions);
+    info.rgExtension = extensions;
+    std::vector<CRL_ENTRY> entries(request.entries.size());
+    std::vector<bytes> serials(entries.size());
+    std::vector<CERT_EXTENSION> reasons(entries.size());
+    std::map<revocation_reason, bytes> encoded_reasons;
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        const auto& source = request.entries[i];
+        serials[i].assign(source.serial_number.rbegin(), source.serial_number.rend());
+        entries[i].SerialNumber = blob(serials[i]);
+        entries[i].RevocationDate = windows::file_time(source.revocation_time);
+        if (source.reason) {
+            auto [it, added] = encoded_reasons.try_emplace(*source.reason);
+            if (added) {
+                DWORD reason = std::to_underlying(*source.reason);
+                auto data = encode(X509_ENUMERATED, &reason);
+                if (!data) return std::unexpected(data.error());
+                it->second = std::move(*data);
+            }
+            reasons[i] = {reason_oid.data(), false, blob(it->second)};
+            entries[i].cExtension = 1;
+            entries[i].rgExtension = &reasons[i];
+        }
+    }
+    info.cCRLEntry = static_cast<DWORD>(entries.size());
+    info.rgCRLEntry = entries.data();
+    return sign_object(X509_CERT_CRL_TO_BE_SIGNED, info, request.signer, request.scheme);
 }
 
 }

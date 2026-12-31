@@ -40,10 +40,12 @@ using ::d2i_PrivateKey, ::d2i_PKCS8_PRIV_KEY_INFO, ::i2d_PKCS8_PRIV_KEY_INFO, ::
 
 using ::ASN1_BIT_STRING, ::ASN1_BIT_STRING_free, ::ASN1_BIT_STRING_new, ::ASN1_BIT_STRING_set_bit;
 using ::ASN1_INTEGER_get_uint64, ::ASN1_INTEGER_new, ::ASN1_INTEGER_set_uint64, ::ASN1_OBJECT, ::ASN1_OBJECT_free;
+using ::ASN1_INTEGER_free, ::d2i_ASN1_INTEGER, ::ASN1_put_object, ::ASN1_object_size;
+using ::ASN1_ENUMERATED, ::ASN1_ENUMERATED_new, ::ASN1_ENUMERATED_set, ::ASN1_ENUMERATED_free;
 using ::ASN1_OCTET_STRING, ::ASN1_OCTET_STRING_free, ::ASN1_OCTET_STRING_new, ::ASN1_OCTET_STRING_set;
 using ::ASN1_STRING, ::ASN1_STRING_get0_data, ::ASN1_STRING_length, ::ASN1_STRING_set;
 using ::ASN1_STRING_to_UTF8, ::ASN1_STRING_type, ::ASN1_STRING_type_new;
-using ::ASN1_TIME, ::ASN1_TIME_adj, ::ASN1_TIME_check, ::ASN1_TIME_to_tm;
+using ::ASN1_TIME, ::ASN1_TIME_adj, ::ASN1_TIME_check, ::ASN1_TIME_to_tm, ::ASN1_TIME_new, ::ASN1_TIME_free;
 using ::OBJ_obj2txt, ::OBJ_txt2nid, ::OBJ_txt2obj, ::d2i_ASN1_BIT_STRING, ::d2i_ASN1_OBJECT, ::d2i_ASN1_OCTET_STRING;
 
 using ::X509, ::X509_free, ::X509_new, ::X509_add1_ext_i2d, ::X509_get_ext, ::X509_get_ext_by_OBJ, ::X509_get_ext_count;
@@ -59,6 +61,12 @@ using ::X509_STORE_CTX_get_error, ::X509_STORE_CTX_get_error_depth, ::X509_STORE
 using ::X509_ALGOR, ::X509_ALGOR_free, ::X509_ALGOR_get0, ::X509_PUBKEY_get0_param, ::X509_SIG, ::X509_SIG_free;
 using ::X509_EXTENSION_get_critical, ::X509_EXTENSION_get_data, ::X509_EXTENSION_get_object;
 using ::X509_CRL, ::d2i_X509_CRL, ::X509_CRL_free, ::X509_CRL_verify, ::X509_CRL_get_issuer;
+using ::X509_CRL_new, ::X509_CRL_set_version, ::X509_CRL_set_issuer_name, ::X509_CRL_sign_ctx, ::i2d_X509_CRL;
+using ::X509_CRL_set1_lastUpdate, ::X509_CRL_set1_nextUpdate, ::X509_CRL_add0_revoked;
+using ::X509_CRL_add1_ext_i2d, ::X509_CRL_add_ext, ::X509_EXTENSION, ::X509_EXTENSION_free;
+using ::X509V3_CTX, ::X509V3_set_ctx, ::X509V3_EXT_nconf_nid;
+using ::X509_REVOKED_new, ::X509_REVOKED_free, ::X509_REVOKED_add1_ext_i2d;
+using ::X509_REVOKED_set_serialNumber, ::X509_REVOKED_set_revocationDate;
 using ::X509_CRL_get_signature_nid, ::OBJ_find_sigid_algs;
 using ::X509_CRL_get0_lastUpdate, ::X509_CRL_get0_nextUpdate, ::X509_CRL_get_REVOKED;
 using ::X509_CRL_get_ext_count, ::X509_CRL_get_ext, ::X509_REVOKED, ::X509_REVOKED_get0_revocationDate;
@@ -147,6 +155,7 @@ inline constexpr auto mbstring_utf8 = MBSTRING_UTF8;
 inline constexpr auto v_asn1_bmpstring = V_ASN1_BMPSTRING;
 inline constexpr auto v_asn1_ia5string = V_ASN1_IA5STRING;
 inline constexpr auto v_asn1_neg_integer = V_ASN1_NEG_INTEGER;
+inline constexpr auto v_asn1_integer = V_ASN1_INTEGER;
 inline constexpr auto v_asn1_numericstring = V_ASN1_NUMERICSTRING;
 inline constexpr auto v_asn1_octet_string = V_ASN1_OCTET_STRING;
 inline constexpr auto v_asn1_printablestring = V_ASN1_PRINTABLESTRING;
@@ -162,6 +171,9 @@ inline constexpr auto nid_basic_constraints = NID_basic_constraints;
 inline constexpr auto nid_ext_key_usage = NID_ext_key_usage;
 inline constexpr auto nid_hmac_sha256 = NID_hmacWithSHA256;
 inline constexpr auto nid_key_usage = NID_key_usage;
+inline constexpr auto nid_crl_reason = NID_crl_reason;
+inline constexpr auto nid_crl_number = NID_crl_number;
+inline constexpr auto nid_authority_key_identifier = NID_authority_key_identifier;
 inline constexpr auto nid_subject_alt_name = NID_subject_alt_name;
 inline constexpr auto nid_subject_key_identifier = NID_subject_key_identifier;
 

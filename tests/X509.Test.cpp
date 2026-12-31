@@ -250,6 +250,103 @@ int main()
         }
     };
 
+    "crl_builder_keeps_signed_snapshots_and_removes_only_the_last_duplicate"_test = [] {
+        auto at = sys_days{year{2025}/January/1};
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = checked(provider_context::create(choice));
+            auto signer = checked(crypto::private_key::generate_ec(ctx, crypto::ec_curve::nist_p256));
+            auto scheme = crypto::signature_scheme::ecdsa_p256_sha256;
+            auto request = checked(certificate_request::create("CN=SSC CRL root", signer, scheme));
+            request.add_extension(basic_constraints{true, {}}, true).value();
+            request.add_extension(key_usage{key_usage_flags::key_cert_sign | key_usage_flags::crl_sign}, true).value();
+            auto ca = checked(request.create_self_signed(at - 24h, at + 48h));
+            auto serial = checked(ca.serial_number_bytes());
+            certificate_revocation_list_builder builder;
+            expect(!builder.build(ca, -1, at + 24h, scheme, at));
+            expect(!builder.build(ca, 1, at, scheme, at));
+            expect(!builder.build(ca, byte_view{}, at + 24h, scheme, at));
+            expect(!builder.build(ca, as_bytes("\x00\x01"sv), at + 24h, scheme, at));
+            auto mismatch = builder.build(ca, 1, at + 24h, crypto::signature_scheme::rsa_pss_sha256, at);
+            expect(!mismatch && mismatch.error().code == crypto::key_errc::incompatible_key);
+            auto empty = checked(builder.build(ca, 0, at + 24h, scheme, at));
+            expect(empty.entries().empty() && empty.number() == bytes{std::byte{}});
+            expect(!builder.remove_entry(serial));
+            builder.add_entry(ca, at - 1s, revocation_reason::key_compromise).value();
+            builder.add_entry(serial, at, revocation_reason::certificate_hold).value();
+            auto two = checked(builder.build(ca, 128, at + 24h, scheme, at));
+            expect(two.entries().size() == 2 && two.find(serial)->reason == revocation_reason::certificate_hold);
+            expect(builder.remove_entry(serial));
+            auto one = checked(builder.build(ca, 129, at + 24h, scheme, at));
+            expect(one.entries().size() == 1 && one.entries().front().reason == revocation_reason::key_compromise);
+            expect(two.entries().size() == 2 && empty.entries().empty());
+            for (auto target : {provider::cng, provider::openssl}) {
+                if (!provider_context::available(target)) continue;
+                auto other = checked(provider_context::create(target));
+                auto root = checked(certificate_loader::load(other, ca.raw_data()));
+                auto list = checked(certificate_revocation_list::load(other, one.export_der()));
+                expect(checked(list.verify_signature(root)));
+                chain_policy policy(other);
+                policy.trust_mode = chain_trust_mode::custom_root_trust;
+                checked(policy.custom_trust_store.add(root));
+                policy.verification_time = at;
+                policy.revocation_mode = revocation_mode::offline;
+                policy.revocation_flag = revocation_flag::entire_chain;
+                policy.crls = {list};
+                auto path = checked(chain::build(root, policy));
+                expect(!path.trusted && path.status == chain_status_flags::revoked);
+            }
+        }
+    };
+
+    "crl_builder_moves_transfer_the_serial_byte_budget_with_the_entries"_test = [] {
+        certificate_revocation_list_builder source;
+        const bytes serial(8192, std::byte{1});
+        for (std::size_t i = 0; i < crl_limits{}.max_der_bytes / serial.size(); ++i) {
+            source.add_entry(serial).value();
+        }
+        auto small = as_bytes("\x01"sv);
+        auto moved = std::move(source);
+        expect(source.add_entry(small).has_value());
+        auto full = moved.add_entry(small);
+        expect(!full && full.error().code == errc::limit_exceeded);
+
+        source = std::move(moved);
+        expect(moved.add_entry(small).has_value());
+        expect(!source.remove_entry(small));
+        expect(source.remove_entry(serial));
+        expect(source.add_entry(serial).has_value());
+    };
+
+    "crl_builder_rejects_invalid_entries_and_unauthorized_issuers"_test = [] {
+        auto at = sys_days{year{2025}/January/1};
+        certificate_revocation_list_builder builder;
+        for (auto serial : {""sv, "\x00\x01"sv, "\xff\x80"sv}) {
+            auto invalid = builder.add_entry(as_bytes(serial), at);
+            expect(!invalid && invalid.error().code == errc::invalid_argument);
+        }
+        for (auto reason : {revocation_reason::remove_from_crl, revocation_reason::aa_compromise,
+            static_cast<revocation_reason>(7), static_cast<revocation_reason>(12)}) {
+            auto invalid = builder.add_entry(as_bytes("\x01"sv), at, reason);
+            expect(!invalid && invalid.error().code == errc::invalid_argument);
+        }
+        expect(!builder.add_entry(as_bytes("\x01"sv), sys_seconds::max()));
+        auto scheme = crypto::signature_scheme::rsa_pkcs1_sha256;
+        auto key = checked(crypto::private_key::generate_rsa(2048));
+        auto request = checked(certificate_request::create("CN=Not authorized", key, scheme));
+        auto bare = checked(request.create_self_signed(at, at + 24h));
+        auto invalid = builder.build(bare, 1, at + 24h, scheme, at);
+        expect(!invalid && invalid.error().code == errc::invalid_argument);
+        request.add_extension(basic_constraints{true, {}}, true).value();
+        request.add_extension(key_usage{key_usage_flags::key_cert_sign}, true).value();
+        auto ca = checked(request.create_self_signed(at, at + 24h));
+        auto denied = builder.build(ca, 1, at + 24h, scheme, at);
+        expect(!denied && denied.error().code == errc::invalid_argument);
+        auto public_only = checked(certificate_loader::load(ca.raw_data()));
+        auto missing = builder.build(public_only, 1, at + 24h, scheme, at);
+        expect(!missing && missing.error().code == crypto::key_errc::key_not_found);
+    };
+
     "crl_inspection_preserves_v1_entries_without_assuming_trust_or_freshness"_test = [] {
         using crl = certificate_revocation_list;
         // A v1 list with no nextUpdate or extensions and a deliberately invalid signature.

@@ -21,6 +21,9 @@ bool mixed_round_trip()
     if (!hostname || !*hostname) return false;
     auto invalid_crl = ssc::x509::certificate_revocation_list::load(matches->at(0).raw_data());
     if (invalid_crl || invalid_crl.error().code != ssc::x509::certificate_errc::invalid_encoding) return false;
+    ssc::x509::certificate_revocation_list_builder builder;
+    auto serial = matches->at(0).serial_number_bytes();
+    if (!serial || !builder.add_entry(matches->at(0)) || !builder.remove_entry(*serial)) return false;
     ssc::x509::chain_policy policy;
     policy.trust_mode = ssc::x509::chain_trust_mode::custom_root_trust;
     policy.revocation_mode = ssc::x509::revocation_mode::offline;

@@ -24,11 +24,11 @@ result<std::chrono::sys_seconds> read_time(const ASN1_TIME* time)
 }
 
 template<auto Encode, class T>
-result<bytes> encode_der(const T* value)
+result<bytes> encode_der(const T* value, std::size_t limit = certificate_limits{}.max_der_bytes)
 {
     int size = Encode(value, nullptr);
     if (size <= 0) return failure("OpenSSL certificate encoding", errc::provider_failure);
-    if (static_cast<std::size_t>(size) > certificate_limits{}.max_der_bytes) {
+    if (static_cast<std::size_t>(size) > limit) {
         return std::unexpected(error{errc::limit_exceeded, "OpenSSL certificate encoding"});
     }
     bytes output(size);

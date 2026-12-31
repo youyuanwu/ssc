@@ -69,7 +69,7 @@ using ::HCERTCHAINENGINE, ::CERT_CHAIN_ENGINE_CONFIG, ::CERT_CHAIN_PARA, ::CERT_
 using ::CERT_CHAIN_POLICY_PARA, ::CERT_CHAIN_POLICY_STATUS, ::CertVerifyCertificateChainPolicy;
 using ::CertCreateCertificateChainEngine, ::CertFreeCertificateChainEngine, ::CertGetCertificateChain, ::CertFreeCertificateChain;
 using ::CertCreateCertificateContext, ::CertDeleteCertificateFromStore, ::CertDuplicateCertificateContext;
-using ::CRL_CONTEXT, ::CertCreateCRLContext, ::CertFreeCRLContext, ::CryptVerifyCertificateSignatureEx;
+using ::CRL_CONTEXT, ::CRL_ENTRY, ::CRL_INFO, ::CertCreateCRLContext, ::CertFreeCRLContext, ::CryptVerifyCertificateSignatureEx;
 using ::CryptFindOIDInfo, ::CryptGetObjectUrl;
 using ::CertEnumCertificateContextProperties, ::CertEnumCertificatesInStore, ::CertFindCertificateInStore;
 using ::CertFindExtension, ::CertFreeCertificateContext, ::CertGetCertificateContextProperty, ::CertGetNameStringW;
@@ -228,6 +228,8 @@ inline const auto x509_authority_key_id2 = X509_AUTHORITY_KEY_ID2;
 inline const auto x509_basic_constraints2 = X509_BASIC_CONSTRAINTS2;
 inline const auto x509_cert = X509_CERT;
 inline const auto x509_cert_to_be_signed = X509_CERT_TO_BE_SIGNED;
+inline const auto x509_cert_crl_to_be_signed = X509_CERT_CRL_TO_BE_SIGNED;
+inline const auto x509_enumerated = X509_ENUMERATED;
 inline const auto x509_ecc_private_key = X509_ECC_PRIVATE_KEY;
 inline const auto x509_ecc_signature = X509_ECC_SIGNATURE;
 inline const auto x509_enhanced_key_usage = X509_ENHANCED_KEY_USAGE;
@@ -241,6 +243,9 @@ inline const auto x509_sequence_of_any = X509_SEQUENCE_OF_ANY;
 inline const auto x509_unicode_name = X509_UNICODE_NAME;
 
 inline constexpr char oid_country_name[] = szOID_COUNTRY_NAME;
+inline constexpr char oid_crl_number[] = szOID_CRL_NUMBER;
+inline constexpr char oid_crl_reason_code[] = szOID_CRL_REASON_CODE;
+inline constexpr char oid_authority_key_identifier2[] = szOID_AUTHORITY_KEY_IDENTIFIER2;
 inline constexpr char oid_ecc_curve_p256[] = szOID_ECC_CURVE_P256;
 inline constexpr char oid_ecc_public_key[] = szOID_ECC_PUBLIC_KEY;
 inline constexpr char oid_ecdsa_sha256[] = szOID_ECDSA_SHA256;
@@ -290,6 +295,7 @@ inline constexpr auto cert_system_store_current_user = CERT_SYSTEM_STORE_CURRENT
 inline constexpr auto cert_system_store_local_machine = CERT_SYSTEM_STORE_LOCAL_MACHINE;
 inline constexpr auto cert_v1 = CERT_V1;
 inline constexpr auto cert_v3 = CERT_V3;
+inline constexpr auto crl_v2 = CRL_V2;
 
 inline constexpr auto cert_id_issuer_serial_number = CERT_ID_ISSUER_SERIAL_NUMBER;
 inline constexpr auto cert_id_key_identifier = CERT_ID_KEY_IDENTIFIER;

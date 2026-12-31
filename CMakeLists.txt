@@ -69,6 +69,7 @@ target_sources(ssc_x509 PRIVATE
     src/x509/certificate_request.cpp
     src/x509/chain.cpp
     src/x509/crl.cpp
+    src/x509/crl_builder.cpp
     src/x509/der.cpp
     src/x509/distinguished_name.cpp
     src/x509/extensions.cpp

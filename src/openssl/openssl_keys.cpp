@@ -82,21 +82,32 @@ EVP_PKEY* openssl_handle(const private_key& key)
     return static_cast<const openssl_private_key&>(*retained).key.get();
 }
 
-result<void> sign_certificate(const private_key& signer, signature_scheme scheme, X509* certificate)
+static result<void> sign_object(const private_key& signer, signature_scheme scheme, auto* object,
+    auto sign, std::string_view operation)
 {
     auto key = openssl_handle(signer);
-    if (!key) {
-        return std::unexpected(error{ssc::errc::provider_mismatch, "X509_sign_ctx"});
+    if (!key) return std::unexpected(error{ssc::errc::provider_mismatch, operation});
+    if constexpr (std::same_as<decltype(object), X509*>) {
+        if (X509_set_pubkey(object, key) != 1) return key_failure("X509_set_pubkey");
     }
-    if (X509_set_pubkey(certificate, key) != 1) return key_failure("X509_set_pubkey");
     std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> ctx(EVP_MD_CTX_new(), EVP_MD_CTX_free);
     EVP_PKEY_CTX* op = nullptr;
     if (!ctx || EVP_DigestSignInit(ctx.get(), &op, EVP_sha256(), nullptr, key) != 1) {
         return key_failure("EVP_DigestSignInit");
     }
     if (auto status = configure_padding(op, scheme); !status) return status;
-    if (X509_sign_ctx(certificate, ctx.get()) <= 0) return key_failure("X509_sign_ctx");
+    if (sign(object, ctx.get()) <= 0) return key_failure(operation);
     return {};
+}
+
+result<void> sign_certificate(const private_key& signer, signature_scheme scheme, X509* certificate)
+{
+    return sign_object(signer, scheme, certificate, X509_sign_ctx, "X509_sign_ctx");
+}
+
+result<void> sign_crl(const private_key& signer, signature_scheme scheme, X509_CRL* crl)
+{
+    return sign_object(signer, scheme, crl, X509_CRL_sign_ctx, "X509_CRL_sign_ctx");
 }
 
 result<key_ptr> generate_openssl_key(provider_context ctx, signature_scheme scheme, unsigned bits,

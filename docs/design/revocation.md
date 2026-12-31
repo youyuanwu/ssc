@@ -2,8 +2,9 @@
 
 [Design index](README.md) | [Interfaces](modules.md) | `import ssc.x509;` or `#include <ssc/x509.hpp>`
 
-**Implemented:** [CRL loading, inspection, export and signature verification](#crl-objects-and-verification)
-and [offline chain evaluation](#offline-evaluation). Retrieval, OCSP and CRL generation are proposed.
+**Implemented:** [CRL loading, inspection, export and signature verification](#crl-objects-and-verification),
+[building and signing](#building-and-signing) and [offline chain evaluation](#offline-evaluation).
+Retrieval, OCSP and delta processing are proposed.
 Revocation is part of [chain validation](validation.md), not a
 separate module or a property of a certificate in isolation. A Certificate
 Revocation List (CRL) covers certificates within an issuer's stated scope.
@@ -119,6 +120,40 @@ same provider. A mismatched RSA/ECDSA key family returns
 the expected family returns `false`; operational errors are separate.
 There are no downloads, store changes or implicit chain builds.
 
+## Building and signing
+
+The [builder](../../src/x509/crl_builder.cpp) follows .NET 11's
+[CertificateRevocationListBuilder](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.x509certificates.certificaterevocationlistbuilder?view=net-11.0).
+Start with an empty `certificate_revocation_list_builder`. It owns its
+entries but no key or provider. Moving a builder leaves the source empty
+and reusable with its full entry and byte limits. See the [signing example](../../README.md#sign-a-certificate-revocation-list).
+
+- `add_entry(certificate_or_serial, revocation_time, reason)` copies only
+  the certificate's serial, or takes the original minimally encoded signed
+  INTEGER contents. The caller is responsible for choosing certificates
+  issued by this CA. Omitted time means current UTC; omitted reason means
+  no reason extension. As in .NET, `remove_from_crl`, `aa_compromise` and
+  undefined codes are not supported for new entries.
+- Entry order and duplicates are preserved. `remove_entry(serial)` removes
+  the last exact match and returns false if absent.
+- `build(issuer, crl_number, next_update, scheme, this_update)` signs a
+  full v2 list with the issuer's private key. Supply a nonnegative integer
+  or minimal unsigned big-endian magnitude (zero is one zero byte).
+  `this_update` defaults to current UTC. `next_update` must be later.
+  As for SSC certificate issuance, use whole UTC seconds in years 1950-9999.
+  The builder accepts up to 100,000 entries; the signed DER must fit 8 MiB.
+- The issuer must be a CA according to Basic Constraints and permit
+  `crl_sign` if KeyUsage is present. The authority identifier contains
+  the issuer's SKI when available, otherwise its issuer name and serial.
+  This does not check the CA's trust, validity or prior CRL numbers.
+- Choose RSA PKCS#1, RSA-PSS or P-256 ECDSA with SHA-256. [Crypt32](../../src/windows/crypt32_issuance.cpp)
+  encodes the signed fields and uses the associated SSC key; [OpenSSL](../../src/openssl/openssl_issuance.cpp)
+  uses native `X509_CRL` construction and signing. If the provider cannot
+  add a requested reason or CRL number, the build fails before signing.
+  No private export is required. Unlike .NET's byte-array result, SSC returns an immutable
+  `certificate_revocation_list` on the issuer's provider. It can be used
+  directly in a chain policy or exported. Signing does not publish the list.
+
 ## Offline evaluation
 
 The [shared evaluator](../../src/x509/chain.cpp) uses the native path and
@@ -202,11 +237,4 @@ reproduce every platform-specific outcome:
 | --- | --- |
 | P0 | Read, inspect and verify full CRLs; support supplied-only offline evaluation and all three scopes. At a fixed time test revoked leaf and intermediate, absent and expired lists, wrong issuer, invalid signature and equal serials under different issuers. Prove no network access or reliance on ambient caches. |
 | P1 | Add distribution point and AIA inspection, bounded retrieval, caching and OCSP. Use a controlled test responder to exercise cache expiry, timeout, wrong certificate ID, unauthorized responder, stale response and conflicting evidence. |
-| P2 | Add CRL generation and signing, then delta processing with matching authenticated base lists. Round-trip signed lists with .NET and reject mismatched bases. |
-
-Model the later `certificate_revocation_list_builder` on .NET's
-[CertificateRevocationListBuilder](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.x509certificates.certificaterevocationlistbuilder?view=net-11.0)
-and its [implementation](https://github.com/dotnet/runtime/blob/cb0d02446afbdd8820f4097752ddc5cf375ecf6b/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/CertificateRevocationListBuilder.cs):
-add or remove entries, build a distribution-point extension and sign a new
-list with explicit issuer, CRL number and update times. Keep editing separate
-from immutable signed evidence. A decoded builder is not a verified CRL.
+| P2 | Full CRL generation and signing are implemented. Delta processing with matching authenticated base lists remains deferred. |

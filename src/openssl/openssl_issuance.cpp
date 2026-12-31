@@ -140,4 +140,71 @@ result<bytes> openssl_self_sign(const issuance& request)
     return openssl::encode_der<i2d_X509>(cert.get());
 }
 
+// Decode the signed INTEGER contents without losing negative serials or
+// confusing a CRL number's unsigned magnitude with a signed serial.
+static auto crl_integer(byte_view value, bool magnitude)
+{
+    bool pad = magnitude && value.front() >= std::byte{0x80};
+    int size = static_cast<int>(value.size()) + pad;
+    bytes der(ASN1_object_size(0, size, V_ASN1_INTEGER));
+    auto cursor = reinterpret_cast<unsigned char*>(der.data());
+    ASN1_put_object(&cursor, 0, size, V_ASN1_INTEGER, 0);
+    if (pad) *cursor++ = 0;
+    std::memcpy(cursor, value.data(), value.size());
+    return openssl::decode<d2i_ASN1_INTEGER, ASN1_INTEGER_free>(der);
+}
+
+static result<bytes> build_crl(const crl_issuance& request)
+{
+    std::unique_ptr<X509_CRL, decltype(&X509_CRL_free)> crl(X509_CRL_new(), X509_CRL_free);
+    std::unique_ptr<ASN1_TIME, decltype(&ASN1_TIME_free)> time(ASN1_TIME_new(), ASN1_TIME_free);
+    auto issuer = openssl_handle(request.issuer);
+    if (!crl || !time || !X509_CRL_set_version(crl.get(), 1) ||
+        !X509_CRL_set_issuer_name(crl.get(), X509_get_subject_name(issuer)) ||
+        !set_validity_time(time.get(), request.this_update) || !X509_CRL_set1_lastUpdate(crl.get(), time.get()) ||
+        !set_validity_time(time.get(), request.next_update) || !X509_CRL_set1_nextUpdate(crl.get(), time.get())) {
+        return issuance_error("OpenSSL CRL fields");
+    }
+    for (const auto& source : request.entries) {
+        std::unique_ptr<X509_REVOKED, decltype(&X509_REVOKED_free)> entry(X509_REVOKED_new(), X509_REVOKED_free);
+        auto serial = crl_integer(source.serial_number, false);
+        if (!entry || !serial || !X509_REVOKED_set_serialNumber(entry.get(), serial.get()) ||
+            !set_validity_time(time.get(), source.revocation_time) || !X509_REVOKED_set_revocationDate(entry.get(), time.get())) {
+            return issuance_error("OpenSSL CRL entry");
+        }
+        if (source.reason) {
+            std::unique_ptr<ASN1_ENUMERATED, decltype(&ASN1_ENUMERATED_free)> reason(
+                ASN1_ENUMERATED_new(), ASN1_ENUMERATED_free);
+            if (!reason || !ASN1_ENUMERATED_set(reason.get(), std::to_underlying(*source.reason)) ||
+                X509_REVOKED_add1_ext_i2d(entry.get(), NID_crl_reason, reason.get(), 0, X509V3_ADD_DEFAULT) != 1) {
+                return issuance_error("X509_REVOKED_add1_ext_i2d");
+            }
+        }
+        if (!X509_CRL_add0_revoked(crl.get(), entry.get())) return issuance_error("X509_CRL_add0_revoked");
+        entry.release();
+    }
+    X509V3_CTX context{};
+    X509V3_set_ctx(&context, issuer, nullptr, nullptr, crl.get(), 0);
+    std::unique_ptr<X509_EXTENSION, decltype(&X509_EXTENSION_free)> authority(
+        X509V3_EXT_nconf_nid(nullptr, &context, NID_authority_key_identifier,
+            request.key_identifier.empty() ? "issuer:always" : "keyid:always"), X509_EXTENSION_free);
+    auto number = crl_integer(request.number, true);
+    if (!authority || !X509_CRL_add_ext(crl.get(), authority.get(), -1) || !number ||
+        X509_CRL_add1_ext_i2d(crl.get(), NID_crl_number, number.get(), 0, X509V3_ADD_DEFAULT) != 1) {
+        return issuance_error("OpenSSL CRL extensions");
+    }
+    auto status = crypto::detail::sign_crl(request.signer, request.scheme, crl.get());
+    if (!status) return std::unexpected(status.error());
+    return openssl::encode_der<i2d_X509_CRL>(crl.get(), crl_limits{}.max_der_bytes);
+}
+
+result<bytes> openssl_sign_crl(const crl_issuance& request)
+{
+    const bool marked = ERR_set_mark() == 1;
+    auto encoded = build_crl(request);
+    if (marked) ERR_pop_to_mark();
+    else ERR_clear_error();
+    return encoded;
+}
+
 }

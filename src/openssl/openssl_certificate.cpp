@@ -190,6 +190,6 @@ static result<certificate_ptr> load_openssl(provider_context ctx, certificate_li
 const backend openssl_backend{encode_pkcs7, pkcs12::openssl_verify_mac, pkcs12::openssl_export, load_openssl, decode_name,
     openssl::constraints, openssl::usage, openssl::purposes, openssl::alt_names,
     openssl::subject_id, openssl::authority_id,
-    openssl_subject, openssl_self_sign, openssl_chain, openssl_crl, openssl_memory};
+    openssl_subject, openssl_self_sign, openssl_sign_crl, openssl_chain, openssl_crl, openssl_memory};
 
 }

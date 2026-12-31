@@ -144,6 +144,8 @@ inline constexpr auto& X509_AUTHORITY_KEY_ID2 = values::x509_authority_key_id2;
 inline constexpr auto& X509_BASIC_CONSTRAINTS2 = values::x509_basic_constraints2;
 inline constexpr auto& X509_CERT = values::x509_cert;
 inline constexpr auto& X509_CERT_TO_BE_SIGNED = values::x509_cert_to_be_signed;
+inline constexpr auto& X509_CERT_CRL_TO_BE_SIGNED = values::x509_cert_crl_to_be_signed;
+inline constexpr auto& X509_ENUMERATED = values::x509_enumerated;
 inline constexpr auto& X509_ECC_PRIVATE_KEY = values::x509_ecc_private_key;
 inline constexpr auto& X509_ECC_SIGNATURE = values::x509_ecc_signature;
 inline constexpr auto& X509_ENHANCED_KEY_USAGE = values::x509_enhanced_key_usage;
@@ -157,6 +159,9 @@ inline constexpr auto& X509_SEQUENCE_OF_ANY = values::x509_sequence_of_any;
 inline constexpr auto& X509_UNICODE_NAME = values::x509_unicode_name;
 
 inline constexpr auto& szOID_COUNTRY_NAME = values::oid_country_name;
+inline constexpr auto& szOID_CRL_NUMBER = values::oid_crl_number;
+inline constexpr auto& szOID_CRL_REASON_CODE = values::oid_crl_reason_code;
+inline constexpr auto& szOID_AUTHORITY_KEY_IDENTIFIER2 = values::oid_authority_key_identifier2;
 inline constexpr auto& szOID_ECC_CURVE_P256 = values::oid_ecc_curve_p256;
 inline constexpr auto& szOID_ECC_PUBLIC_KEY = values::oid_ecc_public_key;
 inline constexpr auto& szOID_ECDSA_SHA256 = values::oid_ecdsa_sha256;
@@ -206,6 +211,7 @@ inline constexpr auto CERT_SYSTEM_STORE_CURRENT_USER = values::cert_system_store
 inline constexpr auto CERT_SYSTEM_STORE_LOCAL_MACHINE = values::cert_system_store_local_machine;
 inline constexpr auto CERT_V1 = values::cert_v1;
 inline constexpr auto CERT_V3 = values::cert_v3;
+inline constexpr auto CRL_V2 = values::crl_v2;
 
 inline constexpr auto CERT_ID_ISSUER_SERIAL_NUMBER = values::cert_id_issuer_serial_number;
 inline constexpr auto CERT_ID_KEY_IDENTIFIER = values::cert_id_key_identifier;

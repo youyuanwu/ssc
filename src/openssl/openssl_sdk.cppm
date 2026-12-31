@@ -30,6 +30,7 @@ inline constexpr auto MBSTRING_UTF8 = values::mbstring_utf8;
 inline constexpr auto V_ASN1_BMPSTRING = values::v_asn1_bmpstring;
 inline constexpr auto V_ASN1_IA5STRING = values::v_asn1_ia5string;
 inline constexpr auto V_ASN1_NEG_INTEGER = values::v_asn1_neg_integer;
+inline constexpr auto V_ASN1_INTEGER = values::v_asn1_integer;
 inline constexpr auto V_ASN1_NUMERICSTRING = values::v_asn1_numericstring;
 inline constexpr auto V_ASN1_OCTET_STRING = values::v_asn1_octet_string;
 inline constexpr auto V_ASN1_PRINTABLESTRING = values::v_asn1_printablestring;
@@ -45,6 +46,9 @@ inline constexpr auto NID_basic_constraints = values::nid_basic_constraints;
 inline constexpr auto NID_ext_key_usage = values::nid_ext_key_usage;
 inline constexpr auto NID_hmacWithSHA256 = values::nid_hmac_sha256;
 inline constexpr auto NID_key_usage = values::nid_key_usage;
+inline constexpr auto NID_crl_reason = values::nid_crl_reason;
+inline constexpr auto NID_crl_number = values::nid_crl_number;
+inline constexpr auto NID_authority_key_identifier = values::nid_authority_key_identifier;
 inline constexpr auto NID_subject_alt_name = values::nid_subject_alt_name;
 inline constexpr auto NID_subject_key_identifier = values::nid_subject_key_identifier;
 

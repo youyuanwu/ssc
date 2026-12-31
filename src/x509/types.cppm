@@ -115,6 +115,17 @@ struct issuance {
     std::span<const std::pair<request_extension, bool>> extensions;
 };
 
+struct crl_issuance {
+    const certificate& issuer;
+    const crypto::private_key& signer;
+    crypto::signature_scheme scheme;
+    byte_view key_identifier;
+    byte_view number;
+    std::chrono::sys_seconds this_update;
+    std::chrono::sys_seconds next_update;
+    std::span<const revoked_certificate> entries;
+};
+
 struct backend {
     static const certificate_impl& native(const certificate& cert) { return *cert.impl_; }
     static const crl_impl* native(const certificate_revocation_list& crl) { return crl.impl_.get(); }
@@ -134,6 +145,7 @@ struct backend {
     result<void> (*authority_id)(byte_view, authority_key_identifier&);
     result<bytes> (*encode_subject)(const subject_fields&);
     result<bytes> (*self_sign)(const issuance&);
+    result<bytes> (*sign_crl)(const crl_issuance&);
     result<chain_result> (*build_chain)(const certificate&, const chain_policy&, std::chrono::sys_seconds);
     result<crl_ptr> (*load_crl)(provider_context, byte_view, crl_fields);
     result<store_ptr> (*open_memory)(provider_context);

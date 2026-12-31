@@ -12,7 +12,8 @@ headers. Available components:
 
 [Offline chain validation](docs/design/validation.md) supports system trust,
 custom roots and application policies. [Hostname matching](docs/design/identity.md#names)
-is a separate certificate operation. SSC can [inspect and verify CRLs](#inspect-a-certificate-revocation-list)
+is a separate certificate operation. SSC can [build and sign](#sign-a-certificate-revocation-list),
+[inspect and verify CRLs](#inspect-a-certificate-revocation-list)
 or use them for [offline revocation checks](docs/design/revocation.md).
 See [intentional differences from .NET and OpenSF](docs/design/api-parity.md#intentional-differences)
 for certificate identity, lookup, store mutation and signing semantics.
@@ -159,6 +160,32 @@ Pass the exact bytes from `certificate::serial_number_bytes()` to `find`.
 A valid signature alone does not establish trust, freshness or coverage.
 A missing serial is **not** proof that the certificate is good. See
 [CRL inspection and limits](docs/design/revocation.md#crl-objects-and-verification).
+
+## Sign a certificate revocation list
+
+```cpp
+#include <chrono>
+#include <expected>
+import ssc.x509;
+
+namespace x509 = ssc::x509;
+
+ssc::result<x509::certificate_revocation_list> revoke(
+    const x509::certificate& ca, const x509::certificate& leaf,
+    std::chrono::sys_seconds now, ssc::crypto::signature_scheme scheme)
+{
+    x509::certificate_revocation_list_builder builder;
+    auto added = builder.add_entry(leaf, now, x509::revocation_reason::key_compromise);
+    if (!added) return std::unexpected(added.error());
+    return builder.build(ca, 1, now + std::chrono::hours{24}, scheme, now);
+}
+```
+
+This example creates the first full list for a CA. For subsequent lists,
+retain all applicable entries and increment the number. The CA must have
+an associated private key. `build` returns a signed snapshot; later edits
+do not change it. Use `export_der()` or `export_pem()` for publication.
+See [builder validation and limits](docs/design/revocation.md#building-and-signing).
 
 ## Inspect a certificate's public key
 

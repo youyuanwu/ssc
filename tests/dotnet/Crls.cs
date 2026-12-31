@@ -69,6 +69,60 @@ static partial class Checks
                 ([3], X509RevocationReason.CertificateHold), ([2], X509RevocationReason.WeakAlgorithmOrKey));
             Compare(ec384Issuer, ecIssuer, null, 129);
             probe.Send("crl", "");
+
+            foreach (var padding in new[] { RSASignaturePadding.Pkcs1, RSASignaturePadding.Pss, null })
+            {
+                var spki = probe.ReadBytes("spki");
+                var key = PublicKey.CreateFromSubjectPublicKeyInfo(spki, out int read);
+                if (read != spki.Length) throw new InvalidDataException("Trailing public key data");
+                var request = new CertificateRequest(new X500DistinguishedName("CN=SSC subordinate CA"), key,
+                    HashAlgorithmName.SHA256);
+                request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+                if (padding != null)
+                {
+                    request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.CrlSign, true));
+                    request.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(key, false));
+                }
+                using var ca = request.Create(issuer.SubjectName, X509SignatureGenerator.CreateForRSA(rsa, RSASignaturePadding.Pkcs1),
+                    at.AddDays(-1), at.AddDays(2), [0x80]);
+                probe.Send("leaf", ca.ExportCertificatePem());
+                var signed = probe.ReadBytes("signed-crl");
+                var loaded = CertificateRevocationListBuilder.Load(signed, out var number);
+                var expected = new CertificateRevocationListBuilder();
+                if (padding != RSASignaturePadding.Pkcs1)
+                {
+                    expected.AddEntry(ca, at, X509RevocationReason.KeyCompromise);
+                    expected.AddEntry(new byte[] { 1 }, at.AddSeconds(-1));
+                    expected.AddEntry(new byte[] { 0xff }, at.AddSeconds(1), X509RevocationReason.Unspecified);
+                    if (!loaded.RemoveEntry(ca.SerialNumberBytes.Span) || !loaded.RemoveEntry(new byte[] { 1 }) ||
+                        !loaded.RemoveEntry(new byte[] { 0xff })) throw new InvalidDataException("Missing SSC CRL entry");
+                }
+                var generator = padding == null ? X509SignatureGenerator.CreateForECDsa(ec)
+                    : X509SignatureGenerator.CreateForRSA(rsa, padding);
+                var id = X509AuthorityKeyIdentifierExtension.CreateFromCertificate(ca, padding != null, padding == null);
+                var expectedNumber = padding == RSASignaturePadding.Pkcs1 ? BigInteger.Zero : (BigInteger.One << 127) + 17;
+                var reference = expected.Build(ca.SubjectName, generator, expectedNumber, at.AddDays(1), HashAlgorithmName.SHA256, id, at);
+                var outer = new AsnReader(signed, AsnEncodingRules.DER).ReadSequence();
+                var tbs = outer.ReadEncodedValue();
+                var algorithm = outer.ReadEncodedValue();
+                var signature = outer.ReadBitString(out int unused);
+                outer.ThrowIfNotEmpty();
+                var fields = new AsnReader(tbs, AsnEncodingRules.DER).ReadSequence();
+                var managed = new AsnReader(reference, AsnEncodingRules.DER).ReadSequence().ReadSequence();
+                if (number != expectedNumber || unused != 0 || fields.ReadInteger() != managed.ReadInteger() ||
+                    !fields.ReadEncodedValue().Span.SequenceEqual(algorithm.Span) ||
+                    new AsnReader(algorithm, AsnEncodingRules.DER).ReadSequence().ReadObjectIdentifier() !=
+                        managed.ReadSequence().ReadObjectIdentifier())
+                    throw new InvalidDataException("Unexpected SSC CRL number, version or algorithm");
+                while (managed.HasData)
+                    if (!fields.ReadEncodedValue().Span.SequenceEqual(managed.ReadEncodedValue().Span))
+                        throw new InvalidDataException("SSC CRL fields differ from .NET");
+                fields.ThrowIfNotEmpty();
+                using AsymmetricAlgorithm verifier = padding == null ? ca.GetECDsaPublicKey()! : ca.GetRSAPublicKey()!;
+                bool valid = verifier is RSA publicRsa ? publicRsa.VerifyData(tbs.Span, signature, HashAlgorithmName.SHA256, padding!)
+                    : ((ECDsa)verifier).VerifyData(tbs.Span, signature, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
+                if (!valid) throw new InvalidDataException("Invalid SSC CRL signature");
+            }
         });
     }
 }

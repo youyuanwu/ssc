@@ -48,7 +48,7 @@ Supply only public certificates, one per file.
 | `certificates` | Metadata, extensions, searches, collections, PEM and PKCS#7 | [C#](Certificates.cs) / [C++](Certificates.cpp) |
 | `chains` | Offline system and custom trust, application policy and EKU, mixed issuer stores, rotation, verification time, path order and rejection statuses | [C#](Chains.cs) / [C++](Chains.cpp) |
 | `hostnames` | DNS and IP SANs, wildcard and CN settings, malformed names and extensions | [C#](Hostnames.cs) / [C++](Hostnames.cpp) |
-| `crls` | CRL inspection, signature verification, serial lookup, DER and PEM interoperability | [C#](Crls.cs) / [C++](Crls.cpp) |
+| `crls` | Bidirectional CRL signing, inspection, signature verification, serial lookup, DER and PEM interoperability | [C#](Crls.cs) / [C++](Crls.cpp) |
 | `revocation` | Offline status and scope against .NET, supplied CRLs, issuer authorization, time boundaries, conflicting evidence and [Linux cached CRLs](CachedRevocation.cs) | [C#](Revocation.cs) / [C++](Chains.cpp) |
 | `enveloped` | CMS encryption and decryption with two RSA recipients | [C#](Enveloped.cs) / [C++](Enveloped.cpp) |
 | `signatures` | Key interchange, raw signatures and self-signed certificates | [C#](Signatures.cs) / [C++](Signatures.cpp) |
@@ -208,7 +208,10 @@ For `crls`, send a signed DER `crl`, the public `issuer` and a same-name
 `wrong-issuer` and an `incompatible-issuer` from the other key family.
 The probe checks signature verdicts and errors and returns DER, PEM,
 issuer and authority identifiers, CRL number, update times and the entries
-in order. An empty `crl` ends the provider's cases.
+in order. An empty `crl` starts the reverse checks. For RSA PKCS#1, RSA-PSS
+and P-256, the probe sends `spki`, receives a subordinate CA certificate
+in the existing `leaf` field and returns `signed-crl`. The runner compares
+the signed fields with .NET and verifies the signature.
 
 Keep stdout reserved for the protocol. Send native diagnostics to stderr.
 Never log pipe contents or put private material on the command line. Use

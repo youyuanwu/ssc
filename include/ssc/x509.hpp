@@ -2,6 +2,7 @@
 
 #include <ssc/crypto.hpp>
 #include <chrono>
+#include <concepts>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -271,6 +272,7 @@ public:
 private:
     friend class certificate_loader;
     friend class certificate_revocation_list;
+    friend class certificate_revocation_list_builder;
     friend class certificate_collection;
     friend class chain;
     friend class certificate_store;
@@ -432,6 +434,40 @@ private:
     friend struct detail::backend;
     explicit certificate_revocation_list(std::shared_ptr<const detail::crl_impl> impl) : impl_(std::move(impl)) {}
     std::shared_ptr<const detail::crl_impl> impl_;
+};
+
+class certificate_revocation_list_builder {
+public:
+    certificate_revocation_list_builder() = default;
+    certificate_revocation_list_builder(const certificate_revocation_list_builder&) = default;
+    certificate_revocation_list_builder& operator=(const certificate_revocation_list_builder&) = default;
+    certificate_revocation_list_builder(certificate_revocation_list_builder&& other) noexcept;
+    certificate_revocation_list_builder& operator=(certificate_revocation_list_builder&& other) noexcept;
+
+    [[nodiscard]] result<void> add_entry(const certificate& cert,
+        std::optional<std::chrono::sys_seconds> revocation_time = {}, std::optional<revocation_reason> reason = {});
+    [[nodiscard]] result<void> add_entry(byte_view serial_number,
+        std::optional<std::chrono::sys_seconds> revocation_time = {}, std::optional<revocation_reason> reason = {});
+    [[nodiscard]] bool remove_entry(byte_view serial_number);
+
+    // CRL numbers are unsigned big-endian magnitudes, unlike signed entry serials.
+    [[nodiscard]] result<certificate_revocation_list> build(const certificate& issuer, byte_view crl_number,
+        std::chrono::sys_seconds next_update, crypto::signature_scheme scheme,
+        std::optional<std::chrono::sys_seconds> this_update = {}) const;
+    [[nodiscard]] result<certificate_revocation_list> build(const certificate& issuer, std::uint64_t crl_number,
+        std::chrono::sys_seconds next_update, crypto::signature_scheme scheme,
+        std::optional<std::chrono::sys_seconds> this_update = {}) const;
+    [[nodiscard]] result<certificate_revocation_list> build(const certificate& issuer, std::signed_integral auto crl_number,
+        std::chrono::sys_seconds next_update, crypto::signature_scheme scheme,
+        std::optional<std::chrono::sys_seconds> this_update = {}) const
+    {
+        if (crl_number < 0) return std::unexpected(error{errc::invalid_argument, "CRL number"});
+        return build(issuer, static_cast<std::uint64_t>(crl_number), next_update, scheme, this_update);
+    }
+
+private:
+    std::vector<revoked_certificate> entries_;
+    std::size_t serial_bytes_ = 0;
 };
 
 struct by_fingerprint { crypto::digest id; };

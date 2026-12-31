@@ -10,7 +10,7 @@ void check_crls(const provider_context& ctx)
     using crl = certificate_revocation_list;
     for (;;) {
         auto input = read_bytes("crl");
-        if (input.empty()) return;
+        if (input.empty()) break;
         auto issuer = certificate_loader::load(ctx, read_bytes("issuer")).value();
         auto wrong = certificate_loader::load(ctx, read_bytes("wrong-issuer")).value();
         auto incompatible = certificate_loader::load(ctx, read_bytes("incompatible-issuer")).value();
@@ -56,5 +56,25 @@ void check_crls(const provider_context& ctx)
             std::cout << "revoked-at=" << entry.revocation_time.time_since_epoch().count()
                 << "\nreason=" << (entry.reason ? std::to_underlying(*entry.reason) : -1) << std::endl;
         }
+    }
+    using namespace std::chrono;
+    using namespace std::chrono_literals;
+    using enum crypto::signature_scheme;
+    auto at = sys_days{year{2050}/January/1} - 1s;
+    for (auto scheme : {rsa_pkcs1_sha256, rsa_pss_sha256, ecdsa_p256_sha256}) {
+        auto ca = issue_leaf(ctx, scheme);
+        certificate_revocation_list_builder builder;
+        bytes number{std::byte{}};
+        if (scheme != rsa_pkcs1_sha256) {
+            number.assign(16, std::byte{});
+            number.front() = std::byte{0x80};
+            number.back() = std::byte{17};
+            builder.add_entry(ca, at, revocation_reason::key_compromise).value();
+            builder.add_entry(bytes{std::byte{1}}, at - 1s).value();
+            builder.add_entry(bytes{std::byte{0xff}}, at + 1s, revocation_reason::unspecified).value();
+        }
+        auto generated = check_error_queue(ctx, [&] { return builder.build(ca, number, at + 24h, scheme, at); }).value();
+        if (!generated.verify_signature(ca).value()) throw std::runtime_error("Generated CRL signature failed");
+        send("signed-crl", generated.export_der());
     }
 }

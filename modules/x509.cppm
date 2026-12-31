@@ -35,6 +35,7 @@ export namespace ssc::x509 {
     using ::ssc::x509::revoked_certificate;
     using ::ssc::x509::crl_limits;
     using ::ssc::x509::certificate_revocation_list;
+    using ::ssc::x509::certificate_revocation_list_builder;
     using ::ssc::x509::by_fingerprint;
     using ::ssc::x509::by_subject;
     using ::ssc::x509::by_issuer;

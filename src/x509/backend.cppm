@@ -15,6 +15,7 @@ export namespace ssc::x509::detail {
 native::openssl::X509* openssl_handle(const certificate&);
 result<bytes> openssl_subject(const subject_fields&);
 result<bytes> openssl_self_sign(const issuance&);
+result<bytes> openssl_sign_crl(const crl_issuance&);
 result<chain_result> openssl_chain(const certificate&, const chain_policy&, std::chrono::sys_seconds);
 result<crl_ptr> openssl_crl(provider_context, byte_view, crl_fields);
 result<store_ptr> openssl_memory(provider_context);
@@ -24,6 +25,7 @@ native::windows::PCCERT_CONTEXT windows_handle(const certificate&);
 result<bytes> windows_pss_parameters();
 result<bytes> windows_subject(const subject_fields&);
 result<bytes> windows_self_sign(const issuance&);
+result<bytes> windows_sign_crl(const crl_issuance&);
 result<chain_result> windows_chain(const certificate&, const chain_policy&, std::chrono::sys_seconds);
 result<crl_ptr> windows_crl(provider_context, byte_view, crl_fields);
 
