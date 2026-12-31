@@ -154,13 +154,23 @@ void check_windows_tls(const provider_context& client)
     auto openssl = provider_context::create(provider::openssl).value();
     auto named = crypto::private_key::open_persisted(windows, crypto::key_storage_location::current_user,
         read_text("name")).value();
-    auto der = read_bytes("windows");
-    auto identity = certificate_loader::load(windows, der).value().copy_with_private_key(named).value();
-    auto anchor = certificate_loader::load(openssl, der).value();
+    certificate_collection certificates(windows), identities(windows);
+    read_store(windows, "windows", certificates);
+    for (const auto& cert : certificates) (void)identities.add(cert.copy_with_private_key(named).value()).value();
     auto key = windows_client ? crypto::private_key::generate_rsa(openssl, 2048).value() :
         crypto::private_key::generate_ec(openssl, crypto::ec_curve::nist_p256).value();
     send("spki", key.public_key().value().export_subject_public_key_info());
     auto root = certificate_loader::load(windows, read_bytes("root")).value();
+    tls::selection_policy policy{windows_client ? tls::role::client : tls::role::server};
+    policy.trust = peer_trust(windows, root, true);
+    auto selected = tls::certificate_selector::select<tls::schannel::binding>(identities, policy).value();
+    if (!selected.errors.empty()) throw std::bad_expected_access<error>(selected.errors.front().reason);
+    if (selected.candidates.empty()) throw std::runtime_error("No usable TLS identities");
+    std::cout << "count=" << selected.candidates.size() << std::endl;
+    for (const auto& candidate : selected.candidates) send("ranked", candidate.identity.raw_data());
+    const auto& preferred = selected.candidates.front();
+    auto der = preferred.identity.raw_data();
+    auto anchor = certificate_loader::load(openssl, der).value();
 
     for (;;) {
         auto protocol = read_text("protocol");
@@ -173,18 +183,22 @@ void check_windows_tls(const provider_context& client)
         auto host = read_text("host");
         auto trust = read_text("trust");
         if (trust != "both" && trust != "server" && trust != "client") throw std::runtime_error("Unknown TLS trust");
-        auto windows_trust = peer_trust(windows, root, trust != (windows_client ? "client" : "server"));
+        bool trusted = trust != (windows_client ? "client" : "server");
         auto ssl_trust = peer_trust(openssl, anchor, trust != (windows_client ? "server" : "client"));
         auto leaf = certificate_loader::load(openssl, read_bytes("leaf")).value().copy_with_private_key(key).value();
         certificate_collection extra(openssl);
         read_store(openssl, "issuer", extra);
         auto context = tls::certificate_context::create(leaf, std::move(extra), true, std::move(ssl_trust)).value();
         auto binding = tls::openssl::binding::prepare(context, windows_client ? tls::role::server : tls::role::client).value();
-        auto credential = windows_client && !mutual ? tls::schannel::binding::prepare_client(windows_trust).value() :
-            tls::schannel::binding::prepare(tls::certificate_context::create(identity, {}, true, windows_trust).value(),
-                windows_client ? tls::role::client : tls::role::server).value();
+        std::optional<tls::schannel::binding> alternate;
+        if (windows_client && !mutual) {
+            alternate = tls::schannel::binding::prepare_client(peer_trust(windows, root, trusted)).value();
+        } else if (!trusted) {
+            auto untrusted = tls::certificate_context::create(preferred.identity, {}, true, peer_trust(windows, root, false));
+            alternate = tls::schannel::binding::prepare(untrusted.value(), policy.usage).value();
+        }
         openssl_endpoint native(binding, !windows_client, mutual, version, host.c_str(), der);
-        auto outcome = negotiate(native, credential, windows_client, mutual, host.c_str());
+        auto outcome = negotiate(native, alternate ? *alternate : preferred.credentials, windows_client, mutual, host.c_str());
         std::cout << "native=" << outcome << std::endl;
         openssl_endpoint managed(binding, !windows_client, mutual, version, host.c_str(), der);
         exchange(managed);

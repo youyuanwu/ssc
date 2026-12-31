@@ -158,6 +158,11 @@ int main(int argc, char** argv)
         auto context = ephemeral(ctx);
         auto denied = binding::prepare(context, role::server);
         expect(!denied && denied.error().code == errc::not_supported);
+        certificate_collection identities(ctx);
+        (void)identities.add(context.target_certificate()).value();
+        auto skipped = tls::certificate_selector::select<binding>(identities, {role::server}).value();
+        expect(skipped.candidates.empty() && skipped.errors.size() == 1u &&
+            skipped.errors.front().reason.code == errc::not_supported);
         auto invalid = binding::prepare(context, static_cast<role>(-1));
         expect(!invalid && invalid.error().code == errc::invalid_argument);
         auto wrong_role = binding::prepare(context, role::client);
@@ -228,10 +233,19 @@ int main(int argc, char** argv)
         auto inbound = [&] {
             auto leaf = issue(ctx, make_cert(rsa.key, "CN=service.test", enhanced_key_usage::server_auth), root);
             expected = leaf.export_der();
-            certificate_collection candidates(ctx);
-            (void)candidates.add(root).value();
-            auto context = tls::certificate_context::create(leaf, candidates, true, trust(ctx, client_cert)).value();
-            return binding::prepare(context, role::server).value();
+            auto ephemeral = private_key::generate_rsa(ctx, 2048).value();
+            auto request = certificate_request::create("CN=service.test", ephemeral, signature_scheme::rsa_pkcs1_sha256).value();
+            auto newer = request.create_self_signed(leaf.not_before().value(), leaf.not_after().value() + std::chrono::days(1)).value();
+            certificate_collection identities(ctx);
+            identities.add_range(std::array{newer, leaf}).value();
+            tls::selection_policy policy;
+            policy.trust = trust(ctx, client_cert);
+            (void)policy.additional_certificates.add(root).value();
+            auto chosen = tls::certificate_selector::select<binding>(identities, policy).value();
+            expect(chosen.candidates.size() == 1u && chosen.candidates.front().index == 1u) << fatal;
+            expect(chosen.errors.size() == 1u && chosen.errors.front().index == 0u &&
+                chosen.errors.front().reason.code == errc::not_supported);
+            return std::move(chosen.candidates.front().credentials);
         }();
         auto outbound = binding::prepare_client(trust(ctx, root)).value();
         auto moved = std::move(outbound);

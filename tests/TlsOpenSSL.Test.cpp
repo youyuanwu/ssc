@@ -129,6 +129,73 @@ int main()
     using namespace boost::ut;
     auto ctx = provider_context::create(provider::openssl).value();
 
+    "selection_ranks_prepared_identities_and_skips_expired_and_future_candidates"_test = [&] {
+        using namespace std::chrono;
+        const auto now = floor<seconds>(system_clock::now());
+        auto key = crypto::private_key::generate_ec(ctx, crypto::ec_curve::nist_p256).value();
+        auto request = certificate_request::create("CN=service.test", key, crypto::signature_scheme::ecdsa_p256_sha256).value();
+        request.add_extension(subject_alternative_name{{"service.test"}}, false).value();
+        auto first = request.create_self_signed(now, now + days(2)).value();
+        auto second = request.create_self_signed(now, now + days(2)).value();
+        auto id = [](const certificate& cert) { return cert.fingerprint_hex(crypto::hash_algorithm::sha256).value(); };
+        if (id(second) < id(first)) std::swap(first, second);
+        tls::selection_policy policy;
+        policy.verification_time = now;
+        policy.trust = tls::certificate_trust::create_for_x509_collection(certificate_collection(ctx));
+        auto selected = [&] {
+            certificate_collection matches(ctx);
+            auto older = request.create_self_signed(now - days(1), now + days(1)).value();
+            auto expired = request.create_self_signed(now - days(1), now).value();
+            auto future = request.create_self_signed(now + seconds(1), now + days(5)).value();
+            auto missing = certificate_loader::load(ctx, first.raw_data()).value();
+            matches.add_range(std::array{older, future, second, missing, first, expired, first}).value();
+            return tls::certificate_selector::select<binding>(matches, policy).value();
+        }();
+        const auto& ranked = selected.candidates;
+        expect(ranked.size() == 4u && selected.errors.size() == 1u) << "eligible identities" << fatal;
+        expect(ranked[0].index == 4u && ranked[1].index == 6u && ranked[2].index == 2u && ranked[3].index == 0u)
+            << "expiry and fingerprint order";
+        expect(id(ranked.front().identity) == id(first)) << "preferred certificate";
+        expect(selected.errors.front().index == 3u && selected.errors.front().reason.code == crypto::key_errc::key_not_found)
+            << "missing key diagnostic";
+        certificate_collection trust(ctx);
+        (void)trust.add(first).value();
+        auto client = binding::prepare(tls::certificate_context::create(second, {}, true,
+            tls::certificate_trust::create_for_x509_collection(trust)).value(), role::client).value();
+        connection session(client, ranked.front().credentials, "service.test", false);
+        const bool connected = session.handshake();
+        expect(connected) << "selected credential handshake, verification code" << SSL_get_verify_result(session.client.get()) << fatal;
+        expect(std::ranges::equal(encode(SSL_get0_peer_certificate(session.client.get())), first.raw_data()));
+    };
+
+    "selection_checks_usage_and_rejects_invalid_policy_before_processing_the_collection"_test = [&] {
+        certificate_collection identities(ctx);
+        tls::selection_policy policy;
+        policy.usage = role::client;
+        policy.trust = tls::certificate_trust::create_for_x509_collection(certificate_collection(ctx));
+        auto empty = tls::certificate_selector::select<binding>(identities, policy).value();
+        expect(empty.candidates.empty() && empty.errors.empty());
+        identities.add_range(std::array{issue(ctx, role::server),
+            issue(ctx, role::client, nullptr, enhanced_key_usage::any, key_usage_flags::crl_sign),
+            issue(ctx, role::client, nullptr, enhanced_key_usage::any)}).value();
+        auto selected = tls::certificate_selector::select<binding>(identities, policy).value();
+        expect(selected.candidates.size() == 1u && selected.candidates.front().index == 2u);
+        expect(selected.errors.size() == 2u && std::ranges::all_of(selected.errors, [](const auto& e) {
+            return e.reason.code == crypto::key_errc::incompatible_key;
+        }));
+        policy.usage = static_cast<role>(42);
+        auto invalid = tls::certificate_selector::select<binding>(identities, policy);
+        expect(!invalid && invalid.error().code == errc::invalid_argument);
+        policy.usage = role::server;
+        policy.verification_time = (std::chrono::sys_seconds::max)();
+        auto invalid_time = tls::certificate_selector::select<binding>(identities, policy);
+        expect(!invalid_time && invalid_time.error().code == errc::invalid_argument);
+        policy.verification_time.reset();
+        identities.add_range(std::vector<certificate>(certificate_collection_limits{}.max_certificates, identities.at(0))).value();
+        auto oversized = tls::certificate_selector::select<binding>(identities, policy);
+        expect(!oversized && oversized.error().code == errc::limit_exceeded);
+    };
+
     "bindings_present_the_selected_chain_and_verify_peers_over_memory_bios"_test = [&] {
         authority root("SSC Root");
         authority issuer("SSC Issuer", &root);
@@ -245,6 +312,10 @@ int main()
             auto cng = provider_context::create(provider::cng).value();
             auto mismatch = binding::prepare(tls::certificate_context::create(issue(cng, role::client)).value(), role::client);
             expect(!mismatch && mismatch.error().code == errc::provider_mismatch);
+            certificate_collection identities(cng);
+            (void)identities.add(issue(cng, role::client)).value();
+            auto selection = tls::certificate_selector::select<binding>(identities, {role::client});
+            expect(!selection && selection.error().code == errc::provider_mismatch);
         }
         ERR_clear_error();
         ERR_raise(ERR_LIB_USER, 42);

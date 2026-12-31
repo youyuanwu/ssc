@@ -61,19 +61,25 @@ int main()
     auto request = ssc::x509::certificate_request::create("CN=SSC Consumer", *ephemeral,
         ssc::crypto::signature_scheme::ecdsa_p256_sha256);
     if (!request) return 11;
-    auto identity = request->create_self_signed({}, {});
+    auto identity = request->create_self_signed({}, std::chrono::sys_seconds{} + std::chrono::days(1));
     if (!identity) return 12;
     auto context = ssc::tls::certificate_context::create(*identity);
     if (!context || !context->target_certificate().has_private_key() ||
         !context->intermediate_certificates().empty()) return 13;
 #ifdef USE_TLS_OPENSSL
-    auto binding = ssc::tls::openssl::binding::prepare(*context, ssc::tls::role::client);
-    if (!binding) return 14;
-    auto connection = SSL_new(binding->native_handle());
+    ssc::x509::certificate_collection identities(*ctx);
+    if (!identities.add(*identity)) return 14;
+    auto selection = ssc::tls::certificate_selector::select<ssc::tls::openssl::binding>(identities,
+        {ssc::tls::role::client, std::chrono::sys_seconds{}});
+    if (!selection || selection->candidates.size() != 1 || !selection->errors.empty()) return 14;
+    auto connection = SSL_new(selection->candidates.front().credentials.native_handle());
     if (!connection) return 15;
     SSL_free(connection);
 #endif
 #ifdef USE_TLS_SCHANNEL
+    auto candidates = ssc::tls::certificate_selector::select<ssc::tls::schannel::binding>(
+        ssc::x509::certificate_collection(*ctx), {ssc::tls::role::server});
+    if (!candidates || !candidates->candidates.empty() || !candidates->errors.empty()) return 18;
     auto outbound = ssc::tls::schannel::binding::prepare_client();
     if (!outbound) return 16;
     CredHandle* credential = outbound->native_handle();

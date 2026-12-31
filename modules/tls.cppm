@@ -8,4 +8,8 @@ export namespace ssc::tls {
     using ::ssc::tls::role;
     using ::ssc::tls::certificate_trust;
     using ::ssc::tls::certificate_context;
+    using ::ssc::tls::selection_policy;
+    using ::ssc::tls::selection_error;
+    using ::ssc::tls::selection_result;
+    using ::ssc::tls::certificate_selector;
 }

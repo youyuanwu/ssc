@@ -35,9 +35,16 @@ static partial class Checks
                 : new CertificateRequest("CN=SSC Client", (ECDsa)signer, HashAlgorithmName.SHA256);
             AddUsage(request, client);
             var now = DateTimeOffset.UtcNow;
-            using var identity = request.CreateSelfSigned(now.AddHours(-1), now.AddHours(1));
+            var start = now.AddHours(-1);
+            using var older = request.CreateSelfSigned(start, now.AddHours(1));
+            using var renewal = request.CreateSelfSigned(start, now.AddHours(2));
+            using var sameExpiry = request.CreateSelfSigned(start, now.AddHours(2));
+            using var future = request.CreateSelfSigned(now.AddHours(1), now.AddHours(3));
+            using var expired = request.CreateSelfSigned(now.AddHours(-2), start);
+            var identities = new[] { older, future, renewal, expired, sameExpiry };
             probe.Send("name", name);
-            probe.Send("windows", identity.RawData);
+            foreach (var candidate in identities) probe.Send("windows", candidate.RawData);
+            probe.Send("windows", "");
 
             using var rootKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             using var root = Authority("Root", rootKey).CreateSelfSigned(now.AddDays(-2), now.AddDays(2));
@@ -47,6 +54,17 @@ static partial class Checks
             var subject = PublicKey.CreateFromSubjectPublicKeyInfo(spki, out int read);
             if (read != spki.Length) throw new InvalidDataException("Trailing OpenSSL public key data");
             probe.Send("root", root.RawData);
+
+            // SslStream takes an explicit identity. Apply SSC's renewal policy to the .NET certificates.
+            var ranked = identities.Where(c => c.NotBefore.ToUniversalTime() <= now.UtcDateTime &&
+                    now.UtcDateTime < c.NotAfter.ToUniversalTime())
+                .OrderByDescending(c => c.NotAfter.ToUniversalTime())
+                .ThenBy(c => c.GetCertHashString(HashAlgorithmName.SHA256), StringComparer.Ordinal).ToArray();
+            if (int.Parse(probe.Read("count")) != ranked.Length) throw new InvalidDataException("Wrong TLS candidate count");
+            foreach (var candidate in ranked)
+                if (!probe.ReadBytes("ranked").AsSpan().SequenceEqual(candidate.RawData))
+                    throw new InvalidDataException("Unexpected TLS renewal order");
+            var identity = ranked[0];
 
             foreach (var protocol in new[] { SslProtocols.Tls12, SslProtocols.Tls13 })
             {

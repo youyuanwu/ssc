@@ -112,9 +112,6 @@ ssc_add_modules("${CMAKE_CURRENT_SOURCE_DIR}/modules")
 
 # Share internal BMIs across components and white-box tests, not with consumers.
 foreach(component IN LISTS ssc_components)
-    if(component STREQUAL "tls")
-        continue()
-    endif()
     add_library(ssc_${component}_internal OBJECT)
     set_target_properties(ssc_${component}_internal PROPERTIES CXX_SCAN_FOR_MODULES ON CXX_MODULE_STD ON)
     target_link_libraries(ssc_${component}_internal PUBLIC ssc_${component}_api)
@@ -146,6 +143,8 @@ target_sources(ssc_crypto PRIVATE FILE_SET CXX_MODULES
 target_sources(ssc_x509_internal PUBLIC FILE_SET CXX_MODULES
     BASE_DIRS src FILES src/x509/types.cppm src/x509/backend.cppm)
 target_link_libraries(ssc_x509_internal PUBLIC ssc_crypto_internal)
+target_sources(ssc_tls_internal PRIVATE src/tls/certificate_selector.cpp)
+target_link_libraries(ssc_tls_internal PRIVATE ssc_x509_internal)
 target_sources(ssc_cms_internal PUBLIC FILE_SET CXX_MODULES
     BASE_DIRS src FILES src/cms/backend.cppm)
 target_link_libraries(ssc_cms_internal PUBLIC ssc_x509_internal)

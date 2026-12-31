@@ -93,8 +93,12 @@ The provider header identifies the **client**. For each case, the
 Both runs must match the expected result. Successful handshakes check the
 negotiated protocol, peer identity and encrypted application data.
 
-The RSA server and P-256 client switch providers. Windows uses a self-signed
-identity with a fresh named key. The OpenSSL endpoint generates its own
+The RSA server and P-256 client switch providers. Windows uses overlapping
+self-signed renewals with a fresh named key. The runner independently ranks
+the .NET certificates by validity, descending expiry and SHA-256, including
+equal expiries, then compares every selected DER and uses the preferred
+identity for handshakes. This tests SSC policy, not implicit selection by
+`SslStream`. The OpenSSL endpoint generates its own
 non-exportable key and sends its public key for .NET to issue a leaf under
 a disposable intermediate. No private key crosses the pipes. Only public
 certificates, key names, case settings and TLS records are exchanged. No

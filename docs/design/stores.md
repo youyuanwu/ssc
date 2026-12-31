@@ -298,8 +298,8 @@ to `find(by_fingerprint{digest})`. Supply an explicit SHA-2 algorithm and
 the exact digest length. Hex accepts either case, without separators.
 For existing SHA-1 identifiers use the separate
 [`find_by_legacy_sha1_thumbprint`](identity.md#identifiers) lookup.
-Unlike OpenSF credential selection, search never sorts by expiry or drops
-equal-expiry candidates.
+Search never sorts by expiry. [TLS selection](tls.md#selecting-credentials)
+ranks prepared credentials separately and retains equal-expiry candidates.
 
 Search performs no network I/O. [Validation](validation.md) determines trust;
 [credential selection](tls.md) chooses among renewals. Neither is implicit.

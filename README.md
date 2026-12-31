@@ -9,7 +9,7 @@ headers. Available components:
 | `ssc.crypto` | `<ssc/crypto.hpp>` | Provider selection, one-shot and incremental SHA-256/384/512, HMAC-SHA256/512, ephemeral RSA and EC keys, named Windows keys, encrypted and plain PKCS#8, signatures, public key inspection, SPKI export and fingerprints |
 | `ssc.x509` | `<ssc/x509.hpp>` | Self-signed certificates, public DER/PEM certificates, private key association, names, validity, serials, version, signature OID, SHA-2 fingerprints, legacy SHA-1 lookup, raw and typed extensions, PEM and PKCS#7 collections, single-identity PFX, memory, directory and Windows system stores, typed searches |
 | `ssc.cms` | `<ssc/cms.hpp>` | Multi-recipient RSA-OAEP SHA-256/AES-256-CBC EnvelopedData and single-signer attached or detached SignedData |
-| `ssc.tls` | `<ssc/tls.hpp>` | Offline TLS certificate contexts with a retained local identity and ordered public issuers |
+| `ssc.tls` | `<ssc/tls.hpp>` | Offline certificate contexts and ranked identity selection with an explicit native adapter |
 | `ssc.tls.openssl` | `<ssc/tls/openssl.hpp>` | Optional client and server `SSL_CTX` bindings on Linux and Windows |
 | `ssc.tls.schannel` | `<ssc/tls/schannel.hpp>` | Optional Windows SSPI credentials and post-handshake peer verification |
 
@@ -153,6 +153,30 @@ Like .NET's `SslStreamCertificateContext`, this prepares a local identity,
 **not a trust verdict**. An expired or untrusted identity can still produce
 a context. See [offline construction and custom trust](docs/design/tls.md).
 Handshakes remain the transport's responsibility.
+
+## Select a TLS identity from overlapping renewals
+
+Filter the store first, then select using the intended native binding. For
+example, with an OpenSSL-backed `store`:
+
+```cpp
+import ssc.tls.openssl;
+
+auto matches = store.certificates().value()
+    .find(ssc::x509::by_dns_san{"service.example.com"}).value();
+ssc::tls::selection_policy policy;
+policy.usage = ssc::tls::role::server;
+auto selected = ssc::tls::certificate_selector::select<ssc::tls::openssl::binding>(
+    matches, policy).value();
+```
+
+Inspect `selected.errors` for failed input indices and native diagnostics.
+If `selected.candidates` is empty, there is no usable identity. Otherwise
+`selected.candidates.front().credentials` is the already-prepared binding
+for the latest-expiring usable certificate. Keep it alive for its connections.
+For Windows CNG, import `ssc.tls.schannel` and select `ssc::tls::schannel::binding`.
+This [stateless selection](docs/design/tls.md#selecting-credentials) does not
+watch stores or replace active connections.
 
 ## Bind an identity to OpenSSL
 

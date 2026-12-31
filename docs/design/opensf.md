@@ -31,7 +31,7 @@ encrypted PKCS#8, PEM identities and certificates-only PKCS#7.
 | 5 | [PFX and persistence](encoding.md#pfx-limits-and-selection) | Modern PFX exchange, [private file exports](encoding.md#identity-files), [named Windows keys](keys.md#named-windows-keys), installation with [existing](stores.md#install-an-existing-windows-identity) or [imported](stores.md#persist-an-imported-windows-identity) keys and [explicit deletion](keys.md#delete-a-named-windows-key) are implemented. Machine-scope validation remains. |
 | 6 | [Peer validation](validation.md) (partial) | Offline system and custom root trust, supplied intermediates, verification time, application policies (including client/server EKU), path diagnostics, separate [DNS/IP matching](identity.md#names) and [offline revocation with supplied CRLs](revocation.md) are implemented. SSC-managed CRL downloads and caching are deferred. |
 | 7 | [Native TLS handoff](native-interop.md) | [Offline certificate contexts](tls.md) retain the local identity and selected issuers without serializing private keys. OpenSSL and Schannel bindings support both roles, with [cross-provider TLS 1.2 and 1.3 comparisons](../../tests/dotnet/README.md#windows-tls-handshakes) against .NET. |
-| 8 | [Rotation and monitoring](tls.md) | Detect changes, prepare usable replacements before publication, retain the previous generation on failure and expose [expiry and health](health.md) information. |
+| 8 | [Rotation and monitoring](tls.md) (partial) | [Stateless selection](tls.md#selecting-credentials) ranks successfully acquired native credentials. Refresh, atomic replacement, monitoring and [expiry and health](health.md) remain planned. |
 
 After these milestones, apply the [adoption gates](#adoption-gates).
 Fabric paths, selector syntax, primary/secondary policy, ACLs, account
@@ -125,10 +125,11 @@ does not make a CNG key a CSP key.
    subject-to-CN fallback where used. Translate an empty collection to
    `CertificateNotFound`. Sort matches by descending expiry, retain equal
    expiries and return the first match for the single-result overload.
-4. For transport credentials, secondary selection depends on whether a primary
-   credential was actually acquired, not just found. Preserve primary fallback
-   and the `UseSecondaryIfNewer` merge behavior. Do not substitute SSC's
-   default renewal policy without comparing outcomes.
+4. For transport credentials, use `certificate_selector::select<Binding>`
+   separately for each role. Secondary selection depends on whether a primary
+   credential was actually acquired, not just found. Keep primary fallback
+   and the `UseSecondaryIfNewer` merge policy in the adapter. Compare
+   equal-expiry cases explicitly: SSC adds a SHA-256 tie-break.
 
 Replace `SecurityCredentials::AcquireSsl`'s local identity setup with the
 [native binding](native-interop.md) for the same role. Keep the binding

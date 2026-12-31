@@ -8,6 +8,9 @@
 
 import std;
 import ssc.cms;
+#ifdef TEST_SCHANNEL
+import ssc.tls.schannel;
+#endif
 import ssc.x509.backend;
 import ssc.tests.identity;
 import boost.ut;
@@ -371,6 +374,19 @@ int main()
         }
     };
 
+#ifdef TEST_SCHANNEL
+    "tls_selection_reports_mismatched_native_keys_with_the_input_index"_test = [] {
+        auto ctx = provider_context::create(provider::cng).value();
+        auto wrong = native_identity(ctx, native_algorithm::rsa, true);
+        certificate_collection identities(ctx);
+        (void)identities.add(wrong).value();
+        tls::selection_policy policy{tls::role::server, wrong.not_before().value()};
+        auto selected = tls::certificate_selector::select<tls::schannel::binding>(identities, policy).value();
+        expect(selected.candidates.empty() && selected.errors.size() == 1u) << fatal;
+        expect(selected.errors.front().index == 0u && selected.errors.front().reason.code == crypto::key_errc::key_mismatch);
+    };
+#endif
+
     "agreement_only_native_keys_cannot_be_acquired_for_signing"_test = [] {
         auto ctx = provider_context::create(provider::cng).value();
         auto cert = native_identity(ctx, native_algorithm::ecdh, false, NCRYPT_ALLOW_KEY_AGREEMENT_FLAG);
@@ -432,6 +448,16 @@ int main()
         auto unavailable = snapshot.at(0).get_private_key();
         expect(!unavailable && unavailable.error().code == crypto::key_errc::key_not_found &&
             unavailable.error().source == error_source::crypt32 && unavailable.error().native_code != 0);
+#ifdef TEST_SCHANNEL
+        certificate_collection candidates(ctx);
+        candidates.add_range(snapshot).value();
+        auto selected = tls::certificate_selector::select<tls::schannel::binding>(candidates,
+            {tls::role::server, cert.not_before().value()}).value();
+        expect(selected.candidates.empty() && selected.errors.size() == 1u) << fatal;
+        const auto& reason = selected.errors.front().reason;
+        expect(reason.code == unavailable.error().code && reason.source == unavailable.error().source &&
+            reason.native_code == unavailable.error().native_code);
+#endif
         info.dwProvType = PROV_RSA_AES;
         info.dwKeySpec = AT_SIGNATURE;
         expect(CertSetCertificateContextProperty(entry, CERT_KEY_PROV_INFO_PROP_ID, 0, &info) != 0) << fatal;
