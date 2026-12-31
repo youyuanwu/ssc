@@ -26,6 +26,8 @@ export namespace ssc::x509 {
     using ::ssc::x509::subject_alternative_name;
     using ::ssc::x509::subject_key_identifier;
     using ::ssc::x509::authority_key_identifier;
+    using ::ssc::x509::authority_information_access;
+    using ::ssc::x509::crl_distribution_points;
     using ::ssc::x509::extension_collection;
     using ::ssc::x509::certificate;
     using ::ssc::x509::request_extension;

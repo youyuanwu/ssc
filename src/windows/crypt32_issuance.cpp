@@ -1,6 +1,7 @@
 module ssc.x509.backend;
 import std;
 import ssc.native.windows;
+import ssc.crypto.windows;
 import :windows_certificate;
 
 using namespace ssc::native::windows;
@@ -47,6 +48,39 @@ result<bytes> windows_subject(const subject_fields& fields)
     return encode(X509_UNICODE_NAME, &name);
 }
 
+static result<bytes> encode_locations(const auto& entries, auto location)
+{
+    // Crypt32's URL choice uses a NUL-terminated WCHAR*. Encode the implicit
+    // IA5String by length instead, including empty strings and embedded NULs.
+    std::vector<bytes> encoded;
+    std::vector<CRYPT_DER_BLOB> fields;
+    encoded.reserve(entries.size());
+    for (const auto& entry : entries) {
+        auto [method, uri] = location(entry);
+        auto data = blob(std::as_bytes(std::span(uri)));
+        auto name = encode(X509_OCTET_STRING, &data);
+        if (!name) return std::unexpected(name.error());
+        name->front() = std::byte{0x86};
+        if (method) {
+            auto oid = encode(X509_OBJECT_IDENTIFIER, &method);
+            if (!oid) return std::unexpected(oid.error());
+            CRYPT_DER_BLOB description[]{blob(*oid), blob(*name)};
+            name = crypto::detail::encode_sequence(description);
+        } else {
+            // fullName [0] inside distributionPoint [0] inside DistributionPoint.
+            for (unsigned tag : {0xa0u, 0xa0u, 0x30u}) {
+                auto item = blob(*name);
+                name = crypto::detail::encode_sequence(std::span(&item, 1));
+                if (!name) return std::unexpected(name.error());
+                name->front() = static_cast<std::byte>(tag);
+            }
+        }
+        if (!name) return std::unexpected(name.error());
+        fields.push_back(blob(encoded.emplace_back(std::move(*name))));
+    }
+    return crypto::detail::encode_sequence(fields);
+}
+
 static result<bytes> encode_extension(const request_extension& ext)
 {
     if (auto bc = std::get_if<basic_constraints>(&ext)) {
@@ -82,6 +116,16 @@ static result<bytes> encode_extension(const request_extension& ext)
         }
         CERT_ALT_NAME_INFO info{static_cast<DWORD>(names.size()), names.data()};
         return encode(X509_ALTERNATE_NAME, &info);
+    }
+    if (auto aia = std::get_if<authority_information_access>(&ext)) {
+        return encode_locations(aia->uri_entries(), [](const auto& entry) {
+            return std::pair{entry.first.c_str(), std::string_view(entry.second)};
+        });
+    }
+    if (auto cdp = std::get_if<crl_distribution_points>(&ext)) {
+        return encode_locations(cdp->uris, [](std::string_view uri) {
+            return std::pair<LPCSTR, std::string_view>{nullptr, uri};
+        });
     }
     auto id = blob(std::get<subject_key_identifier>(ext).key_identifier);
     return encode(X509_OCTET_STRING, &id);

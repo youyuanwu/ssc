@@ -32,6 +32,13 @@ require explicit opt-in.
 
 ### Coverage
 
+The [discovery suite](../../tests/dotnet/Discovery.cs) compares AIA URI
+enumeration with .NET and checks full-name CDP locations separately from
+issuer names. Mixed-name cases check opaque non-URI choices, malformed
+GeneralNames and UUID-sized method OIDs against .NET's AIA decoder.
+It compares the exact DER and criticality of SSC-issued
+extensions with .NET, including empty, duplicate and NUL-containing strings.
+
 The [CRL suite](../../tests/dotnet/Crls.cs) builds full lists with .NET 11
 `CertificateRevocationListBuilder` using RSA PKCS#1, RSA-PSS, P-256 and P-384.
 It reloads SSC's DER and PEM exports, checks exact serial bytes, times,

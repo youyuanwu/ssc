@@ -14,6 +14,21 @@ using asn1::octet;
 using asn1::element;
 using asn1::reader;
 
+inline bool printable_string(std::string_view text)
+{
+    return text.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 '()+,-./:=?") == text.npos;
+}
+
+inline bool valid_oid(byte_view value)
+{
+    bool start = true;
+    for (auto b : value) {
+        if (start && b == std::byte{0x80}) return false;
+        start = octet(b) < 128;
+    }
+    return !value.empty() && start;
+}
+
 struct name_field {
     byte_view oid;
     element value;

@@ -215,6 +215,95 @@ int main()
         }
     };
 
+    "discovery_extensions_preserve_ia5_values_and_reject_malformed_locations"_test = [] {
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = provider_context::create(choice).value();
+            auto signer = crypto::private_key::generate_ec(ctx, crypto::ec_curve::nist_p256).value();
+            auto request = certificate_request::create("CN=discovery.test", signer,
+                crypto::signature_scheme::ecdsa_p256_sha256).value();
+            auto at = sys_days{2025y/January/1};
+            auto bare = request.create_self_signed(at, at + 24h).value();
+            expect(!bare.get_extension<authority_information_access>().value());
+            expect(!bare.get_extension<crl_distribution_points>().value());
+            auto rejected = [&](request_extension ext, std::error_code code) {
+                auto result = request.add_extension(std::move(ext), false);
+                expect(!result && result.error().code == code);
+            };
+            rejected(authority_information_access{}, errc::invalid_argument);
+            rejected(crl_distribution_points{}, errc::invalid_argument);
+            rejected(authority_information_access{{}, {"\x80"}}, errc::invalid_argument);
+            rejected(crl_distribution_points{{"\xc3\xa9"}}, errc::invalid_argument);
+            rejected(crl_distribution_points{std::vector<std::string>(257)}, errc::limit_exceeded);
+            std::vector<std::string> ocsp{"ocsp", std::string("x\0y", 3), "", "ocsp"};
+            std::vector<std::string> issuers{"ldap:issuer"};
+            crl_distribution_points points{{"first.crl", "", std::string("test\0", 5), "first.crl"}};
+            request.add_extension(authority_information_access{ocsp, issuers}, true).value();
+            request.add_extension(points, false).value();
+            rejected(points, certificate_errc::duplicate_extension);
+            auto cert = checked(request.create_self_signed(at, at + 24h));
+            auto aia = checked(cert.get_extension<authority_information_access>()).value();
+            auto cdp = checked(cert.extensions().value().get<crl_distribution_points>()).value();
+            expect(aia.critical && aia.value.enumerate_ocsp_uris() == ocsp &&
+                aia.value.enumerate_ca_issuers_uris() == issuers && aia.value.enumerate_uris("1.2.3").empty());
+            expect(!cdp.critical && cdp.value.uris == points.uris);
+            auto corrupt = [&](std::string_view pattern, std::size_t offset, unsigned replacement) {
+                return checked(certificate_loader::load(ctx, changed(cert.export_der(), pattern, offset, replacement)));
+            };
+            for (auto bad : {corrupt("\x86\x04ocsp", 0, 0x89), corrupt("\x86\x04ocsp", 2, 0xff)}) {
+                auto result = bad.get_extension<authority_information_access>();
+                expect(!result && result.error().code == certificate_errc::invalid_extension);
+            }
+            for (auto bad : {corrupt("\x86\x09" "first.crl", 2, 0xff), corrupt("\xa0\x0b\x86\x09", 0, 0xa2)}) {
+                auto result = bad.get_extension<crl_distribution_points>();
+                expect(!result && result.error().code == certificate_errc::invalid_extension);
+            }
+            // Replace the empty URI point with a reason mask ending in a redundant zero octet.
+            auto reasons = changed(cert.export_der(), "\xa0\x04\xa0\x02\x86\x00"sv, 0, 0x81);
+            reasons = changed(std::move(reasons), "\x81\x04\xa0\x02\x86\x00"sv, 2, 0);
+            auto invalid = checked(certificate_loader::load(ctx, reasons)).get_extension<crl_distribution_points>();
+            expect(!invalid && invalid.error().code == certificate_errc::invalid_extension);
+        }
+    };
+
+    "discovery_checks_general_names_without_applying_san_matching_rules"_test = [] {
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = provider_context::create(choice).value();
+            auto signer = crypto::private_key::generate_ec(ctx, crypto::ec_curve::nist_p256).value();
+            auto request = certificate_request::create("CN=locations.test", signer,
+                crypto::signature_scheme::ecdsa_p256_sha256).value();
+            request.add_extension(authority_information_access{{"keep", "abc"}, {}}, false).value();
+            request.add_extension(crl_distribution_points{{"keep", "abc"}}, false).value();
+            auto at = sys_days{2025y/January/1};
+            auto original = checked(request.create_self_signed(at, at + 24h));
+            auto replace_names = [&](std::string_view name) {
+                auto der = original.export_der();
+                for (int i = 0; i < 2; ++i) {
+                    auto match = std::ranges::search(der, as_bytes("\x86\x03" "abc"));
+                    if (match.size() != name.size()) throw std::logic_error("missing discovery location");
+                    std::ranges::copy(as_bytes(name), match.begin());
+                }
+                return checked(certificate_loader::load(ctx, der));
+            };
+            for (auto name : {"\x87\x03" "abc"sv, "\xa4\x03\x02\x01\x01"sv, "\x83\x03" "abc"sv}) {
+                auto cert = replace_names(name);
+                auto aia = cert.get_extension<authority_information_access>();
+                auto cdp = cert.get_extension<crl_distribution_points>();
+                const std::vector<std::string> expected{"keep"};
+                expect(aia && *aia && (**aia).value.enumerate_ocsp_uris() == expected);
+                expect(cdp && *cdp && (**cdp).value.uris == expected);
+            }
+            for (auto name : {"\xa6\x03\x16\x01x"sv, "\x88\x03\x2a\x80\x00"sv, "\xa5\x03\x02\x01\x00"sv}) {
+                auto cert = replace_names(name);
+                auto aia = cert.get_extension<authority_information_access>();
+                auto cdp = cert.get_extension<crl_distribution_points>();
+                expect(!aia && aia.error().code == certificate_errc::invalid_extension);
+                expect(!cdp && cdp.error().code == certificate_errc::invalid_extension);
+            }
+        }
+    };
+
     "hostname_matching_uses_only_the_requested_san_type_before_literal_cn"_test = [] {
         for (auto choice : {provider::cng, provider::openssl}) {
             if (!provider_context::available(choice)) continue;

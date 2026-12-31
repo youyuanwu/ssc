@@ -69,8 +69,8 @@ extensions even if the application never asks to decode them.
 | `enhanced_key_usage` | Purpose OIDs, including server/client authentication and code signing |
 | `subject_alternative_name` | DNS, IP, URI and email entries; preserve other GeneralName forms |
 | `subject_key_identifier`, `authority_key_identifier` | `key_identifier` bytes; AKI also supports `raw_issuer`, a single directory `named_issuer` and padded `serial_number` bytes |
-| `authority_information_access` | Access method OIDs and locations for issuer discovery or OCSP |
-| `crl_distribution_points` | Distribution point names, reasons and issuers |
+| `authority_information_access` | URI locations by access method OID, including OCSP and CA Issuers |
+| `crl_distribution_points` | Ordered URI locations from distribution point full names |
 | `certificate_policies` | Policy OIDs and encoded qualifiers |
 | `name_constraints` | Permitted and excluded subtrees |
 
@@ -79,6 +79,53 @@ Use the same typed values when building [requests and certificates](issuance.md)
 with URI and email methods is planned. Explicitly set criticality when adding an extension. Reject duplicate
 OIDs and inconsistent CA, path length and signing usages before signing.
 Parsing AIA or distribution points must never initiate [retrieval](revocation.md).
+
+## Discovery extensions
+
+```cpp
+namespace x509 = ssc::x509;
+auto aia = cert.get_extension<x509::authority_information_access>().value();
+if (aia) {
+    auto ocsp = aia->value.enumerate_ocsp_uris();
+    auto issuers = aia->value.enumerate_ca_issuers_uris();
+    auto other = aia->value.enumerate_uris("1.2.3.4");
+}
+auto cdp = cert.get_extension<x509::crl_distribution_points>().value();
+if (cdp) {
+    const auto& uris = cdp->value.uris;
+}
+```
+
+Like .NET's `X509AuthorityInformationAccessExtension`, AIA enumeration filters
+by exact method OID and URI name type. `uri_entries()` exposes the ordered
+method/URI pairs. The CDP projection collects only `fullName` URIs in point
+and name order, not relative names or `cRLIssuer` URIs. Use `raw_data` for
+grouping, reason masks, issuers and non-URI names. The URI projection alone
+does not establish CRL scope and cannot reproduce those fields on reissue.
+
+SSC checks the original GeneralName tags before filtering. Constructed URI
+strings, malformed registered IDs and invalid EDI party names are errors.
+Like .NET, discovery treats IP addresses as octet strings rather than
+applying SAN address-length checks. X.400 and directory names remain opaque.
+Method and name OIDs support up to 64 arcs and 128 bits per encoded
+subidentifier, including UUID-sized arcs that Crypt32 can render as empty.
+
+These are untrusted IA5 strings, not validated URLs. Empty strings, embedded
+NULs, duplicates and arbitrary schemes are preserved. Neither reading nor
+issuing an extension performs DNS lookup, downloads data or changes trust.
+
+```cpp
+request.add_extension(x509::authority_information_access{
+    {"http://example.invalid/ocsp"}, {"http://example.invalid/ca.cer"}}, false).value();
+request.add_extension(x509::crl_distribution_points{
+    {"http://example.invalid/ca.crl"}}, false).value();
+```
+
+Issuance follows the .NET AIA constructor (OCSP first, then CA Issuers) and
+`CertificateRevocationListBuilder.BuildCrlDistributionPointExtension` (one
+full-name point per URI). Each extension needs 1-256 entries in total.
+`add_extension` rejects non-ASCII strings and unsupported AIA methods.
+The normal certificate size limit applies.
 
 **Acceptance:** Round-trip a multi-valued RDN, an escaped comma, repeated
 attributes, mixed SAN types and unknown extensions. Test absent, malformed

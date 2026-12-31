@@ -174,6 +174,30 @@ struct authority_key_identifier {
     std::optional<bytes> serial_number;
 };
 
+class authority_information_access {
+public:
+    static constexpr std::string_view oid = "1.3.6.1.5.5.7.1.1";
+    static constexpr std::string_view ocsp = "1.3.6.1.5.5.7.48.1";
+    static constexpr std::string_view ca_issuers = "1.3.6.1.5.5.7.48.2";
+
+    authority_information_access() = default;
+    authority_information_access(std::vector<std::string> ocsp_uris, std::vector<std::string> ca_issuers_uris);
+    [[nodiscard]] std::vector<std::string> enumerate_uris(std::string_view method_oid) const;
+    [[nodiscard]] auto enumerate_ocsp_uris() const { return enumerate_uris(ocsp); }
+    [[nodiscard]] auto enumerate_ca_issuers_uris() const { return enumerate_uris(ca_issuers); }
+    [[nodiscard]] const auto& uri_entries() const & noexcept { return entries_; }
+    const auto& uri_entries() const && = delete;
+
+private:
+    friend class extension_collection;
+    std::vector<std::pair<std::string, std::string>> entries_;
+};
+
+struct crl_distribution_points {
+    static constexpr std::string_view oid = "2.5.29.31";
+    std::vector<std::string> uris;
+};
+
 class extension_collection {
 public:
     [[nodiscard]] auto begin() const noexcept { return entries_.begin(); }
@@ -223,6 +247,8 @@ private:
         result<void> decode(byte_view der, subject_alternative_name& value) const;
         result<void> decode(byte_view der, subject_key_identifier& value) const;
         result<void> decode(byte_view der, authority_key_identifier& value) const;
+        result<void> decode(byte_view der, authority_information_access& value) const;
+        result<void> decode(byte_view der, crl_distribution_points& value) const;
     } decoder_;
     std::vector<extension> entries_;
 };
@@ -288,7 +314,7 @@ private:
 };
 
 using request_extension = std::variant<basic_constraints, key_usage, enhanced_key_usage,
-    subject_alternative_name, subject_key_identifier>;
+    subject_alternative_name, subject_key_identifier, authority_information_access, crl_distribution_points>;
 
 class certificate_request {
 public:

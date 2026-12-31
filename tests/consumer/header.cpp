@@ -38,6 +38,8 @@ bool mixed_round_trip()
     auto extensions = matches->at(0).extensions();
     if (!extensions) return false;
     auto san = extensions->get<ssc::x509::subject_alternative_name>();
+    if (!extensions->get<ssc::x509::authority_information_access>() ||
+        !extensions->get<ssc::x509::crl_distribution_points>()) return false;
     return result && expected && *result == *expected && san && *san &&
         (*san)->value.dns_names.size() == 1 && (*san)->value.dns_names.front() == "example.test";
 }

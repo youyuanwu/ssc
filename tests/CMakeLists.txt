@@ -68,7 +68,7 @@ endif()
 
 add_executable(ssc_dotnet_probe EXCLUDE_FROM_ALL
     dotnet/main.cpp dotnet/Identity.cpp dotnet/Certificates.cpp dotnet/Stores.cpp dotnet/Chains.cpp
-    dotnet/Hostnames.cpp dotnet/Crls.cpp dotnet/Enveloped.cpp dotnet/Signatures.cpp dotnet/Signed.cpp dotnet/Pkcs12.cpp
+    dotnet/Hostnames.cpp dotnet/Crls.cpp dotnet/Discovery.cpp dotnet/Enveloped.cpp dotnet/Signatures.cpp dotnet/Signed.cpp dotnet/Pkcs12.cpp
     dotnet/WindowsKeys.cpp)
 target_sources(ssc_dotnet_probe PRIVATE FILE_SET CXX_MODULES FILES dotnet/Probe.cppm)
 target_link_libraries(ssc_dotnet_probe PRIVATE ssc::cms_modules)

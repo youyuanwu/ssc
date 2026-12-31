@@ -40,6 +40,12 @@ result<std::string> utf8(std::wstring_view value)
     return text;
 }
 
+bool valid_utf8(std::string_view text)
+{
+    return text.empty() || MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(),
+        static_cast<int>(text.size()), nullptr, 0) != 0;
+}
+
 result<std::string> hostname_cn(byte_view subject)
 {
     // X509_UNICODE_NAME rejects interior NULs even in unrelated attributes.
@@ -68,8 +74,7 @@ result<std::string> hostname_cn(byte_view subject)
     auto allowed = certificate_impl::check_hostname_cn(cn->tag, text);
     if (!allowed) return std::unexpected(allowed.error());
     if (!*allowed) return std::string{};
-    if (cn->tag == 0x0c && !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(),
-        static_cast<int>(text.size()), nullptr, 0)) {
+    if (cn->tag == 0x0c && !valid_utf8(text)) {
         return win_error("MultiByteToWideChar(CN)");
     }
     if (cn->tag != 0x1e) return std::string(text);

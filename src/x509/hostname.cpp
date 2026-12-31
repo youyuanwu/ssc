@@ -63,9 +63,7 @@ result<bool> detail::certificate_impl::check_hostname_cn(unsigned tag, std::stri
         if (text.find_first_not_of("0123456789 ") != text.npos) return der::invalid("CN NumericString");
         break;
     case 0x13: // PrintableString
-        if (text.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 '()+,-./:=?") != text.npos) {
-            return der::invalid("CN PrintableString");
-        }
+        if (!der::printable_string(text)) return der::invalid("CN PrintableString");
         break;
     case 0x16: // IA5String
         if (!std::ranges::all_of(text, [](unsigned char c) { return c < 128; })) return der::invalid("CN IA5String");

@@ -43,14 +43,7 @@ static result<void> check_extension_ids(byte_view encoded)
         auto ext = extensions.take();
         if (!ext || ext->tag != 0x30) return der::invalid("CRL extension");
         auto oid = der::reader(ext->value).take();
-        if (!oid || oid->tag != 0x06 || oid->value.empty()) return der::invalid("CRL extension OID");
-        // Comparing the encoded IDs requires minimal, complete base-128 arcs.
-        bool start = true;
-        for (auto octet : oid->value) {
-            if (start && octet == std::byte{0x80}) return der::invalid("CRL extension OID");
-            start = der::octet(octet) < 128;
-        }
-        if (!start) return der::invalid("CRL extension OID");
+        if (!oid || oid->tag != 0x06 || !der::valid_oid(oid->value)) return der::invalid("CRL extension OID");
         std::string_view id(reinterpret_cast<const char*>(oid->value.data()), oid->value.size());
         if (!seen.insert(id).second) {
             return std::unexpected(error{certificate_errc::duplicate_extension, "CRL extension"});

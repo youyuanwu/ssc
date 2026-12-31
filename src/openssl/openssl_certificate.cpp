@@ -11,6 +11,17 @@ namespace ssc::x509::detail {
 
 using namespace openssl;
 
+bool openssl_valid_utf8(std::string_view text)
+{
+    while (!text.empty()) {
+        unsigned long code = 0;
+        int count = UTF8_getc(reinterpret_cast<const unsigned char*>(text.data()), static_cast<int>(text.size()), &code);
+        if (count <= 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return false;
+        text.remove_prefix(count);
+    }
+    return true;
+}
+
 struct openssl_certificate final : certificate_impl {
     using owner = std::unique_ptr<X509, decltype(&X509_free)>;
     openssl_certificate(provider_context ctx, certificate_limits limits, owner cert, bytes der)
@@ -189,7 +200,7 @@ static result<certificate_ptr> load_openssl(provider_context ctx, certificate_li
 
 const backend openssl_backend{encode_pkcs7, pkcs12::openssl_verify_mac, pkcs12::openssl_export, load_openssl, decode_name,
     openssl::constraints, openssl::usage, openssl::purposes, openssl::alt_names,
-    openssl::subject_id, openssl::authority_id,
+    openssl::subject_id, openssl::authority_id, openssl_valid_utf8,
     openssl_subject, openssl_self_sign, openssl_sign_crl, openssl_chain, openssl_crl, openssl_memory};
 
 }

@@ -13,6 +13,7 @@ export namespace ssc::x509::detail {
 // Borrowed until the owning certificate is released.
 #ifdef SSC_ENABLE_OPENSSL
 native::openssl::X509* openssl_handle(const certificate&);
+bool openssl_valid_utf8(std::string_view text);
 result<bytes> openssl_subject(const subject_fields&);
 result<bytes> openssl_self_sign(const issuance&);
 result<bytes> openssl_sign_crl(const crl_issuance&);

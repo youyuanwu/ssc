@@ -121,6 +121,11 @@ revocation. Inspect `elements[i].revocation` for the outcome at each depth.
 Missing or unusable evidence for a required issued certificate prevents trust.
 See [scope and trusted-root behavior](docs/design/revocation.md#offline-evaluation).
 
+To inspect advertised locations without retrieving anything, use
+`cert.get_extension<x509::authority_information_access>()` and
+`cert.get_extension<x509::crl_distribution_points>()`. See
+[reading and issuing discovery extensions](docs/design/extensions.md#discovery-extensions).
+
 ## Match a hostname
 
 Use the expected DNS name or IP address from the caller, not a name read

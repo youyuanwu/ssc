@@ -18,13 +18,8 @@ static std::unexpected<error> failure(std::string_view operation)
 static result<void> validate_utf8(std::string_view text)
 {
     // OpenSSL otherwise falls back to a single-byte encoding on invalid UTF-8.
-    while (!text.empty()) {
-        unsigned long code = 0;
-        int count = UTF8_getc(reinterpret_cast<const unsigned char*>(text.data()), static_cast<int>(text.size()), &code);
-        if (count <= 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) {
-            return std::unexpected(error{errc::invalid_argument, "PKCS#12 password UTF-8"});
-        }
-        text.remove_prefix(count);
+    if (!detail::openssl_valid_utf8(text)) {
+        return std::unexpected(error{errc::invalid_argument, "PKCS#12 password UTF-8"});
     }
     return {};
 }

@@ -32,6 +32,8 @@ Each type may occur once. No extensions or CA privileges are implicit.
 | `enhanced_key_usage` | 1-128 distinct numeric OIDs, e.g. server auth `1.3.6.1.5.5.7.3.1` and client auth `1.3.6.1.5.5.7.3.2`. |
 | `basic_constraints` | Non-CA or an explicit CA with optional path length. Only a CA can set a path length. |
 | `subject_key_identifier` | Explicit identifier bytes (1-64). |
+| `authority_information_access` | OCSP and CA Issuers [URI lists](extensions.md#discovery-extensions), 1-256 IA5 strings in total. |
+| `crl_distribution_points` | 1-256 IA5 strings. Each URI gets its own distribution point. |
 
 For a self-signed CA, add `basic_constraints{true, 0}` and
 `key_usage{key_usage_flags::key_cert_sign | key_usage_flags::crl_sign}`

@@ -143,6 +143,7 @@ struct backend {
     result<void> (*alt_names)(byte_view, subject_alternative_name&);
     result<void> (*subject_id)(byte_view, subject_key_identifier&);
     result<void> (*authority_id)(byte_view, authority_key_identifier&);
+    bool (*valid_utf8)(std::string_view text);
     result<bytes> (*encode_subject)(const subject_fields&);
     result<bytes> (*self_sign)(const issuance&);
     result<bytes> (*sign_crl)(const crl_issuance&);

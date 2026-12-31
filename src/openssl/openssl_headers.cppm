@@ -76,6 +76,10 @@ using ::X509_NAME_add_entry_by_txt, ::X509_NAME_cmp, ::X509_NAME_entry_count, ::
 using ::X509_NAME_get_entry, ::X509_NAME_get_index_by_NID, ::X509_NAME_new;
 using ::d2i_X509, ::d2i_X509_NAME, ::i2d_X509, ::i2d_X509_NAME, ::i2d_X509_SIG;
 using ::AUTHORITY_KEYID_free, ::BASIC_CONSTRAINTS, ::BASIC_CONSTRAINTS_free, ::BASIC_CONSTRAINTS_new;
+using ::ACCESS_DESCRIPTION, ::ACCESS_DESCRIPTION_free, ::ACCESS_DESCRIPTION_new;
+using ::AUTHORITY_INFO_ACCESS, ::AUTHORITY_INFO_ACCESS_free, ::AUTHORITY_INFO_ACCESS_new;
+using ::CRL_DIST_POINTS, ::CRL_DIST_POINTS_free, ::CRL_DIST_POINTS_new;
+using ::DIST_POINT, ::DIST_POINT_free, ::DIST_POINT_new, ::DIST_POINT_NAME_new;
 using ::EXTENDED_KEY_USAGE, ::EXTENDED_KEY_USAGE_free, ::EXTENDED_KEY_USAGE_new;
 using ::GENERAL_NAME, ::GENERAL_NAME_free, ::GENERAL_NAME_new, ::GENERAL_NAME_set0_value;
 using ::GENERAL_NAMES, ::GENERAL_NAMES_free, ::GENERAL_NAMES_new, ::i2d_GENERAL_NAME;
@@ -121,6 +125,11 @@ CMS_RecipientInfo* (sk_CMS_RecipientInfo_value)(const STACK_OF(CMS_RecipientInfo
     return sk_CMS_RecipientInfo_value(entries, i);
 }
 int (sk_GENERAL_NAME_push)(GENERAL_NAMES* names, GENERAL_NAME* name) { return sk_GENERAL_NAME_push(names, name); }
+int (sk_ACCESS_DESCRIPTION_push)(AUTHORITY_INFO_ACCESS* items, ACCESS_DESCRIPTION* item)
+{
+    return sk_ACCESS_DESCRIPTION_push(items, item);
+}
+int (sk_DIST_POINT_push)(CRL_DIST_POINTS* points, DIST_POINT* point) { return sk_DIST_POINT_push(points, point); }
 int (sk_ASN1_OBJECT_push)(EXTENDED_KEY_USAGE* ids, ASN1_OBJECT* id) { return sk_ASN1_OBJECT_push(ids, id); }
 
 }
@@ -169,6 +178,8 @@ inline constexpr auto nid_aes_256_cbc = NID_aes_256_cbc;
 inline constexpr auto nid_p256 = NID_X9_62_prime256v1;
 inline constexpr auto nid_basic_constraints = NID_basic_constraints;
 inline constexpr auto nid_ext_key_usage = NID_ext_key_usage;
+inline constexpr auto nid_info_access = NID_info_access;
+inline constexpr auto nid_crl_distribution_points = NID_crl_distribution_points;
 inline constexpr auto nid_hmac_sha256 = NID_hmacWithSHA256;
 inline constexpr auto nid_key_usage = NID_key_usage;
 inline constexpr auto nid_crl_reason = NID_crl_reason;
