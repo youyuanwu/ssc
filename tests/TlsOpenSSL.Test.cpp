@@ -542,6 +542,95 @@ int main()
         expect(provider.current().value() == active);
     };
 
+    "verification_servers_require_fresh_authentication_when_offered_a_resumable_session"_test = [&] {
+        auto cert = issue(ctx, role::client, nullptr, enhanced_key_usage::any);
+        certificate_collection roots(ctx);
+        (void)roots.add(cert).value();
+        auto context = tls::certificate_context::create(cert, {}, true,
+            tls::certificate_trust::create_for_x509_collection(roots)).value();
+        auto client = binding::prepare(context, role::client).value();
+        auto server = binding::prepare(context, role::server).value();
+        auto receive_tickets = [](SSL* c, SSL* s) {
+            // Reading application data also consumes TLS 1.3 NewSessionTicket records.
+            char byte = 0;
+            expect(SSL_write(s, "x", 1) == 1 && SSL_read(c, &byte, 1) == 1 && byte == 'x') << fatal;
+        };
+        for (auto [version, ticket] : {std::pair{TLS1_2_VERSION, false}, std::pair{TLS1_2_VERSION, true},
+                 std::pair{TLS1_3_VERSION, true}}) {
+            auto configure = [&](SSL* c, SSL* s) {
+                expect(SSL_set_min_proto_version(c, version) == 1 && SSL_set_max_proto_version(c, version) == 1) << fatal;
+                if (!ticket) SSL_set_options(c, SSL_OP_NO_TICKET);
+                // Match the mTLS session ID context so a mismatch cannot explain a full handshake.
+                constexpr unsigned char id[] = "ssc-test";
+                expect(SSL_set_session_id_context(s, id, sizeof(id)) == 1) << fatal;
+            };
+            for (bool isolated : {false, true}) {
+                connection warm(client, server, "service.test", true);
+                configure(warm.client.get(), warm.server.get());
+                expect(warm.handshake() && !SSL_session_reused(warm.client.get())) << fatal;
+                receive_tickets(warm.client.get(), warm.server.get());
+                auto session = SSL_get_session(warm.client.get());
+                expect(session && SSL_SESSION_is_resumable(session) && bool(SSL_SESSION_has_ticket(session)) == ticket)
+                    << "usable raw session" << version << ticket << fatal;
+
+                connection next(client, server, "service.test", true);
+                auto c = next.client.get();
+                auto offer = [&](SSL* s) {
+                    configure(c, s);
+                    expect(SSL_set_session(c, session) == 1) << fatal;
+                    expect(connection::negotiate(c, s)) << "reconnect" << version << ticket << fatal;
+                };
+                if (!isolated) {
+                    offer(next.server.get());
+                    expect(SSL_session_reused(c) && SSL_session_reused(next.server.get()))
+                        << "raw resumption control" << version << ticket << fatal;
+                    continue;
+                }
+
+                int calls = 0;
+                ssl_server_authentication_options options{true};
+                options.remote_certificate_validation_callback = [&](const tls::peer_validation_context& peer) {
+                    ++calls;
+                    return peer.errors == ssl_policy_errors::none && peer.certificate &&
+                        std::ranges::equal(peer.certificate->raw_data(), cert.raw_data());
+                };
+                auto verifier = server.begin_verification(options).value();
+                auto s = verifier.native_handle();
+                offer(s);
+                expect(!SSL_session_reused(c) && !SSL_session_reused(s));
+                expect(verifier.verify_remote_certificate().value().accepted && calls == 1);
+                receive_tickets(c, s);
+                auto fresh = SSL_get_session(c);
+                expect(!fresh || !SSL_SESSION_is_resumable(fresh)) << "no reusable session issued";
+            }
+        }
+    };
+
+    "reconnects_reauthenticate_after_renewal_and_policy_changes"_test = [&] {
+        authority root("SSC Reconnect Root");
+        auto anchor = certificate_loader::load(ctx, encode(root.cert.get())).value();
+        auto first = issue(ctx, role::server, &root);
+        auto renewal = issue(ctx, role::server, &root, nullptr, key_usage_flags::digital_signature, std::chrono::hours(2));
+        auto client = issue(ctx, role::client);
+        for (int version : {TLS1_2_VERSION, TLS1_3_VERSION}) {
+            for (bool mutual : {false, true}) {
+                tests::check_reconnects<binding>(first, renewal, anchor, client, mutual,
+                    [version](const auto& outbound, const auto& inbound, bool accepted) {
+                        auto c = outbound.native_handle();
+                        auto s = inbound.native_handle();
+                        expect(SSL_set_min_proto_version(c, version) == 1 && SSL_set_max_proto_version(c, version) == 1) << fatal;
+                        expect(connection::negotiate(c, s) == accepted) << "OpenSSL handshake" << fatal;
+                        expect(!SSL_session_reused(c) && !SSL_session_reused(s));
+                        if (accepted) expect(SSL_version(c) == version && SSL_version(s) == version);
+                        return [c, s] {
+                            char byte = 0;
+                            return SSL_write(c, "a", 1) == 1 && SSL_read(s, &byte, 1) == 1 && byte == 'a';
+                        };
+                    });
+            }
+        }
+    };
+
     "refresh_keeps_live_connections_and_publishes_a_usable_renewal"_test = [&] {
         using namespace std::chrono;
         auto now = floor<seconds>(system_clock::now());

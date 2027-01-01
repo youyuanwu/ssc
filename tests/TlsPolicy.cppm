@@ -9,6 +9,138 @@ using namespace ssc::x509;
 using namespace ssc::tls;
 using namespace boost::ut;
 
+// The transport negotiates a fresh pair and returns a way to send a record on that pair.
+export template<class Binding, class Connect>
+void check_reconnects(const certificate& first, const certificate& renewal, const certificate& root,
+    const certificate& client, bool mutual, Connect connect)
+{
+    using credentials = certificate_provider<Binding>;
+    using errors = ssl_policy_errors;
+    using stage = validation_stage_status;
+    auto ctx = provider_context::create(first.selected_provider()).value();
+    auto inputs = [&](const certificate& identity, const certificate& anchor) {
+        certificate_collection identities(ctx), roots(ctx);
+        (void)identities.add(identity).value();
+        (void)roots.add(certificate_loader::load(ctx, anchor.raw_data()).value()).value();
+        return certificate_inputs{std::move(identities), {}, certificate_trust::create_for_x509_collection(std::move(roots))};
+    };
+    auto inbound = inputs(first, client);
+    auto outbound = inputs(client, root);
+    auto servers = credentials::create([&] { return inbound; }, role::server).value();
+    auto clients = credentials::create([&] { return outbound; }, role::client).value();
+    auto original = servers.current().value();
+    auto trusted = clients.current().value();
+
+    int client_calls = 0, server_calls = 0;
+    ssl_client_authentication_options request{"service.test"};
+    request.remote_certificate_validation_callback = [&](const peer_validation_context& peer) {
+        ++client_calls;
+        return peer.errors == errors::none;
+    };
+    ssl_server_authentication_options response{mutual};
+    if (mutual) {
+        response.remote_certificate_validation_callback = [&](const peer_validation_context& peer) {
+            ++server_calls;
+            return peer.errors == errors::none && peer.certificate &&
+                std::ranges::equal(peer.certificate->raw_data(), client.raw_data());
+        };
+    }
+    auto check = [&](const auto& c, const auto& s, const certificate& expected, stage callback = stage::passed) {
+        auto peer = c.verify_remote_certificate().value();
+        expect(peer.accepted && peer.errors == errors::none && peer.chain && peer.chain->trusted &&
+            peer.stages.callback == callback && peer.certificate &&
+            std::ranges::equal(peer.certificate->raw_data(), expected.raw_data())) << "server identity" << fatal;
+        auto caller = s.verify_remote_certificate().value();
+        if (mutual) {
+            expect(caller.accepted && caller.errors == errors::none && caller.chain && caller.chain->trusted &&
+                caller.stages.callback == callback && caller.certificate &&
+                std::ranges::equal(caller.certificate->raw_data(), client.raw_data())) << "client identity" << fatal;
+        } else {
+            expect(caller.accepted && caller.errors == errors::remote_certificate_not_available &&
+                !caller.certificate && !caller.chain) << "anonymous client" << fatal;
+        }
+    };
+    auto c1 = trusted->credentials.begin_verification(request).value();
+    auto s1 = original->credentials.begin_verification(response).value();
+    auto send_first = connect(c1, s1, true);
+    check(c1, s1, first);
+    expect(client_calls == 1 && server_calls == int(mutual));
+
+    auto pending_client = trusted->credentials.begin_verification(request).value();
+    auto pending_server = original->credentials.begin_verification(response).value();
+    (void)inbound.identities.add(renewal).value();
+    expect(servers.refresh().value() == refresh_status::replaced);
+    auto renewed = servers.current().value();
+    auto c2 = trusted->credentials.begin_verification(request).value();
+    auto s2 = renewed->credentials.begin_verification(response).value();
+    auto send_renewal = connect(c2, s2, true);
+    check(c2, s2, renewal);
+    expect(client_calls == 2 && server_calls == 2 * int(mutual));
+
+    // Reject the same trusted peer by callback alone, then by replacing trust alone.
+    request.remote_certificate_validation_callback = [&](const peer_validation_context&) {
+        ++client_calls;
+        return false;
+    };
+    auto reject = [&](role rejecting, errors expected, stage callback) {
+        auto outbound_snapshot = clients.current().value();
+        auto inbound_snapshot = servers.current().value();
+        auto c = outbound_snapshot->credentials.begin_verification(request).value();
+        auto s = inbound_snapshot->credentials.begin_verification(response).value();
+        connect(c, s, false);
+        auto& verifier = rejecting == role::client ? c : s;
+        const auto& presented = rejecting == role::client ? renewal : client;
+        auto peer = verifier.verify_remote_certificate().value();
+        expect(!peer.accepted && peer.errors == expected && peer.stages.callback == callback &&
+            peer.chain && peer.chain->trusted == (expected == errors::none) && peer.certificate &&
+            std::ranges::equal(peer.certificate->raw_data(), presented.raw_data()));
+        expect(!verifier.verify_remote_certificate().value().accepted);
+    };
+    reject(role::client, errors::none, stage::failed);
+    expect(client_calls == 3 && server_calls == 2 * int(mutual));
+    request.remote_certificate_validation_callback = {};
+    response.remote_certificate_validation_callback = {};
+    auto empty = certificate_trust::create_for_x509_collection(certificate_collection(ctx));
+    auto client_trust = std::exchange(outbound.trust, empty);
+    expect(clients.refresh().value() == refresh_status::replaced);
+    reject(role::client, errors::remote_certificate_chain_errors, stage::not_requested);
+    auto server_trust = inbound.trust;
+    if (mutual) {
+        inbound.trust = empty;
+        expect(servers.refresh().value() == refresh_status::replaced);
+    }
+
+    // Neither endpoint has negotiated yet. Both must still use the original identity, trust and callbacks.
+    auto send_pending = connect(pending_client, pending_server, true);
+    check(pending_client, pending_server, first);
+    expect(client_calls == 4 && server_calls == 3 * int(mutual));
+    expect(send_pending()) << "pending connection across rotation";
+
+    outbound.trust = std::move(client_trust);
+    expect(clients.refresh().value() == refresh_status::replaced);
+    if (mutual) {
+        reject(role::server, errors::remote_certificate_chain_errors, stage::not_requested);
+        inbound.trust = std::move(server_trust);
+        expect(servers.refresh().value() == refresh_status::replaced);
+    }
+    auto restored_client = clients.current().value();
+    auto restored_server = servers.current().value();
+    auto c3 = restored_client->credentials.begin_verification(request).value();
+    auto s3 = restored_server->credentials.begin_verification(response).value();
+    auto send_restored = connect(c3, s3, true);
+    check(c3, s3, renewal, stage::not_requested);
+    expect(send_restored()) << "fresh authentication after trust recovery";
+
+    servers.withdraw().value();
+    auto missing = servers.current();
+    expect(!missing && missing.error().code == store_errc::not_found);
+    check(c1, s1, first);
+    check(c2, s2, renewal);
+    expect(client_calls == 4 && server_calls == 3 * int(mutual)) << "cached decisions";
+    expect(send_first()) << "original connection after withdrawal";
+    expect(send_renewal()) << "renewed connection after withdrawal";
+}
+
 // Consumer policies, not provider defaults. Both transports present the same two DNS names.
 export void check_peer_policies(const certificate& leaf, const certificate& issuer, const certificate& root,
     const std::function<peer_validation_result(ssl_client_authentication_options)>& verify)

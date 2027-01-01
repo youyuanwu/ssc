@@ -187,7 +187,9 @@ static partial class Checks
 
             foreach (var protocol in new[] { SslProtocols.Tls12, SslProtocols.Tls13 })
             {
+                if (!client) Check("one-way-original", "accepted", originalIdentity: true);
                 Check("one-way", "accepted");
+                Check("mutual-original", "accepted", mutual: true, originalIdentity: true);
                 Check("mutual", "accepted", mutual: true);
                 Check("any-eku", "accepted", mutual: true);
                 Check("wrong-host", client ? "windows-rejected" : "openssl-name", host: "wrong.test");
@@ -212,7 +214,8 @@ static partial class Checks
                     Check("long-dns", "accepted", host: LongDnsName + "..");
                 }
 
-                void Check(string profile, string expected, bool mutual = false, string host = "service.test")
+                void Check(string profile, string expected, bool mutual = false, string host = "service.test",
+                    bool originalIdentity = false)
                 {
                     var cn = profile switch
                     {
@@ -226,6 +229,7 @@ static partial class Checks
                     using var leaf = peer.Create(issuer.SubjectName, X509SignatureGenerator.CreateForECDsa(issuerKey),
                         end.AddHours(-2), end, RandomNumberGenerator.GetBytes(16));
                     probe.Send("protocol", protocol == SslProtocols.Tls12 ? "12" : "13");
+                    probe.Send("generation", originalIdentity ? "original" : "renewal");
                     probe.Send("authentication", mutual ? "mutual" : profile == "optional-request" ? "optional" : "one-way");
                     probe.Send("host", host);
                     probe.Send("policy", TlsPolicy(profile));
@@ -241,7 +245,7 @@ static partial class Checks
                     var native = probe.Read("native");
                     if (native != expected)
                         throw new InvalidDataException($"{profile}: expected {expected}, SSC {native}");
-                    CompareManaged(probe, identity, root, issuer, leaf, client, protocol, profile, host, mutual,
+                    CompareManaged(probe, originalIdentity ? older : identity, root, issuer, leaf, client, protocol, profile, host, mutual,
                         expected == "windows-rejected" ? "rejected" : expected, compareSchannel: !native.StartsWith("openssl-"));
                 }
             }

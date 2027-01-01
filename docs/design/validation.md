@@ -595,11 +595,45 @@ be approved. Changing another connection's options must have no effect.
 Test name rollover in both orders, multiple matches and their exact indices,
 SAN/CN disagreement and a consumer pairing a name with the wrong issuer.
 
-Test TLS 1.2 and 1.3 reconnects for one-way and mutual TLS. Verify that
-every accepted connection performs fresh required checks, including after
-rotation or a policy change. Test unsupported resumption controls explicitly.
+#### 9.4.4 - Fresh authentication across connections
 
-**Acceptance:** Use the [portable reference cases](../../tests/dotnet/README.md#portable-tls-handshakes)
+Test TLS 1.2 and 1.3 reconnects for one-way and mutual TLS. Each new
+verification context must perform fresh required checks, not reuse a
+previous session's decision. Test unsupported resumption controls explicitly.
+
+In the [shared native fixture](../../tests/TlsPolicy.cppm), retain the first
+connection and its credential snapshot, publish a same-name renewal and
+authenticate a second connection against the new leaf. Reject the renewed
+peer first with a changed callback on the same bindings, then with empty
+client trust and no callback. Complete a pending handshake begun before
+rotation while the new trust stores are empty: it must still authenticate
+the original identities with the original trust and callbacks. Restore
+client trust and, for mutual TLS, require rejection by the server until
+its client trust is restored too. Verify a fresh connection succeeds after
+recovery. Withdrawal must stop new provider lookups without changing cached
+decisions or interrupting encrypted traffic on retained connections.
+
+The [OpenSSL fixture](../../tests/TlsOpenSSL.Test.cpp) fixes each protocol
+version. For TLS 1.2 session IDs, TLS 1.2 tickets and TLS 1.3 tickets, a raw
+client first demonstrates resumption against a raw server. Offer a separately
+warmed session to an options-based server with the same identity and session
+ID context. Require a full handshake, one client-certificate callback and
+no new resumable session. Read a server record before inspecting the client
+session so TLS 1.3 tickets have been processed.
+
+Native Schannel uses OS
+defaults; the [mixed-provider check](../../tests/dotnet/README.md#windows-tls-handshakes)
+uses an OpenSSL peer to force each version across Schannel renewals and
+compares the presented identities with `SslStream`.
+
+This is a regression check, not a reconnect API. The caller acquires a
+snapshot for each new connection and owns scheduling, settings reload,
+coordination of policy and credential updates, and closing old connections.
+Withdrawal cannot revoke a snapshot already held by a caller.
+
+#### Compatibility acceptance
+
+Use the [portable reference cases](../../tests/dotnet/README.md#portable-tls-handshakes)
 and [Windows interoperability matrix](../../tests/dotnet/README.md#windows-tls-handshakes)
 to test the verification API. Compare flags for completed checks,
 not exact masks across providers when one stopped early. For an untrusted

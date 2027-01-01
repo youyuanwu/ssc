@@ -160,6 +160,7 @@ std::string_view negotiate(openssl_endpoint& ssl, const tls::schannel::binding& 
             if (ssl.status.starts_with("openssl-")) return ssl.status;
         }
         if (windows.complete && ssl.status == "accepted") {
+            if (windows.resumed()) throw std::runtime_error("Unexpected Schannel session reuse");
             auto peer = session.verify_remote_certificate().value();
             if (evidence) *evidence = peer;
             if (!peer.accepted) return "windows-rejected";
@@ -340,24 +341,36 @@ void check_windows_tls(const provider_context& client)
     for (const auto& candidate : selected.candidates) send("ranked", candidate.identity.raw_data());
     tls::certificate_inputs inputs{certificate_collection(windows), {}, policy.trust};
     (void)inputs.identities.add(identities.at(0)).value();
+    const auto original = inputs.identities;
     auto provider = tls::certificate_provider<tls::schannel::binding>::create([&] { return inputs; }, policy.usage).value();
     inputs.identities = identities;
     if (provider.refresh().value() != tls::refresh_status::replaced ||
         provider.refresh().value() != tls::refresh_status::unchanged) {
         throw std::runtime_error("Schannel renewal refresh");
     }
-    auto preferred = provider.current().value();
-    auto der = preferred->identity.raw_data();
-    if (!std::ranges::equal(der, selected.candidates.front().identity.raw_data())) {
-        throw std::runtime_error("Schannel refresh did not publish the preferred renewal");
+    const auto renewal = selected.candidates.front().identity.raw_data();
+    if (!windows_client) {
+        auto server = provider.current().value();
+        check_system_refresh(openssl, key, server->credentials, renewal);
     }
-    auto anchor = certificate_loader::load(openssl, der).value();
-    if (!windows_client) check_system_refresh(openssl, key, preferred->credentials, der);
 
+    bool using_original = false;
     for (;;) {
         auto protocol = read_text("protocol");
         if (protocol.empty()) return;
         auto version = tls_version(protocol);
+        auto generation = read_text("generation");
+        if (generation != "original" && generation != "renewal") throw std::runtime_error("Unknown TLS generation");
+        const bool want_original = generation == "original";
+        if (using_original != want_original) {
+            using_original = want_original;
+            inputs.identities = using_original ? original : identities;
+            if (provider.refresh().value() != tls::refresh_status::replaced) throw std::runtime_error("Schannel rotation");
+        }
+        auto active = provider.current().value();
+        auto der = using_original ? original.at(0).raw_data() : renewal;
+        if (!std::ranges::equal(der, active->identity.raw_data())) throw std::runtime_error("Wrong Schannel generation");
+        auto anchor = certificate_loader::load(openssl, der).value();
         auto authentication = read_text("authentication");
         const bool mutual = authentication == "mutual";
         const bool optional = windows_client && authentication == "optional";
@@ -377,12 +390,12 @@ void check_windows_tls(const provider_context& client)
         if (windows_client && !mutual) {
             alternate = tls::schannel::binding::prepare_client(peer_trust(windows, root, trusted)).value();
         } else if (!trusted) {
-            auto untrusted = tls::certificate_context::create(preferred->identity, {}, true, peer_trust(windows, root, false));
+            auto untrusted = tls::certificate_context::create(active->identity, {}, true, peer_trust(windows, root, false));
             alternate = tls::schannel::binding::prepare(untrusted.value(), policy.usage).value();
         }
         openssl_endpoint native(binding, !windows_client, mutual, version, host.c_str(), der, optional);
         tls::peer_validation_result peer;
-        auto outcome = negotiate(native, alternate ? *alternate : preferred->credentials, windows_client, mutual,
+        auto outcome = negotiate(native, alternate ? *alternate : active->credentials, windows_client, mutual,
             host.c_str(), &peer, std::move(callback));
         std::cout << "native=" << outcome << std::endl;
         if (!outcome.starts_with("openssl-")) {

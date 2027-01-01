@@ -39,6 +39,8 @@ sealed class Probe(Process process, string provider)
             process.WaitForExit();
             if (process.ExitCode != 0 || providers.Count == 0)
                 throw new InvalidDataException($"{label}: SSC probe failed (exit {process.ExitCode})");
+            if (suite == "windows-tls" && !providers.SetEquals(["provider=cng", "provider=openssl"]))
+                throw new InvalidDataException($"{label}: expected both CNG and OpenSSL client roles");
         }
         finally
         {

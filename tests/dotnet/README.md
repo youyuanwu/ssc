@@ -121,7 +121,8 @@ aggregate target does not run it. Dual-provider Windows CI opts in explicitly.
 dotnet run --project tests\dotnet -- $probe --windows-tls
 ```
 
-The provider header identifies the **client**. For each case, the
+The provider header identifies the **client**. This suite fails unless
+both `cng` and `openssl` appear exactly once. For each case, the
 [native probe](TlsHandshake.cpp) connects the two SSC bindings. The
 [managed runner](TlsHandshake.cs) then replaces the Schannel endpoint with
 `SslStream` for both the default and diagnostic runs described above.
@@ -134,7 +135,11 @@ self-signed renewals with a fresh named key. The runner independently ranks
 the .NET certificates by validity, descending expiry and SHA-256, including
 equal expiries, then compares every selected DER. The probe starts with the
 older identity, refreshes to the preferred renewal and verifies that a repeat
-scan is unchanged. This tests SSC policy, not implicit selection by
+scan is unchanged. For each protocol the probe switches from the original
+to the renewed server in one-way and mutual TLS, and from the original to
+the renewed client in mutual TLS. OpenSSL fixes the protocol version and
+checks the presented DER; neither native endpoint may resume a session.
+This tests SSC policy, not implicit selection by
 `SslStream`. The OpenSSL endpoint generates its own
 non-exportable key and sends its public key for .NET to issue a leaf under
 a disposable intermediate. No private key crosses the pipes. Only public

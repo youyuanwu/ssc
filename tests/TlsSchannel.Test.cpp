@@ -375,7 +375,17 @@ int main(int argc, char** argv)
         expect(!replacement && replacement.error().code == crypto::key_errc::incompatible_key);
         expect(mutual.transfer_byte()) << "after failed replacement";
 
+        auto first = issue(ctx, make_cert(rsa.key, "CN=service.test", enhanced_key_usage::server_auth), root);
+        auto renewal = issue(ctx, make_cert(rsa.key, "CN=service.test", enhanced_key_usage::server_auth,
+            {}, std::chrono::hours(2)), root);
         for (bool require_client : {false, true}) {
+            tests::check_reconnects<binding>(first, renewal, root, client_cert, require_client,
+                [](const verification_context& client, const verification_context& server, bool) {
+                    // Schannel completes negotiation before the application certificate decision.
+                    auto session = std::make_unique<connection>(client, server);
+                    expect(!session->client.resumed() && !session->server.resumed());
+                    return [session = std::move(session)] { return session->transfer_byte(); };
+                });
             auto raw = require_client ? binding::prepare(context, role::client).value() :
                 binding::prepare_client(trust(ctx, root)).value();
             auto reconnect = [&] {
