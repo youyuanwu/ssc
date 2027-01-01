@@ -751,7 +751,7 @@ See [SignedData](docs/design/cms.md#signed-data) for the .NET profile and limits
 ## Windows development
 
 The Windows-native backend requires Windows 10 or Windows Server 2016 or
-newer. Use an x64 Visual Studio developer shell with MSVC, CMake 3.30+ and Ninja
+newer. Use an x64 Visual Studio developer shell with MSVC, CMake 4.5+ and Ninja
 1.11+. `windows-dev` enables CNG and system OpenSSL (3 or newer). Use
 `windows-cng` for a build without OpenSSL or `windows-openssl` for OpenSSL
 only. Ensure the OpenSSL runtime DLL is visible to the loader.
@@ -765,7 +765,7 @@ cmake --install build\windows-dev --prefix "$PWD\build\install"
 
 On Linux use the `linux-dev` preset with Clang, matching `clang-scan-deps`,
 libc++ and the system OpenSSL development package. The test configuration
-uses Clang/libc++ 20 with CMake 3.31 or newer. Replace the build directory
+uses Clang/libc++ 20 with CMake 4.5 or newer. Replace the build directory
 above with `build/linux-dev`.
 
 Presets enable the bext-ut tests. All unit tests use `import boost.ut;`.
@@ -804,10 +804,10 @@ own the shared key types, PEM and DER codecs, file access and provider
 contracts. Private `ssc.native.windows` and `ssc.native.openssl` modules
 compile the SDK headers once per library build. Neither is installed or
 required by consumers. Building SSC requires
-CMake 3.30+, Ninja and a C++23 toolchain with `import std;` support.
-Configuration fails if that support is missing. When using `add_subdirectory`,
-enable [standard module discovery](cmake/ImportStd.cmake) before the parent's
-first C++ `project()` call, even if the parent uses SSC through headers.
+CMake 4.5+, Ninja and a C++23 toolchain with `import std;` support.
+These requirements also apply to `add_subdirectory` builds, even if the
+parent uses SSC through headers. CMake discovers the standard library
+modules during compiler detection.
 
 The public interfaces wrap the same headers used by non-module consumers.
 Neither installed consumption path below requires `import std;` or private

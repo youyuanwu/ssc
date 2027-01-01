@@ -1,5 +1,4 @@
 set(CMAKE_CXX_SCAN_FOR_MODULES ON)
-set(CMAKE_CXX_MODULE_STD ON)
 
 if(TARGET Boost::ut_module)
     set(ssc_ut Boost::ut_module)
