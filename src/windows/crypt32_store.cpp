@@ -17,11 +17,11 @@ static std::unexpected<error> store_error(std::string_view operation, DWORD nati
     std::error_code code = errc::provider_failure;
     switch (native) {
     case ERROR_ACCESS_DENIED:
-    case E_ACCESSDENIED: code = store_errc::access_denied; break;
+    case static_cast<DWORD>(E_ACCESSDENIED): code = store_errc::access_denied; break;
     case ERROR_FILE_NOT_FOUND:
     case ERROR_PATH_NOT_FOUND:
-    case CRYPT_E_NOT_FOUND: code = store_errc::store_not_found; break;
-    case CRYPT_E_EXISTS: code = store_errc::already_exists; break;
+    case static_cast<DWORD>(CRYPT_E_NOT_FOUND): code = store_errc::store_not_found; break;
+    case static_cast<DWORD>(CRYPT_E_EXISTS): code = store_errc::already_exists; break;
     }
     return std::unexpected(error{code, operation, error_source::crypt32, native});
 }

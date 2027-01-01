@@ -21,9 +21,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: lukka/get-cmake@v4.5.2
-        if: runner.os == 'Windows'
         with:
-          cmakeVersion: '4.3.1'
+          cmakeVersion: '4.5.2'
           ninjaVersion: '1.13.2'
       - uses: actions/setup-dotnet@v6
         if: matrix.preset == 'windows-dev' || matrix.preset == 'linux-dev'

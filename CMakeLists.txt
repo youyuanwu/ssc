@@ -1,9 +1,6 @@
-cmake_minimum_required(VERSION 3.30)
+cmake_minimum_required(VERSION 4.5)
 set(CMAKE_CXX_EXTENSIONS OFF)
 option(SSC_BUILD_TESTS "Build SSC unit tests" OFF)
-if(NOT CMAKE_CXX_COMPILER_LOADED)
-    include(cmake/ImportStd.cmake)
-endif()
 project(ssc LANGUAGES CXX)
 
 include(GNUInstallDirs)
@@ -35,14 +32,13 @@ if(NOT SSC_ENABLE_CNG AND NOT SSC_ENABLE_OPENSSL)
 endif()
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
-set(CMAKE_CXX_MODULE_STD OFF)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-if(NOT CMAKE_GENERATOR MATCHES "^Ninja" OR NOT 23 IN_LIST CMAKE_CXX_COMPILER_IMPORT_STD)
+if(NOT CMAKE_GENERATOR MATCHES "^Ninja" OR NOT CMAKE_CXX_STDLIB_MODULES_JSON)
     message(FATAL_ERROR
         "Building SSC requires Ninja and C++23 import std support. "
-        "Enable standard module discovery before the first project() call and configure a fresh build. "
+        "Install matching standard library modules and reconfigure with --fresh. "
         "Header consumers can use an installed SSC package without module support.")
 endif()
 
@@ -57,7 +53,7 @@ foreach(component IN LISTS ssc_components)
     add_library(ssc_${component} STATIC)
     add_library(ssc::${component} ALIAS ssc_${component})
     set_target_properties(ssc_${component} PROPERTIES
-        EXPORT_NAME ${component} CXX_SCAN_FOR_MODULES ON CXX_MODULE_STD ON)
+        EXPORT_NAME ${component} CXX_SCAN_FOR_MODULES ON)
     target_compile_features(ssc_${component} PUBLIC cxx_std_23)
     string(REPLACE "_" "/" path "${component}")
     target_sources(ssc_${component} PUBLIC FILE_SET HEADERS
@@ -113,7 +109,7 @@ ssc_add_modules("${CMAKE_CURRENT_SOURCE_DIR}/modules")
 # Share internal BMIs across components and white-box tests, not with consumers.
 foreach(component IN LISTS ssc_components)
     add_library(ssc_${component}_internal OBJECT)
-    set_target_properties(ssc_${component}_internal PROPERTIES CXX_SCAN_FOR_MODULES ON CXX_MODULE_STD ON)
+    set_target_properties(ssc_${component}_internal PROPERTIES CXX_SCAN_FOR_MODULES ON)
     target_link_libraries(ssc_${component}_internal PUBLIC ssc_${component}_api)
     target_link_libraries(ssc_${component} PRIVATE "$<BUILD_LOCAL_INTERFACE:ssc_${component}_internal>")
 endforeach()

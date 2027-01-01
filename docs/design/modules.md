@@ -177,7 +177,7 @@ definitions belong to the named module. Prefix provider file names with
 `openssl_`, `windows_`, `linux_`, `cng_`, `bcrypt_`, `ncrypt_` or `crypt32_` to keep object
 basenames distinct within each archive, including for MSVC incremental linking.
 
-All four implementation targets enable `CXX_MODULE_STD` and import `std`.
+Implementation targets enable `CXX_SCAN_FOR_MODULES` and import `std`.
 Neither the private interfaces nor the CMake standard-library target are
 public package dependencies.
 
@@ -186,7 +186,7 @@ public package dependencies.
 See [CMake consumption and tests](cmake.md) for installed and embedded
 examples. Both expose the same targets, with no test dependencies exported.
 
-Building SSC from source requires CMake 3.30+, Ninja and C++23 `import std;`
+Building SSC from source requires CMake 4.5+, Ninja and C++23 `import std;`
 support, for example Clang with libc++ on Linux or MSVC on Windows.
 Consuming installed public modules only needs CMake 3.28+ with a
 [module-capable compiler and generator](https://cmake.org/cmake/help/latest/manual/cmake-cxxmodules.7.html).
