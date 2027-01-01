@@ -90,31 +90,26 @@ a failed native path or TLS check.
 
 ## Pins and OpenSF
 
-The proposed `x509::identity_policy` is a nonempty list of alternative
-rules for [TLS peer verification](validation.md#application-verification-options).
-Each rule specifies a typed name, leaf pins, immediate issuer pins or a
-combination. An absent policy adds no restriction. Reject empty rules and
-explicitly empty pin sets.
+SSC supplies fingerprints, public keys, the evaluated chain and
+[all matching server target indices](validation.md#application-verification-options).
+**OpenSF owns the rules.** There is no SSC pinning
+policy type, identity stage or application rule index. The adapter maps
+`matched_target_indices` back to its immutable configuration, not to the
+order of names in the certificate.
 
-| Name kind | Comparison |
-| --- | --- |
-| `dns_name` | A configured DNS reference, not a pattern supplied by the caller. Use the native TLS hostname rules for the server certificate, including SAN precedence. |
-| `ip_address` | A configured IP reference. Use native IP verification, not a textual DNS or CN comparison. |
-| `subject_cn_exact` | Require one unambiguous subject CN and compare the decoded value exactly, without wildcard or substring matching. This is an application restriction, never a substitute for server DNS/IP verification. |
-
-Evaluate rules in configuration order and report the zero-based index of
-the first complete match. For a server DNS/IP rule the reference must be
-one of `target_host` or `additional_target_hosts` and match that certificate.
-If several names match, evaluate each rule with its own pins, not just the
-first name reported by the provider. For example, with `(A, issuer X)` and
+For a name-bound rule, require a native match for that name **and** the
+corresponding issuer or leaf restriction. With `(A, issuer X)` and
 `(B, issuer Y)`, a certificate valid only for A and issued by Y fails.
-For client certificates use subject or pin rules, not a server target.
+If both A and B match, consider both rules. Client subject CN restrictions
+are a separate OpenSF comparison, not TLS server name matching.
 
 Match a pin set if any of its certificate fingerprints or SPKI digests
-matches the specified element of the validated path. Allow overlapping pins
-during renewal. Never take issuer identities from an untrusted bundle.
-If there is no distinct issuer, an issuer pin does not match. These checks
-can only narrow trust; they do not replace the TLS server hostname check.
+matches the specified element of the evaluated path. Allow overlapping pins
+during renewal. Never infer issuance from the order of a peer-supplied
+bundle. If there is no distinct issuer, an issuer pin does not match.
+By default require successful certificate validation as well. Any explicit
+exception belongs to [OpenSF's certificate decision](opensf.md#trust-and-authorization);
+matching a pin does not change the chain's trust status.
 
 **Acceptance:** Cover SAN/CN disagreement, IPv6, wildcard depth, ambiguous
 CNs, invalid hex, a certificate matching two names with different issuer

@@ -45,14 +45,14 @@ the same types and link to the same implementation.
 | [Names and extensions](extensions.md) | Structured X.500 names, typed extensions and builders | `X500DistinguishedNameBuilder`, `X509Extension` |
 | [Issuance](issuance.md) | CSR verification, CA signing and renewal | `CertificateRequest.Create`, `LoadSigningRequest` |
 | [Stores and search](stores.md) | Memory, Windows and directory stores; typed queries | `X509Store`, `X509Certificate2Collection` |
-| [Identity matching](identity.md) | Hostnames, fingerprints and name-bound issuer pins | `MatchesHostname`, `FindByThumbprint` |
+| [Identity matching](identity.md) | Hostnames, fingerprints and evidence for application-owned pins | `MatchesHostname`, `FindByThumbprint` |
 | [Trust and validation](validation.md) | Chain evaluation and policy results | `X509Chain`, `X509ChainPolicy` |
 | [Revocation](revocation.md) | CRL inspection, offline evidence, online retrieval and OCSP | `X509RevocationMode`, `X509RevocationFlag`, `CertificateRevocationListBuilder` |
 | [Certificate health in application code](health.md) | Compose validity, key access and chain checks | `X509Certificate2` and `X509Chain`; the application owns reporting |
 | [CMS messages](cms.md) | Multi-recipient encryption and attached or detached signatures | `EnvelopedCms`, `SignedCms` |
 | [TLS credentials and rotation](tls.md) | Credential snapshots, renewal and change notifications | `SslStreamCertificateContext` plus refresh support |
 | [Native TLS handoff](native-interop.md) | Optional OpenSSL and Schannel bindings and lifetimes | Provider-specific integration |
-| [TLS peer validation](validation.md#tls-peer-validation) | OpenSSL and Schannel connection-scoped verification, stage diagnostics and optional application callback | `SslStream` authentication options, `RemoteCertificateValidationCallback` and `SslPolicyErrors` |
+| [TLS peer validation](validation.md#tls-peer-validation) | OpenSSL and Schannel verification, multiple server names, stage diagnostics and a [final policy callback](validation.md#application-verification-options) after built-in checks | `SslStream` authentication options, `RemoteCertificateValidationCallback` and `SslPolicyErrors` |
 | [OpenSF migration](opensf.md) | Source inventory, compatibility adapter and acceptance tests | Service Fabric native and managed consumers |
 | [Interoperability](interop.md) | Cross-provider, .NET and OpenSF test plan | Bidirectional format and policy tests |
 

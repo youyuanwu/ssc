@@ -12,6 +12,7 @@ export namespace ssc::tls {
     using ::ssc::tls::validation_stage_status;
     using ::ssc::tls::peer_validation_stages;
     using ::ssc::tls::peer_validation_result;
+    using ::ssc::tls::peer_validation_context;
     using ::ssc::tls::remote_certificate_validation_callback;
     using ::ssc::tls::ssl_client_authentication_options;
     using ::ssc::tls::ssl_server_authentication_options;

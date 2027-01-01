@@ -110,6 +110,7 @@ static partial class Checks
                 var policy = chain.ChainPolicy;
                 policy.TrustMode = X509ChainTrustMode.CustomRootTrust;
                 if (!untrusted) policy.CustomTrustStore.Add(root);
+                else if (!rootOnly) policy.ExtraStore.Add(root);
                 if (!rootOnly) policy.ExtraStore.Add(intermediate ?? issuer);
                 policy.DisableCertificateDownloads = true;
                 policy.VerificationTime = time.UtcDateTime;
@@ -124,7 +125,7 @@ static partial class Checks
                 {
                     if (lists.Length != 0) return flags[i] & ~(Status.Revoked | offline);
                     if (!flags[i].HasFlag(Status.RevocationStatusUnknown)) return flags[i];
-                    return !OperatingSystem.IsWindows() || (i == 0 && (target == advertised || target == ocsp))
+                    return !OperatingSystem.IsWindows() || untrusted || (i == 0 && (target == advertised || target == ocsp))
                         ? offline : Status.RevocationStatusUnknown;
                 }
                 var reference = Enumerable.Range(0, flags.Length).Aggregate(ok, (s, i) => s | Reference(i));
@@ -176,6 +177,8 @@ static partial class Checks
             Check("trusted root", [], [missing], [ok], all, rootOnly: true);
             Check("untrusted self-signed", [], [skip], [Status.UntrustedRoot], rootOnly: true, untrusted: true);
             Check("untrusted whole", [], [missing], [Status.UntrustedRoot], all, rootOnly: true, untrusted: true);
+            Check("untrusted issuer path", [], [missing, missing, skip], [offline, offline, Status.UntrustedRoot], untrusted: true);
+            Check("untrusted issuer end only", [], [missing, skip, skip], [offline, ok, Status.UntrustedRoot], endOnly, untrusted: true);
             Check("root as end certificate", [], [missing], [ok], endOnly, rootOnly: true);
             Check("excluded root", [revokedRoot], [skip], [ok], rootOnly: true);
             Check("revoked root alone", [revokedRoot], ["revoked:0"], [Status.Revoked], all, rootOnly: true);

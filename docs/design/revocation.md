@@ -192,10 +192,13 @@ missing evidence, wrong authority identifiers, invalid signatures, stale
 or future lists and missing update deadlines.
 
 Issued certificates with unknown status set `revocation_status_unknown`.
-OpenSSL also sets `offline_revocation`, as in .NET on Unix. With Windows
-native crypto the extra bit indicates an advertised CRL or OCSP source:
-`CryptGetObjectUrl` inspects extensions only, without fetching. Neither
-flag proves a network failure. `revoked` and required unknown results make
+OpenSSL also sets `offline_revocation`, as in .NET on Unix. On Windows,
+checked non-root certificates with unknown status receive the extra bit
+when the path is partial or ends at an untrusted root, even without a URL.
+On an anchored path, `CryptGetObjectUrl` checks for an advertised CRL or
+OCSP source using extensions only, without fetching. Neither flag proves
+a network failure. The per-element failure reason is unchanged.
+`revoked` and required unknown results make
 `trusted` false without clearing existing chain errors or changing native
 status codes. Operational failures and invalid policies return API errors.
 

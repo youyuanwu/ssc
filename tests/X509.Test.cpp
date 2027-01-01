@@ -677,8 +677,9 @@ int main()
             policy.revocation_flag = revocation_flag::exclude_root;
             auto path = checked(chain::build(cert, policy));
             using enum chain_status_flags;
-            auto expected = partial_chain | revocation_status_unknown;
+            auto expected = partial_chain | revocation_status_unknown | offline_revocation;
             expect(!path.trusted && (path.status & expected) == expected);
+            expect((path.elements.at(0).status & offline_revocation) != none);
             expect(path.elements.at(0).revocation.failure == revocation_failure::missing_issuer);
         }
     };

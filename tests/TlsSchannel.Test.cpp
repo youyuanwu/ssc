@@ -398,15 +398,19 @@ int main(int argc, char** argv)
         tls::ssl_server_authentication_options required{true};
         tls::ssl_client_authentication_options options{"service.test."};
         int calls = 0;
-        options.remote_certificate_validation_callback = [&](const certificate& leaf, const chain_result& path) {
+        options.remote_certificate_validation_callback = [&](const tls::peer_validation_context& peer) {
             ++calls;
-            return path.trusted && !leaf.has_private_key() && std::ranges::equal(leaf.raw_data(), expected);
+            return peer.errors == errors::none && peer.chain && peer.chain->trusted && peer.certificate &&
+                !peer.certificate->has_private_key() && std::ranges::equal(peer.certificate->raw_data(), expected);
         };
-        required.remote_certificate_validation_callback = [](const auto&, const auto&) { return false; };
+        required.remote_certificate_validation_callback = [](const auto&) { return false; };
         auto optional = required;
         optional.client_certificate_required = false;
-        expect(!inbound.begin_verification(optional));
-        optional.remote_certificate_validation_callback = {};
+        int absent_calls = 0;
+        optional.remote_certificate_validation_callback = [&](const tls::peer_validation_context& peer) {
+            ++absent_calls;
+            return !peer.certificate && !peer.chain && peer.errors == errors::remote_certificate_not_available;
+        };
         tls::peer_validation_result retained;
         for (int i = 1; i <= 2; ++i) {
             auto client = authenticated.begin_verification(options).value();
@@ -426,6 +430,18 @@ int main(int argc, char** argv)
             connection session(client, server);
             auto peer = server.verify_remote_certificate().value();
             expect(peer.accepted && !peer.certificate && !peer.chain && peer.errors == errors::remote_certificate_not_available);
+            expect(server.verify_remote_certificate().value().accepted && absent_calls == 1);
+            expect(client.verify_remote_certificate().value().accepted && session.transfer_byte());
+        }
+        {
+            auto request = optional;
+            request.client_certificate_required = true;
+            auto client = moved.begin_verification(tls::ssl_client_authentication_options{"service.test"}).value();
+            auto server = inbound.begin_verification(request).value();
+            connection session(client, server);
+            auto peer = server.verify_remote_certificate().value();
+            expect(peer.accepted && !peer.certificate && peer.errors == errors::remote_certificate_not_available);
+            expect(server.verify_remote_certificate().value().accepted && absent_calls == 2);
             expect(client.verify_remote_certificate().value().accepted && session.transfer_byte());
         }
         auto verify = [&](tls::ssl_client_authentication_options settings) {
@@ -439,12 +455,20 @@ int main(int argc, char** argv)
         options.target_host = "wrong.test";
         auto wrong = verify(options).value();
         expect(!wrong.accepted && wrong.errors == errors::remote_certificate_name_mismatch && wrong.chain->trusted);
-        expect(wrong.stages.name == failed && wrong.stages.path == passed && wrong.stages.callback == incomplete);
+        expect(wrong.stages.name == failed && wrong.stages.path == passed && wrong.stages.callback == failed);
         auto& policy = options.certificate_chain_policy.emplace(ctx);
         policy.trust_mode = chain_trust_mode::custom_root_trust;
         auto both = verify(options).value();
         expect(!both.accepted && both.errors == (errors::remote_certificate_name_mismatch | errors::remote_certificate_chain_errors));
         expect(both.stages.name == failed && both.stages.path == failed && !both.chain->trusted);
+        auto override_errors = options;
+        int overrides = 0;
+        override_errors.remote_certificate_validation_callback = [&](const tls::peer_validation_context& peer) {
+            ++overrides;
+            return peer.errors == both.errors && peer.chain && !peer.chain->trusted && peer.stages.callback == incomplete;
+        };
+        auto overridden = verify(override_errors).value();
+        expect(overridden.accepted && overrides == 1 && overridden.errors == both.errors && !overridden.chain->trusted);
         options.target_host = "service.test";
         (void)policy.custom_trust_store.add(root).value();
         policy.application_policy = {enhanced_key_usage::client_auth};
@@ -454,14 +478,27 @@ int main(int argc, char** argv)
         policy.revocation_mode = revocation_mode::offline;
         auto missing_crl = verify(options).value();
         expect(!missing_crl.accepted && missing_crl.stages.revocation == failed && missing_crl.stages.path == passed);
-        expect(calls == 3);
+        expect(calls == 7);
         policy.revocation_mode = revocation_mode::no_check;
-        options.remote_certificate_validation_callback = [&](const auto&, const auto&) -> result<bool> {
+        auto rollover = options;
+        rollover.target_host = "old.test";
+        rollover.additional_target_hosts = {"service.test", "other.test", "SERVICE.TEST."};
+        const std::vector<std::size_t> indices{1, 3};
+        rollover.remote_certificate_validation_callback = [&](const tls::peer_validation_context& peer) {
+            return peer.errors == errors::none && std::ranges::equal(peer.matched_target_indices, indices);
+        };
+        auto pending = moved.begin_verification(rollover).value();
+        expect(pending.target_name() == L"old.test");
+        auto matched = verify(rollover).value();
+        expect(matched.accepted && matched.matched_target_indices == indices);
+        rollover.additional_target_hosts.push_back("...");
+        expect(!moved.begin_verification(rollover));
+        options.remote_certificate_validation_callback = [&](const auto&) -> result<bool> {
             ++calls;
             throw std::runtime_error("test");
         };
         auto thrown = verify(options);
-        expect(!thrown && thrown.error().code == errc::provider_failure && calls == 4);
+        expect(!thrown && thrown.error().code == errc::provider_failure && calls == 8);
 
         tls::certificate_inputs inputs{certificate_collection(ctx), {}, trust(ctx, root)};
         (void)inputs.identities.add(client_cert).value();

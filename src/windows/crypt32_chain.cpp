@@ -37,7 +37,8 @@ static chain_status_flags chain_status(DWORD errors)
 }
 
 static result<chain_result> build_chain(const certificate& leaf, const chain_policy& policy,
-    std::chrono::sys_seconds time, wchar_t* server_name, std::optional<bool>& name_match)
+    std::chrono::sys_seconds time, std::span<std::wstring> targets,
+    std::optional<std::vector<std::size_t>>& matches)
 {
     auto extra = chain_store(policy.extra_store);
     if (!extra) return std::unexpected(extra.error());
@@ -97,30 +98,36 @@ static result<chain_result> build_chain(const certificate& leaf, const chain_pol
         result.native_status = verdict.dwError;
         result.status = chain_status_flags::other;
     }
-    if (server_name) {
+    if (!targets.empty()) {
         // Like SslStream, diagnose the name on the same path even if the chain failed.
         // Ignore unrelated errors only for this diagnostic, never for the trust decision.
         if (result.native_status) {
             base.dwFlags = CERT_CHAIN_POLICY_ALLOW_UNKNOWN_CA_FLAG | CERT_CHAIN_POLICY_IGNORE_ALL_NOT_TIME_VALID_FLAGS |
                 CERT_CHAIN_POLICY_IGNORE_NOT_TIME_NESTED_FLAG | CERT_CHAIN_POLICY_IGNORE_INVALID_BASIC_CONSTRAINTS_FLAG |
                 CERT_CHAIN_POLICY_IGNORE_WRONG_USAGE_FLAG | CERT_CHAIN_POLICY_IGNORE_INVALID_POLICY_FLAG |
-                CERT_CHAIN_POLICY_IGNORE_ALL_REV_UNKNOWN_FLAGS;
+                CERT_CHAIN_POLICY_IGNORE_ALL_REV_UNKNOWN_FLAGS | CERT_CHAIN_POLICY_IGNORE_NOT_SUPPORTED_CRITICAL_EXT_FLAG;
         }
         SSL_EXTRA_CERT_CHAIN_POLICY_PARA ssl{};
         ssl.cbSize = sizeof(ssl);
         ssl.dwAuthType = AUTHTYPE_SERVER;
-        ssl.pwszServerName = server_name;
         base.pvExtraPolicyPara = &ssl;
-        verdict = {};
-        verdict.cbSize = sizeof(verdict);
-        if (!CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_SSL, path.get(), &base, &verdict)) {
-            return win_error("CertVerifyCertificateChainPolicy(SSL)", errc::provider_failure);
-        }
-        if (!verdict.dwError || verdict.dwError == CERT_E_CN_NO_MATCH) {
-            name_match = !verdict.dwError;
-        } else if (!result.native_status) {
-            result.native_status = verdict.dwError;
-            result.status = chain_status_flags::other;
+        matches.emplace();
+        for (std::size_t i = 0; i < targets.size(); ++i) {
+            ssl.pwszServerName = targets[i].data();
+            verdict = {};
+            verdict.cbSize = sizeof(verdict);
+            if (!CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_SSL, path.get(), &base, &verdict)) {
+                return win_error("CertVerifyCertificateChainPolicy(SSL)", errc::provider_failure);
+            }
+            if (!verdict.dwError) matches->push_back(i);
+            else if (verdict.dwError != CERT_E_CN_NO_MATCH) {
+                matches.reset();
+                if (!result.native_status) {
+                    result.native_status = verdict.dwError;
+                    result.status = chain_status_flags::other;
+                }
+                break;
+            }
         }
     }
 
@@ -130,9 +137,9 @@ static result<chain_result> build_chain(const certificate& leaf, const chain_pol
         const auto& cert = *entry.pCertContext;
         auto der = std::as_bytes(std::span(cert.pbCertEncoded, cert.cbCertEncoded));
         // Exclusive roots cannot be combined with hRestrictedOther. Reject unsupplied issuers in custom mode.
-        auto matches = [&](const certificate& input) { return std::ranges::equal(input.raw_data(), der); };
-        if (custom && i && !std::ranges::any_of(policy.extra_store, matches) &&
-            !std::ranges::any_of(policy.custom_trust_store, matches)) {
+        auto supplied = [&](const certificate& input) { return std::ranges::equal(input.raw_data(), der); };
+        if (custom && i && !std::ranges::any_of(policy.extra_store, supplied) &&
+            !std::ranges::any_of(policy.custom_trust_store, supplied)) {
             result.status = result.status | chain_status_flags::partial_chain;
             break;
         }
@@ -146,8 +153,8 @@ static result<chain_result> build_chain(const certificate& leaf, const chain_pol
 
 result<chain_result> windows_chain(const certificate& leaf, const chain_policy& policy, std::chrono::sys_seconds time)
 {
-    std::optional<bool> unused;
-    return build_chain(leaf, policy, time, nullptr, unused);
+    std::optional<std::vector<std::size_t>> unused;
+    return build_chain(leaf, policy, time, {}, unused);
 }
 
 result<std::wstring> windows_server_name(std::string_view host)
@@ -158,11 +165,11 @@ result<std::wstring> windows_server_name(std::string_view host)
 }
 
 result<chain_result> windows_peer_chain(const certificate& leaf, const chain_policy& policy,
-    std::wstring& server_name, std::optional<bool>& name_match)
+    std::span<std::wstring> targets, std::optional<std::vector<std::size_t>>& matches)
 {
     using namespace std::chrono;
     auto time = policy.verification_time.value_or(floor<seconds>(system_clock::now()));
-    auto path = build_chain(leaf, policy, time, server_name.empty() ? nullptr : server_name.data(), name_match);
+    auto path = build_chain(leaf, policy, time, targets, matches);
     return backend::finish_chain(std::move(path), policy, time);
 }
 

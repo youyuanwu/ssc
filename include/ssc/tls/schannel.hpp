@@ -51,7 +51,7 @@ public:
 private:
     friend class tls::certificate_provider<binding>;
     bool same_credential(const binding& other) const;
-    result<verification_context> begin(role usage, std::string host, bool required,
+    result<verification_context> begin(role usage, std::vector<std::string> hosts, bool required,
         std::optional<x509::chain_policy> policy, remote_certificate_validation_callback callback) const;
     struct state;
     explicit binding(std::unique_ptr<state> value) noexcept;

@@ -31,12 +31,13 @@ using ::SSL_CTX_ctrl, ::SSL_CTX_set_cert_verify_callback, ::SSL_CTX_set_purpose,
 using ::SSL_CTX_get_ex_data, ::SSL_CTX_set1_cert_store, ::SSL_CTX_set_info_callback, ::SSL_get_SSL_CTX;
 using ::SSL_CTX_set_options, ::SSL_CTX_set_num_tickets, ::SSL_CTX_set_max_early_data;
 using ::SSL, ::SSL_new, ::SSL_free, ::SSL_set_connect_state, ::SSL_set_accept_state, ::SSL_is_init_finished;
-using ::SSL_session_reused, ::SSL_get_verify_result, ::SSL_get0_peer_certificate, ::SSL_get0_param, ::X509_chain_up_ref;
-using ::X509_VERIFY_PARAM_set1_host, ::X509_VERIFY_PARAM_set1_ip, ::X509_VERIFY_PARAM_set_hostflags;
-using ::X509_VERIFY_PARAM_get0_host, ::X509_STORE_CTX_get0_cert, ::X509_STORE_CTX_get0_param, ::X509_get_ext_d2i;
+using ::SSL_session_reused, ::SSL_get_verify_result, ::SSL_get0_peer_certificate, ::X509_chain_up_ref;
+using ::X509_check_host, ::X509_check_ip, ::X509_STORE_CTX_get0_cert, ::X509_get_ext_d2i;
 using ::CRYPTO_EX_DATA, ::X509_get_extended_key_usage, ::X509_dup, ::X509_delete_ext, ::X509_get_ext_by_NID;
 using ::X509_STORE_CTX_get0_untrusted, ::X509_STORE_CTX_set0_untrusted, ::X509_STORE_CTX_set_error;
 using ::X509_STORE_CTX_set_error_depth, ::X509_STORE_CTX_set_current_cert;
+using ::X509_STORE_CTX_get_verify_cb, ::X509_STORE_CTX_set_verify_cb;
+using ::X509_STORE_CTX_get_ex_data, ::SSL_get_ex_data_X509_STORE_CTX_idx;
 inline long (SSL_CTX_set_session_cache_mode)(SSL_CTX* ctx, long mode) { return SSL_CTX_set_session_cache_mode(ctx, mode); }
 inline long (SSL_CTX_get_session_cache_mode)(SSL_CTX* ctx) { return SSL_CTX_get_session_cache_mode(ctx); }
 int (SSL_CTX_get_ex_new_index)(long arg, void* data, CRYPTO_EX_new* create, CRYPTO_EX_dup* copy, CRYPTO_EX_free* free)

@@ -32,7 +32,7 @@ encrypted PKCS#8, PEM identities and certificates-only PKCS#7.
 | 6 | [Peer validation](validation.md) (partial) | Offline system and custom root trust, supplied intermediates, verification time, application policies (including client/server EKU), path diagnostics, separate [DNS/IP matching](identity.md#names) and [offline revocation with supplied CRLs](revocation.md) are implemented. SSC-managed CRL downloads and caching are deferred. |
 | 7 | [Native TLS handoff](native-interop.md) | [Offline certificate contexts](tls.md) retain the local identity and selected issuers without serializing private keys. OpenSSL and Schannel bindings support both roles, with [cross-provider TLS 1.2 and 1.3 comparisons](../../tests/dotnet/README.md#windows-tls-handshakes) against .NET. |
 | 8 | [Rotation and monitoring](tls.md) (implemented) | [Selection](tls.md#selecting-credentials), atomic replacement and [caller-driven monitoring](tls.md#caller-driven-monitoring) retain live snapshots. OpenSF owns timers, event coalescing, [expiry warnings and health reporting](health.md). |
-| 9 | [TLS peer verification](validation.md#tls-peer-validation) (partial) | 9.1-9.2 Authentication options, per-connection verification, diagnostics and callbacks are available on OpenSSL and Schannel. 9.3 Support multiple names and paired issuer rules. 9.4 Check [OpenSF compatibility](#peer-verification-compatibility). |
+| 9 | [TLS peer verification](validation.md#tls-peer-validation) (partial) | 9.1-9.3 Both adapters support per-connection verification, a .NET-style final policy callback and all matching server targets. 9.4 Check [OpenSF compatibility](#peer-verification-compatibility). |
 
 After these milestones, apply the [adoption gates](#adoption-gates).
 Fabric paths, selector syntax, primary/secondary policy, ACLs, account
@@ -221,10 +221,13 @@ can override the platform default in `Common/SecurityConfig.h`:
 For standalone chain diagnostics, distinguish a confirmed retrieval outage
 from missing, stale, invalid or revoked evidence. A skipped stage cannot
 establish an isolated offline failure. Keep `CrlOfflineErrCache` and any
-legacy exception on the OpenSF side. **Neither the adapter nor a callback
-can turn a rejected SSC TLS connection into an accepted one.** Select the
-legacy implementation before negotiation for configurations that require
-unsupported behavior.
+legacy exception on the OpenSF side. With the [final policy callback](validation.md#application-verification-options),
+OpenSF receives built-in validation evidence even on certificate
+policy errors. Reject errors by default. An exception must account for
+every observed error and require the relevant completed checks; an offline
+exception must not hide a simultaneous expiry or name mismatch. Do not
+waive a failed handshake or retry a rejected connection. Select the legacy
+implementation before negotiation for unsupported configurations.
 
 ### Peer verification compatibility
 
@@ -232,17 +235,18 @@ The future adapter translates a snapshot of `SecuritySettings` into
 [per-connection options](validation.md#connection-lifecycle). On inbound
 connections read the outer `ClientAuthHeader` first, as in
 `SecurityContextSsl::CheckClientAuthHeader`, then call `begin_verification`
-before processing its TLS payload. OpenSF supplies the callback. Neither
+before processing its TLS payload. OpenSF supplies a callback only when
+it needs a custom certificate decision. Neither
 settings reload nor credential rotation changes an in-flight decision.
 
 | OpenSF scenario | Proposed integration |
 | --- | --- |
 | Standard server authentication or mutual TLS | Use built-in verification with the configured target identity, client certificate requirement and trust source. No callback needed. |
-| Multiple remote server names and rollover | Choose `target_host` and `additional_target_hosts` from trusted configuration, not the peer or socket address. Pair each DNS/IP identity with its own issuer restrictions. Compare against Linux `X509_check_host` and Windows `CERT_CHAIN_POLICY_SSL` for each name. |
-| Client subject names and issuer restrictions | Use `subject_cn_exact` only where the legacy comparison agrees. A subject CN is not an alternative to native server hostname verification. |
-| Cluster-specific certificate admission | Check the verified leaf and path in the callback. Interpret `matched_rule_index` against the captured rules only. Evaluate any separate admin allowlist and assign roles in OpenSF after acceptance. |
+| Multiple remote server names and rollover | Choose `target_host` and `additional_target_hosts` from trusted configuration. For each entry in `matched_target_indices`, evaluate only [that name's issuer restrictions](identity.md#pins-and-opensf). Compare against Linux `X509_check_host` and Windows `CERT_CHAIN_POLICY_SSL`. |
+| Client subject names and issuer restrictions | Apply OpenSF's client CN comparison and issuer checks in OpenSF. A subject CN is not an alternative to native server hostname verification. |
+| Cluster-specific certificate admission | Inspect the public leaf, evaluated path, errors and stages in the callback. Keep the matched rule, separate admin allowlist and role assignment in OpenSF. Do not grant roles from inside the callback. |
 | Claims-based client authentication | Select one-way TLS before negotiation, without a client certificate rule or callback. OpenSF must verify claims separately before granting access. |
-| Legacy thumbprint-only trust, implicit peer trust, interchangeable TLS purposes, online CRL retrieval or exceptions | Keep incompatible configurations on the existing transport until parity is demonstrated. Never retry a rejected connection with weaker settings. |
+| Legacy thumbprint-only trust, implicit peer trust, interchangeable TLS purposes or CRL exceptions | Model explicit policy decisions in OpenSF only where the available evidence and provider behavior demonstrate parity. A callback cannot add online retrieval or supply missing mandatory evidence. Otherwise retain the existing transport. |
 | Session resumption | The initial SSC verification path requires full authentication. Check backend support before migration; existing session state cannot supply a new policy decision. |
 
 Compare isolated fixtures with `Transport/SecureTransport.Test.cpp` scenarios

@@ -78,6 +78,10 @@ int main()
     auto update = provider->refresh_with_snapshot();
     if (!update || update->status != ssc::tls::refresh_status::unchanged || update->active != *snapshot) return 14;
     ssc::tls::ssl_client_authentication_options options{"service.test"};
+    options.additional_target_hosts = {"renewal.test"};
+    options.remote_certificate_validation_callback = [](const ssc::tls::peer_validation_context& peer) {
+        return peer.errors == ssc::tls::ssl_policy_errors::none && !peer.matched_target_indices.empty();
+    };
     auto pending = update->active->credentials.begin_verification(options);
     if (!pending || !pending->native_handle()) return 19;
     auto early = pending->verify_remote_certificate();

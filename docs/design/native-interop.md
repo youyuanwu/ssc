@@ -107,11 +107,18 @@ freezes the options before negotiation and requires [full authentication](valida
 Call `binding.begin_verification(options)`, then use only the returned
 context for that connection. Retain both objects through teardown.
 
+The [optional callback](validation.md#application-verification-options)
+decides certificate policy after validation. Its decision cannot override
+a failed handshake or provider failure. The raw bindings are unchanged.
+
 **OpenSSL:** use the context instead of calling `SSL_new`. Attach
 the transport BIOs to the context's borrowed `SSL*`; do not free, reset or
 reconfigure the verification settings on that handle. Drive the handshake
 and require `verify_remote_certificate()->accepted` after checking the
 result for errors. A rejected handshake may still have diagnostics.
+`SSL_get_verify_result` can retain a native error accepted by the callback.
+If no client certificate was sent, `verify_remote_certificate()` invokes
+the callback after negotiation, before application I/O.
 
 **Schannel:** the [transport](../../tests/SchannelEndpoint.cppm) drives
 `InitializeSecurityContextW` or `AcceptSecurityContext` with:

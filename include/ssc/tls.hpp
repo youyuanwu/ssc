@@ -43,16 +43,27 @@ struct peer_validation_result {
     std::optional<x509::certificate> certificate;
     std::optional<x509::chain_result> chain;
     peer_validation_stages stages;
+    std::vector<std::size_t> matched_target_indices;
 };
 
-// May further restrict a verified peer, never override a failed native check.
-using remote_certificate_validation_callback = std::function<
-    result<bool>(const x509::certificate&, const x509::chain_result&)>;
+// Borrowed for the callback only. Both pointers are null for a known absence.
+struct peer_validation_context {
+    const x509::certificate* certificate;
+    const x509::chain_result* chain;
+    ssl_policy_errors errors;
+    peer_validation_stages stages;
+    std::span<const std::size_t> matched_target_indices;
+};
+
+// Replaces the default certificate decision, not validation. Inspect errors before accepting.
+using remote_certificate_validation_callback = std::function<result<bool>(const peer_validation_context&)>;
 
 struct ssl_client_authentication_options {
     std::string target_host;
     std::optional<x509::chain_policy> certificate_chain_policy;
     tls::remote_certificate_validation_callback remote_certificate_validation_callback;
+    // Index 0 is target_host; alternatives start at 1 and never change the SSPI target or SNI.
+    std::vector<std::string> additional_target_hosts;
 };
 
 struct ssl_server_authentication_options {

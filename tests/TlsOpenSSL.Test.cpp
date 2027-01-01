@@ -152,10 +152,11 @@ int main()
         auto server = binding::prepare(tls::certificate_context::create(leaf).value(), role::server).value();
         ssl_client_authentication_options options{"service.test"};
         int calls = 0;
-        options.remote_certificate_validation_callback = [&](const auto& peer, const auto& chain) -> result<bool> {
+        options.remote_certificate_validation_callback = [&](const tls::peer_validation_context& peer) -> result<bool> {
             ++calls;
-            return chain.trusted && chain.elements.size() == 3 && !peer.has_private_key() &&
-                std::ranges::equal(peer.raw_data(), leaf.raw_data());
+            return peer.errors == ssl_policy_errors::none && peer.chain && peer.chain->trusted &&
+                peer.chain->elements.size() == 3 && peer.certificate && !peer.certificate->has_private_key() &&
+                std::ranges::equal(peer.certificate->raw_data(), leaf.raw_data());
         };
         auto original = client.begin_verification(options).value();
         auto early = original.verify_remote_certificate();
@@ -166,7 +167,8 @@ int main()
         expect(!connection::negotiate(wrong.native_handle(), rejected.native_handle()));
         auto mismatch = wrong.verify_remote_certificate().value();
         expect(!mismatch.accepted && mismatch.errors == ssl_policy_errors::remote_certificate_name_mismatch);
-        expect(mismatch.stages.name == stage::failed && mismatch.stages.callback == stage::incomplete && calls == 0);
+        expect(mismatch.stages.name == stage::failed && mismatch.stages.callback == stage::failed && calls == 1);
+        expect(mismatch.chain && mismatch.chain->trusted && mismatch.stages.path == stage::passed);
         auto saved = [&] {
             auto moved = std::move(original);
             auto inbound = server.begin_verification(ssl_server_authentication_options{}).value();
@@ -177,7 +179,7 @@ int main()
             expect(moved.verify_remote_certificate().value().accepted);
             return moved.verify_remote_certificate().value();
         }();
-        expect(calls == 1 && saved.accepted && saved.errors == ssl_policy_errors::none);
+        expect(calls == 2 && saved.accepted && saved.errors == ssl_policy_errors::none);
         expect(saved.stages.path == stage::passed && saved.stages.purpose == stage::passed &&
             saved.stages.name == stage::passed && saved.stages.callback == stage::passed &&
             saved.stages.revocation == stage::not_requested);
@@ -197,10 +199,10 @@ int main()
             return decision;
         };
         auto missing = attempt();
-        expect(!missing.accepted && missing.stages.path == stage::failed && missing.stages.name == stage::incomplete);
-        expect(missing.errors == ssl_policy_errors::remote_certificate_chain_errors && calls == 1);
+        expect(!missing.accepted && missing.stages.path == stage::failed && missing.stages.name == stage::passed);
+        expect(missing.errors == ssl_policy_errors::remote_certificate_chain_errors && calls == 3);
         (void)policy.extra_store.add(intermediate).value();
-        expect(attempt().accepted && calls == 2);
+        expect(attempt().accepted && calls == 4);
         policy.verification_time = leaf.not_after().value() + std::chrono::seconds(1);
         auto expired = attempt();
         expect(!expired.accepted && expired.chain && expired.stages.path == stage::failed &&
@@ -208,15 +210,66 @@ int main()
         policy.verification_time.reset();
         policy.application_policy = {enhanced_key_usage::client_auth};
         auto denied = attempt();
-        expect(!denied.accepted && denied.stages.purpose == stage::failed && calls == 2);
+        expect(!denied.accepted && denied.stages.purpose == stage::failed && calls == 6);
         policy.application_policy.clear();
         policy.revocation_mode = revocation_mode::offline;
         auto unknown = attempt();
-        expect(!unknown.accepted && unknown.stages.revocation == stage::failed && calls == 2);
+        expect(!unknown.accepted && unknown.stages.revocation == stage::failed && calls == 7);
         expect(unknown.chain && unknown.chain->elements.front().revocation.status == revocation_status::unknown);
         policy.trust_mode = chain_trust_mode::system;
         auto invalid = client.begin_verification(options);
         expect(!invalid && invalid.error().code == errc::invalid_argument);
+    };
+
+    "final_policy_sees_failed_trust_and_name_without_erasing_either"_test = [&] {
+        auto leaf = issue(ctx, role::server);
+        auto server = binding::prepare(tls::certificate_context::create(leaf).value(), role::server).value();
+        auto client = binding::prepare(tls::certificate_context::create(issue(ctx, role::client)).value(), role::client).value();
+        const auto both = ssl_policy_errors::remote_certificate_name_mismatch | ssl_policy_errors::remote_certificate_chain_errors;
+        for (int version : {TLS1_2_VERSION, TLS1_3_VERSION}) {
+            ssl_client_authentication_options options{"wrong.test"};
+            options.certificate_chain_policy.emplace(ctx).trust_mode = chain_trust_mode::custom_root_trust;
+            int calls = 0;
+            for (bool override_errors : {false, true}) {
+                if (override_errors) {
+                    options.remote_certificate_validation_callback = [&](const tls::peer_validation_context& peer) {
+                        ++calls;
+                        return peer.errors == both && peer.chain && !peer.chain->trusted && peer.certificate &&
+                            peer.chain->status == chain_status_flags::untrusted_root &&
+                            std::ranges::equal(peer.certificate->raw_data(), leaf.raw_data()) &&
+                            peer.stages.name == stage::failed && peer.stages.path == stage::failed &&
+                            peer.stages.callback == stage::incomplete && peer.matched_target_indices.empty();
+                    };
+                }
+                auto c = client.begin_verification(options).value();
+                auto s = server.begin_verification(ssl_server_authentication_options{}).value();
+                expect(SSL_set_min_proto_version(c.native_handle(), version) == 1 &&
+                    SSL_set_max_proto_version(c.native_handle(), version) == 1) << fatal;
+                expect(connection::negotiate(c.native_handle(), s.native_handle()) == override_errors);
+                auto result = c.verify_remote_certificate().value();
+                expect(result.accepted == override_errors && result.errors == both);
+                expect(result.chain && !result.chain->trusted && result.chain->native_status != X509_V_OK);
+                expect(SSL_get_verify_result(c.native_handle()) == result.chain->native_status);
+                expect(c.verify_remote_certificate().value().accepted == override_errors);
+            }
+            expect(calls == 1);
+            // The same exception must not accept a certificate outside its validity period.
+            for (auto at : {leaf.not_before().value() - std::chrono::seconds(1),
+                            leaf.not_after().value() + std::chrono::seconds(1)}) {
+                options.certificate_chain_policy->verification_time = at;
+                auto c = client.begin_verification(options).value();
+                auto s = server.begin_verification(ssl_server_authentication_options{}).value();
+                expect(SSL_set_min_proto_version(c.native_handle(), version) == 1 &&
+                    SSL_set_max_proto_version(c.native_handle(), version) == 1) << fatal;
+                expect(!connection::negotiate(c.native_handle(), s.native_handle()));
+                auto result = c.verify_remote_certificate().value();
+                const auto combined = chain_status_flags::untrusted_root | chain_status_flags::not_time_valid;
+                expect(result.errors == both && result.stages.callback == stage::failed);
+                expect(result.chain && result.chain->status == combined && result.chain->elements.front().status == combined);
+                expect(SSL_get_verify_result(c.native_handle()) == X509_V_ERR_DEPTH_ZERO_SELF_SIGNED_CERT);
+            }
+            expect(calls == 3);
+        }
     };
 
     "verification_context_matches_ip_sans_not_numeric_dns_names"_test = [&] {
@@ -225,6 +278,7 @@ int main()
         auto req = certificate_request::create("CN=service.test", key, crypto::signature_scheme::ecdsa_p256_sha256).value();
         subject_alternative_name names;
         names.dns_names.emplace_back("192.0.2.2");
+        names.dns_names.emplace_back("service.test");
         names.ip_addresses.push_back({std::byte{192}, std::byte{}, std::byte{2}, std::byte{1}});
         req.add_extension(names, false).value();
         auto now = floor<seconds>(system_clock::now());
@@ -243,6 +297,18 @@ int main()
             auto decision = c.verify_remote_certificate().value();
             expect(decision.accepted == matches && decision.stages.name == (matches ? stage::passed : stage::failed));
         }
+        ssl_client_authentication_options options{"wrong.test"};
+        options.additional_target_hosts = {"192.0.2.1", "192.0.2.2", "service.test."};
+        const std::vector<std::size_t> expected{1, 3};
+        options.remote_certificate_validation_callback = [&](const tls::peer_validation_context& peer) {
+            return peer.errors == ssl_policy_errors::none && std::ranges::equal(peer.matched_target_indices, expected);
+        };
+        auto c = client.begin_verification(options).value();
+        auto s = server.begin_verification(ssl_server_authentication_options{}).value();
+        expect(connection::negotiate(c.native_handle(), s.native_handle()));
+        expect(c.verify_remote_certificate().value().matched_target_indices == expected);
+        options.additional_target_hosts.push_back("");
+        expect(!client.begin_verification(options));
     };
 
     "verification_context_uses_the_cn_only_in_the_absence_of_dns_names"_test = [&] {
@@ -296,35 +362,44 @@ int main()
                     expect(!SSL_session_reused(ssl) && SSL_get_num_tickets(s.native_handle()) == 0u);
                     expect(c.verify_remote_certificate().value().accepted);
                 }
-                return s.verify_remote_certificate();
+                auto decision = s.verify_remote_certificate();
+                auto cached = s.verify_remote_certificate();
+                expect(decision.has_value() == cached.has_value());
+                if (decision && cached) expect(decision->accepted == cached->accepted);
+                return decision;
             };
-            options.remote_certificate_validation_callback = [&](const auto&, const auto&) -> result<bool> {
-                ++calls;
-                return true;
-            };
+            options.remote_certificate_validation_callback = {};
             auto missing = run(false, false);
-            expect(missing && !missing->accepted && missing->errors == ssl_policy_errors::remote_certificate_not_available &&
-                missing->stages.path == stage::incomplete && missing->stages.callback == stage::incomplete);
-            expect(calls == 0);
+            expect(missing && !missing->accepted && missing->errors == ssl_policy_errors::remote_certificate_not_available);
+            options.remote_certificate_validation_callback = [&](const tls::peer_validation_context& peer) -> result<bool> {
+                ++calls;
+                return peer.certificate ? peer.errors == ssl_policy_errors::none :
+                    !peer.chain && peer.errors == ssl_policy_errors::remote_certificate_not_available;
+            };
+            auto anonymous = run(false, true).value();
+            expect(anonymous.accepted && !anonymous.certificate && anonymous.stages.callback == stage::passed &&
+                anonymous.errors == ssl_policy_errors::remote_certificate_not_available && calls == 1);
             auto accepted = run(true, true).value();
-            expect(accepted.accepted && accepted.stages.name == stage::not_requested && calls == 1);
-            options.remote_certificate_validation_callback = [](const auto&, const auto&) -> result<bool> { return false; };
+            expect(accepted.accepted && accepted.stages.name == stage::not_requested && calls == 2);
+            options.remote_certificate_validation_callback = [](const auto&) -> result<bool> { return false; };
             auto denied = run(true, false).value();
             expect(!denied.accepted && denied.errors == ssl_policy_errors::none && denied.stages.callback == stage::failed);
             expect(denied.chain && denied.chain->trusted);
-            options.remote_certificate_validation_callback = [](const auto&, const auto&) -> result<bool> {
+            options.client_certificate_required = false;
+            auto optional = run(true, true).value();
+            expect(!optional.accepted && !optional.certificate && optional.stages.callback == stage::failed);
+            options.client_certificate_required = true;
+            options.remote_certificate_validation_callback = [](const auto&) -> result<bool> {
                 return std::unexpected(error{errc::io_error, "test policy"});
             };
             auto failed = run(true, false);
             expect(!failed && failed.error().code == errc::io_error);
-            options.remote_certificate_validation_callback = [](const auto&, const auto&) -> result<bool> {
+            options.remote_certificate_validation_callback = [](const auto&) -> result<bool> {
                 throw std::runtime_error("test callback");
             };
             auto exception = run(true, false);
             expect(!exception && exception.error().code == errc::provider_failure);
         }
-        options.client_certificate_required = false;
-        expect(!server.begin_verification(options));
         expect(!server.begin_verification(request));
         expect(!client.begin_verification(ssl_server_authentication_options{}));
         for (auto name : {std::string{}, std::string("..."), std::string("bad name"), std::string("a\0b", 3)}) {

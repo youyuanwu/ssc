@@ -45,7 +45,7 @@ private:
         void operator()(ssl_ctx_st*) const noexcept;
     };
     using owner = std::unique_ptr<ssl_ctx_st, release>;
-    result<verification_context> begin(role usage, std::string host, bool required,
+    result<verification_context> begin(role usage, std::vector<std::string> hosts, bool required,
         std::optional<x509::chain_policy> policy, remote_certificate_validation_callback callback) const;
     binding(const certificate_context& context, owner handle, crypto::key_export_policy policy, role usage)
         : context_(context), key_policy_(policy), usage_(usage), handle_(std::move(handle)) {}

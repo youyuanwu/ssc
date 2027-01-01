@@ -10,7 +10,7 @@ using namespace ssc::native::openssl;
 
 namespace ssc::x509::detail {
 
-static chain_status_flags chain_status(int code)
+chain_status_flags openssl_chain_status(int code)
 {
     using enum chain_status_flags;
     switch (code) {
@@ -162,7 +162,7 @@ static result<chain_result> read_path(X509_STORE_CTX* ctx, const provider_contex
     if (count <= 0) return openssl::failure("X509_STORE_CTX_get0_chain", errc::provider_failure);
     chain_result result;
     result.native_status = static_cast<std::uint32_t>(code);
-    result.status = chain_status(code);
+    result.status = openssl_chain_status(code);
     for (int i = 0; i < count; ++i) {
         auto cert = sk_X509_value(path, i);
         auto found = inputs.find(cert);
@@ -186,10 +186,18 @@ static result<chain_result> read_path(X509_STORE_CTX* ctx, const provider_contex
 }
 
 result<chain_result> openssl_peer_chain(X509_STORE_CTX* ctx, const provider_context& provider,
-    const chain_policy& policy, std::chrono::sys_seconds time)
+    const chain_policy& policy, std::chrono::sys_seconds time, std::span<const openssl_chain_error> errors)
 {
     auto path = read_path(ctx, provider, {}, true);
-    if (!path || path->native_status != X509_V_OK) return path;
+    if (!path) return path;
+    for (const auto& [depth, code] : errors) {
+        if (depth < 0 || static_cast<std::size_t>(depth) >= path->elements.size()) {
+            return openssl::failure("X509_STORE_CTX_get_error_depth", errc::provider_failure);
+        }
+        auto& element = path->elements[depth];
+        if (!element.native_status) element.native_status = code;
+        element.status = element.status | openssl_chain_status(code);
+    }
     auto status = check_application_policy(*path, policy.application_policy);
     if (!status) return std::unexpected(status.error());
     return backend::finish_chain(std::move(path), policy, time);

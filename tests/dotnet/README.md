@@ -85,14 +85,17 @@ system trust changes are needed. Other providers run the context checks only.
 For each TLS 1.2 and 1.3 server certificate, SSC's OpenSSL client and
 `SslStream` independently verify the same server DER, target, trust anchors
 and requested purpose. Each uses fresh connections. The probe checks the
-decision, TLS error flags and chain status against .NET. When OpenSSL stops
-at a chain failure and reports the name check as incomplete, the name error
-is not compared. A completed name check must agree.
+decision, TLS error flags and chain status against .NET. Name and chain
+failures must agree even when both occur on the same connection.
 
 Each .NET case runs twice with resumption disabled. The first run uses the built-in decision without a
 callback. The second checks `SslPolicyErrors`, aggregate chain status and
-the ordered DER path in a callback that preserves the default decision.
-Both runs must produce the expected verdict. Success also requires the
+the ordered DER path in a callback. `accept-combined-errors` accepts the
+specific combination of name mismatch and partial chain, but the same SSC
+policy must reject `expired-untrusted` when the leaf is also expired.
+`accept-critical` checks that an unsupported critical extension reaches
+both callbacks, including Crypt32's extra `InvalidExtension` bit. The
+default must reject all these fixtures. Success also requires the
 requested protocol, authentication mode and an encrypted application record.
 
 - Windows and Linux clients check a trusted server, CN-only fallback, DNS
@@ -122,7 +125,7 @@ The provider header identifies the **client**. For each case, the
 [native probe](TlsHandshake.cpp) connects the two SSC bindings. The
 [managed runner](TlsHandshake.cs) then replaces the Schannel endpoint with
 `SslStream` for both the default and diagnostic runs described above.
-All three runs must match the expected result. When negotiation reaches
+Each run must match its expected decision. When negotiation reaches
 Schannel verification, also compare the peer DER, `SslPolicyErrors` and
 aggregate chain status against the managed diagnostic run.
 

@@ -148,9 +148,14 @@ static result<void> check_revocation(chain_result& path, const chain_policy& pol
             revoked_ancestor = true;
         } else if (outcome.status == revocation_status::unknown && !root) {
             // Unknown status on a root adds no chain error; existing trust errors remain.
-            auto flags = detail::backend::native(element.cert).unknown_revocation_flags();
-            if (!flags) return std::unexpected(flags.error());
-            element.status = element.status | *flags;
+            if ((path.status & (partial_chain | untrusted_root)) != none) {
+                // Even without a distribution point, Crypt32 reports offline on an unanchored path.
+                element.status = element.status | revocation_status_unknown | offline_revocation;
+            } else {
+                auto flags = detail::backend::native(element.cert).unknown_revocation_flags();
+                if (!flags) return std::unexpected(flags.error());
+                element.status = element.status | *flags;
+            }
         }
         path.status = path.status | element.status;
     }

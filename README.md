@@ -244,7 +244,15 @@ Supply the expected DNS name or IP independently of the peer; SNI is
 separate. For a server binding use `ssl_server_authentication_options{true}`
 to require mutual TLS. The default server does not request a client certificate.
 Check both handshake success and `accepted`, not just the absence of TLS
-errors. An optional application callback can reject a verified certificate.
+errors. Both adapters check `target_host` and any `additional_target_hosts`
+and report all matching indices. Alternatives do not change routing or SNI.
+
+**Callback migration:** `remote_certificate_validation_callback` now takes
+one borrowed `peer_validation_context`, not a certificate and chain pair.
+Validation always runs. Installing a callback makes it responsible for the
+final certificate policy decision, including errors and absent certificates.
+Leave it unset for the default policy. See the [migration example](docs/design/validation.md#application-verification-options).
+
 See [verification options and results](docs/design/validation.md#connection-lifecycle)
 and the [raw `SSL_CTX` alternative](docs/design/native-interop.md#peer-verification).
 

@@ -62,7 +62,8 @@ struct openssl_endpoint {
                 throw std::runtime_error("Unexpected negotiated TLS version or peer status");
             }
             if (decision.certificate) {
-                if (!decision.chain || !decision.chain->trusted || !std::ranges::equal(decision.certificate->raw_data(), expected))
+                if (!decision.chain || (!decision.chain->trusted && decision.stages.callback != tls::validation_stage_status::passed) ||
+                    !std::ranges::equal(decision.certificate->raw_data(), expected))
                     throw std::runtime_error("Unexpected TLS peer certificate");
             } else if (!expected.empty() || decision.errors != tls::ssl_policy_errors::remote_certificate_not_available) {
                 throw std::runtime_error("Missing TLS peer certificate");
@@ -74,7 +75,7 @@ struct openssl_endpoint {
             if (!decision || decision->accepted) throw std::runtime_error("Missing TLS rejection diagnostics");
             if ((error == X509_V_ERR_HOSTNAME_MISMATCH || error == X509_V_ERR_IP_ADDRESS_MISMATCH) &&
                 decision->errors == tls::ssl_policy_errors::remote_certificate_name_mismatch) status = "openssl-name";
-            else if (decision->errors == tls::ssl_policy_errors::remote_certificate_chain_errors &&
+            else if ((decision->errors & tls::ssl_policy_errors::remote_certificate_chain_errors) != tls::ssl_policy_errors::none &&
                 decision->chain && !decision->chain->trusted) {
                 status = error == X509_V_ERR_DEPTH_ZERO_SELF_SIGNED_CERT ? "openssl-trust" : "openssl-chain";
             }
@@ -105,6 +106,31 @@ struct openssl_endpoint {
     }
 };
 
+bool accept_combined_errors(const tls::peer_validation_context& peer)
+{
+    using enum tls::ssl_policy_errors;
+    return peer.errors == (remote_certificate_name_mismatch | remote_certificate_chain_errors) &&
+        peer.certificate && peer.chain && !peer.chain->trusted &&
+        peer.chain->status == chain_status_flags::partial_chain &&
+        peer.stages.name == tls::validation_stage_status::failed;
+}
+
+tls::remote_certificate_validation_callback read_policy()
+{
+    auto mode = read_text("policy");
+    if (mode == "default") return {};
+    if (mode == "custom") return accept_combined_errors;
+    if (mode == "critical") return [](const tls::peer_validation_context& peer) {
+        using enum chain_status_flags;
+        if (!peer.certificate || !peer.chain || peer.chain->trusted || peer.stages.name != tls::validation_stage_status::passed ||
+            peer.errors != tls::ssl_policy_errors::remote_certificate_chain_errors) return false;
+        auto expected = has_not_supported_critical_extension;
+        if (peer.certificate->selected_provider() == provider::cng) expected = expected | invalid_extension;
+        return peer.chain->status == expected && peer.chain->elements.front().status == expected;
+    };
+    throw std::runtime_error("Unknown TLS validation policy");
+}
+
 void send_validation(const tls::peer_validation_result& peer)
 {
     std::cout << "accepted=" << peer.accepted << '\n'
@@ -115,9 +141,12 @@ void send_validation(const tls::peer_validation_result& peer)
 
 #ifdef TEST_WINDOWS_TLS
 std::string_view negotiate(openssl_endpoint& ssl, const tls::schannel::binding& binding,
-    bool windows_client, bool mutual, const char* host, tls::peer_validation_result* evidence = nullptr)
+    bool windows_client, bool mutual, const char* host, tls::peer_validation_result* evidence = nullptr,
+    tls::remote_certificate_validation_callback callback = {})
 {
-    auto session = windows_client ? binding.begin_verification(tls::ssl_client_authentication_options{host}).value()
+    tls::ssl_client_authentication_options options{host};
+    options.remote_certificate_validation_callback = std::move(callback);
+    auto session = windows_client ? binding.begin_verification(std::move(options)).value()
                                   : binding.begin_verification(tls::ssl_server_authentication_options{mutual}).value();
     tests::schannel_endpoint windows(session);
     bytes token;
@@ -203,6 +232,7 @@ void check_server_peer(const provider_context& ctx, const tls::openssl::binding&
     read_store(ctx, "anchor", policy.custom_trust_store);
     auto purpose = read_text("purpose");
     if (!purpose.empty()) policy.application_policy.push_back(std::move(purpose));
+    options.remote_certificate_validation_callback = read_policy();
 
     openssl_endpoint outbound(client.begin_verification(std::move(options)).value(), version, leaf);
     openssl_endpoint inbound(server.begin_verification(tls::ssl_server_authentication_options{}).value(), version, {});
@@ -333,6 +363,7 @@ void check_windows_tls(const provider_context& client)
         const bool optional = windows_client && authentication == "optional";
         if (!mutual && !optional && authentication != "one-way") throw std::runtime_error("Unknown TLS authentication");
         auto host = read_text("host");
+        auto callback = read_policy();
         auto trust = read_text("trust");
         if (trust != "both" && trust != "server" && trust != "client") throw std::runtime_error("Unknown TLS trust");
         bool trusted = trust != (windows_client ? "client" : "server");
@@ -351,7 +382,8 @@ void check_windows_tls(const provider_context& client)
         }
         openssl_endpoint native(binding, !windows_client, mutual, version, host.c_str(), der, optional);
         tls::peer_validation_result peer;
-        auto outcome = negotiate(native, alternate ? *alternate : preferred->credentials, windows_client, mutual, host.c_str(), &peer);
+        auto outcome = negotiate(native, alternate ? *alternate : preferred->credentials, windows_client, mutual,
+            host.c_str(), &peer, std::move(callback));
         std::cout << "native=" << outcome << std::endl;
         if (!outcome.starts_with("openssl-")) {
             if ((windows_client || mutual) && (!peer.certificate ||

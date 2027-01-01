@@ -159,6 +159,7 @@ inline constexpr auto cert_chain_policy_ignore_invalid_basic_constraints_flag = 
 inline constexpr auto cert_chain_policy_ignore_wrong_usage_flag = CERT_CHAIN_POLICY_IGNORE_WRONG_USAGE_FLAG;
 inline constexpr auto cert_chain_policy_ignore_invalid_policy_flag = CERT_CHAIN_POLICY_IGNORE_INVALID_POLICY_FLAG;
 inline constexpr auto cert_chain_policy_ignore_all_rev_unknown_flags = CERT_CHAIN_POLICY_IGNORE_ALL_REV_UNKNOWN_FLAGS;
+inline constexpr auto cert_chain_policy_ignore_not_supported_critical_ext_flag = CERT_CHAIN_POLICY_IGNORE_NOT_SUPPORTED_CRITICAL_EXT_FLAG;
 inline constexpr auto authtype_server = AUTHTYPE_SERVER;
 inline constexpr auto mb_err_invalid_chars = MB_ERR_INVALID_CHARS;
 inline constexpr auto wc_err_invalid_chars = WC_ERR_INVALID_CHARS;

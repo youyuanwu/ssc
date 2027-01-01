@@ -18,6 +18,9 @@ static partial class Checks
         using var leaf = request.Create(issuer.SubjectName, signer, now.AddHours(-1), now.AddHours(1), [2]);
         using var expired = request.Create(issuer.SubjectName, signer, now.AddHours(-3), now.AddHours(-2), [3]);
         using var future = request.Create(issuer.SubjectName, signer, now.AddHours(2), now.AddHours(3), [4]);
+        var criticalRequest = new CertificateRequest(new X500DistinguishedName("CN=service.test"), subject, HashAlgorithmName.SHA256);
+        AddUsage(criticalRequest, client: false, profile: "critical");
+        using var critical = criticalRequest.Create(issuer.SubjectName, signer, now.AddHours(-1), now.AddHours(1), [9]);
         var cnRequest = new CertificateRequest(new X500DistinguishedName("CN=service.test"), subject, HashAlgorithmName.SHA256);
         AddUsage(cnRequest, client: false, profile: "cn-only");
         using var cnOnly = cnRequest.Create(issuer.SubjectName, signer, now.AddHours(-1), now.AddHours(1), [6]);
@@ -44,6 +47,10 @@ static partial class Checks
             Check("san-over-cn", leaf, "old.test");
             Check("untrusted-server", leaf);
             Check("wrong-host-untrusted", leaf, "wrong.test");
+            Check("accept-combined-errors", leaf, "wrong.test");
+            Check("expired-untrusted", expired, "wrong.test");
+            Check("critical", critical);
+            Check("accept-critical", critical);
             Check("missing-issuer", leaf);
             Check("expired", expired);
             Check("future", future);
@@ -70,7 +77,7 @@ static partial class Checks
                 if (profile != "missing-issuer") probe.Send("issuer", parent.RawData);
                 probe.Send("issuer", "");
                 bool mutual = !client && profile != "optional-client";
-                var expected = profile is "one-way" or "cn-only" or "trailing-dots" or "ip-dot" or "optional-client" or "mutual"
+                var expected = profile is "one-way" or "cn-only" or "trailing-dots" or "ip-dot" or "optional-client" or "mutual" or "accept-combined-errors" or "accept-critical"
                     ? "accepted" : "rejected";
                 CompareManaged(probe, serverIdentity, root, parent, certificate, client, protocol, profile, host, mutual,
                     expected, compareNativeClient: client);
@@ -190,6 +197,10 @@ static partial class Checks
                 {
                     Check("optional-request", "accepted");
                     Check("wrong-host-untrusted", "windows-rejected", host: "wrong.test");
+                    Check("accept-combined-errors", "accepted", host: "wrong.test");
+                    Check("expired-untrusted", "windows-rejected", host: "wrong.test");
+                    Check("critical", "windows-rejected");
+                    Check("accept-critical", "accepted");
                     Check("missing-issuer", "windows-rejected");
                     Check("client-policy", "windows-rejected");
                     Check("wildcard-cn", "accepted", host: "service.example.test");
@@ -211,15 +222,17 @@ static partial class Checks
                     };
                     var peer = new CertificateRequest(new X500DistinguishedName("CN=" + cn), subject, HashAlgorithmName.SHA256);
                     AddUsage(peer, !client, profile);
+                    var end = profile == "expired-untrusted" ? now.AddHours(-1) : now.AddHours(1);
                     using var leaf = peer.Create(issuer.SubjectName, X509SignatureGenerator.CreateForECDsa(issuerKey),
-                        now.AddHours(-1), now.AddHours(1), RandomNumberGenerator.GetBytes(16));
+                        end.AddHours(-2), end, RandomNumberGenerator.GetBytes(16));
                     probe.Send("protocol", protocol == SslProtocols.Tls12 ? "12" : "13");
                     probe.Send("authentication", mutual ? "mutual" : profile == "optional-request" ? "optional" : "one-way");
                     probe.Send("host", host);
+                    probe.Send("policy", TlsPolicy(profile));
                     probe.Send("trust", profile switch
                     {
                         "untrusted-client" => "server",
-                        "untrusted-server" or "wrong-host-untrusted" => "client",
+                        "untrusted-server" or "wrong-host-untrusted" or "accept-combined-errors" or "expired-untrusted" => "client",
                         _ => "both"
                     });
                     probe.Send("leaf", leaf.RawData);
@@ -260,6 +273,8 @@ static partial class Checks
         var purpose = new Oid(profile == "any-eku" ? "2.5.29.37.0" : client ? clientAuth : serverAuth);
         req.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(new OidCollection { purpose }, false));
         if (profile == "client-policy") req.CertificateExtensions.Add(Policies("1.3.6.1.4.1.311.21.10", clientAuth));
+        if (profile is "critical" or "accept-critical")
+            req.CertificateExtensions.Add(new X509Extension("1.3.6.1.4.1.55555.99", new byte[] { 5, 0 }, true));
         if (client || profile is "wildcard-cn" or "trailing-dot-cn" or "cn-only") return;
         var san = new SubjectAlternativeNameBuilder();
         san.AddDnsName("service.test");
@@ -273,12 +288,21 @@ static partial class Checks
         req.CertificateExtensions.Add(san.Build());
     }
 
+    static string TlsPolicy(string profile) => profile switch
+    {
+        "accept-combined-errors" or "expired-untrusted" => "custom",
+        "accept-critical" => "critical",
+        _ => "default"
+    };
+
     static void CompareManaged(Probe probe, X509Certificate2? identity, X509Certificate2 root, X509Certificate2 issuer,
         X509Certificate2 leaf, bool client, SslProtocols protocol, string profile, string host, bool mutual, string expected,
         bool compareNativeClient = false, bool compareSchannel = false)
     {
         Console.WriteLine($"  {protocol} {profile}");
-        bool trusted = profile != (client ? "untrusted-server" : "untrusted-client") && profile != "wrong-host-untrusted";
+        bool custom = profile is "accept-combined-errors" or "accept-critical";
+        bool trusted = profile != (client ? "untrusted-server" : "untrusted-client") &&
+            profile is not ("wrong-host-untrusted" or "accept-combined-errors" or "expired-untrusted");
         string purpose = profile == "wrong-purpose" ? "1.3.6.1.5.5.7.3.2" : "";
         SslPolicyErrors nativeErrors = default;
         X509ChainStatusFlags nativeChain = default;
@@ -289,6 +313,7 @@ static partial class Checks
             if (trusted) probe.Send("anchor", root.RawData);
             probe.Send("anchor", "");
             probe.Send("purpose", purpose);
+            probe.Send("policy", TlsPolicy(profile));
         }
         if (compareNativeClient || compareSchannel)
         {
@@ -303,9 +328,10 @@ static partial class Checks
         foreach (string mode in new[] { "default", "diagnostic" })
         {
             if (probe.Read("mode") != mode) throw new InvalidDataException("Unexpected SslStream verification mode");
-            var actual = Authenticate(mode == "diagnostic");
-            if (actual != expected)
-                throw new InvalidDataException($"{profile}: expected {expected}, SslStream {mode} {actual}");
+            var verdict = custom && mode == "default" ? "rejected" : expected;
+            var actual = Authenticate(mode == "diagnostic", verdict);
+            if (actual != verdict)
+                throw new InvalidDataException($"{profile}: expected {verdict}, SslStream {mode} {actual}");
         }
 
         bool Validate(object sender, X509Certificate? certificate, X509Chain? chain, SslPolicyErrors errors)
@@ -327,22 +353,23 @@ static partial class Checks
             {
                 "missing-issuer" => X509ChainStatusFlags.PartialChain,
                 "expired" or "future" => X509ChainStatusFlags.NotTimeValid,
+                "expired-untrusted" => X509ChainStatusFlags.NotTimeValid | X509ChainStatusFlags.PartialChain,
+                "critical" or "accept-critical" => X509ChainStatusFlags.HasNotSupportedCriticalExtension |
+                    (OperatingSystem.IsWindows() ? X509ChainStatusFlags.InvalidExtension : X509ChainStatusFlags.NoError),
                 "client-policy" or "wrong-purpose" or "restricted-issuer" => X509ChainStatusFlags.NotValidForUsage,
                 _ when !trusted => X509ChainStatusFlags.PartialChain,
                 _ => X509ChainStatusFlags.NoError
             };
             var expectedErrors = expectedStatus == X509ChainStatusFlags.NoError
                 ? SslPolicyErrors.None : SslPolicyErrors.RemoteCertificateChainErrors;
-            if (client && profile is ("wrong-host" or "ip-cn-dns-san" or "san-over-cn" or "wrong-host-untrusted" or "numeric-dns" or "ipv6-wrong"))
+            if (client && profile is ("wrong-host" or "ip-cn-dns-san" or "san-over-cn" or "wrong-host-untrusted" or
+                "accept-combined-errors" or "expired-untrusted" or "numeric-dns" or "ipv6-wrong"))
                 expectedErrors |= SslPolicyErrors.RemoteCertificateNameMismatch;
             if (errors != expectedErrors || statuses != expectedStatus)
                 throw new InvalidDataException($"{profile}: expected {expectedErrors}/{expectedStatus}, got {errors}/{statuses}");
-            // OpenSSL can stop at the path failure before checking the name.
-            var comparableErrors = nameIncomplete ? errors & ~SslPolicyErrors.RemoteCertificateNameMismatch : errors;
-            if (compareSchannel && (nativeChain != statuses || nativeErrors != errors || nameIncomplete))
-                throw new InvalidDataException($"{profile}: Schannel {nativeErrors}/{nativeChain}, SslStream {errors}/{statuses}");
-            if (compareNativeClient && (nativeChain != statuses || nativeErrors != comparableErrors ||
-                (nameIncomplete && !nativeErrors.HasFlag(SslPolicyErrors.RemoteCertificateChainErrors))))
+            var expectedNative = compareNativeClient && profile is ("critical" or "accept-critical")
+                ? X509ChainStatusFlags.HasNotSupportedCriticalExtension : statuses;
+            if ((compareNativeClient || compareSchannel) && (nativeChain != expectedNative || nativeErrors != errors || nameIncomplete))
                 throw new InvalidDataException($"{profile}: SSC {nativeErrors}/{nativeChain}, SslStream {errors}/{statuses}");
             X509Certificate2[] path = profile == "missing-issuer" ? [leaf] : trusted ? [leaf, issuer, root] : [leaf, issuer];
             if (chain.ChainElements.Count != path.Length) throw new InvalidDataException($"{profile}: unexpected path length");
@@ -353,10 +380,10 @@ static partial class Checks
             }
             observed = errors;
             Console.WriteLine($"    {errors}; chain={statuses}; depth={path.Length - 1}");
-            return errors == SslPolicyErrors.None;
+            return custom || errors == SslPolicyErrors.None;
         }
 
-        string Authenticate(bool diagnostic)
+        string Authenticate(bool diagnostic, string verdict)
         {
             var policy = new X509ChainPolicy
             {
@@ -398,7 +425,7 @@ static partial class Checks
                 wire.SendRecord();
                 return "accepted";
             }
-            catch (AuthenticationException) when (expected == "rejected" &&
+            catch (AuthenticationException) when (verdict == "rejected" &&
                 (!diagnostic || observed is not (null or SslPolicyErrors.None)))
             {
                 probe.Send("action", "end");
