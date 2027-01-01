@@ -237,6 +237,14 @@ Text fields are compared as UTF-8 hex so separators and line endings survive
 the line-oriented probe protocol. Display names can vary by OS and locale;
 the reference CI job runs on Windows with both providers.
 
+**Known Linux comparison failure:** for [bmp-name.pem](../../tests/bmp-name.pem),
+the subject CN is a BMPString encoding `A` followed by U+00E9. SSC on both
+providers and Windows .NET 11.0.1 return UTF-8 `41C3A9` for the `DnsName`
+display fallback. Linux .NET 11.0.1 returns `41EFBFBD` (U+FFFD in place of
+U+00E9). The full Linux aggregate therefore fails this field. The checker
+still reports the discrepancy; do not use display output for
+[TLS identity verification](validation.md#tls-peer-validation).
+
 To compare another public certificate after building the probe:
 
 ```powershell

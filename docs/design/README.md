@@ -1,10 +1,9 @@
 # SSC design
 
-**Status: in development.** See the [library README](../../README.md) for
-the implemented core, digest, signing, public certificate, memory, directory and Windows
-store APIs, single-identity PFX, CMS encryption and signatures, chain validation
-and offline TLS certificate contexts. OpenSSL and Schannel bindings are
-optional. Credential rotation supports [caller-driven monitoring](tls.md#caller-driven-monitoring).
+**Standalone v1 is feature-complete and its public API is frozen.**
+The [library README](../../README.md#components) lists the available
+components. The [v1 status](api-parity.md#standalone-v1-status) separates
+remaining validation work from future extensions and OpenSF adoption.
 
 SSC gives applications a portable way to work with certificates and the keys
 behind them. A service should be able to load a PFX, find a renewal, validate
@@ -103,16 +102,15 @@ certificates or access a service.
 
 ## Delivery order
 
-Use the [OpenSF coverage roadmap](opensf.md#standalone-library-roadmap)
-to sequence standalone features across phases 1-5. For example, prioritize
-self-signing and CMS over general CSR workflows. Phase 6 starts only after
-the standalone library is complete and validated.
+Phases 1-5 define the standalone v1 feature set. The criteria below describe
+how to validate it, not a claim that every deployment has been tested.
+Phase 6 is a separate project subject to the [OpenSF adoption gates](opensf.md#adoption-gates).
 
 | Phase | Deliverable | Exit criterion |
 | --- | --- | --- |
 | 1 | Core, dual interfaces and provider-backed crypto | Test installed module, header and mixed consumers with OpenSSL on both platforms and CNG on Windows, including dual-provider builds. |
 | 2 | Certificates, extensions, keys, encoding and stores | Run the [store example](stores.md) on both platforms and exchange PFX files with .NET. |
-| 3 | Issuance, chains, identity and offline CRLs | Issue and validate an isolated hierarchy at a fixed time on both providers, including revoked leaves and intermediates. |
+| 3 | Self-signing, chains, identity and offline CRLs | Create self-signed identities and validate an isolated test hierarchy at a fixed time on both providers, including revoked leaves and intermediates. |
 | 4 | CMS | Exchange OAEP envelopes and attached and detached signed messages with .NET; verify rejection of legacy OpenSF transport. |
 | 5 | TLS credentials, rotation and peer diagnostics | Renew without dropping connections or publishing an unusable key, and compare [peer diagnostics](validation.md#tls-peer-validation) with `SslStream`. [CRL downloads and caching](revocation.md#retrieval-caching-and-ocsp) and [OCSP validation and stapling](revocation.md#ocsp-scope) are deferred. |
 | 6 | OpenSF adoption | Compare legacy and adapted behavior before retiring each legacy path. |

@@ -7,10 +7,39 @@ This matrix tracks the certificate-centric subset of
 and related OpenSF operations. It maps behavior, not binary compatibility or
 one-to-one class names. Source names refer to the [OpenSF baseline](opensf.md).
 
-**Current state: core, digest, public certificates and keys, memory, directory and Windows stores implemented.** `Planned`
-means specified, `Deferred` means a later extension, and `Excluded` means
-intentionally outside SSC. Change a row to `Supported` only with links to
-passing tests and the tested providers. Split a row if provider support differs.
+## Standalone v1 status
+
+**The standalone feature set is complete.** Keep the public header and
+module APIs in sync and frozen for v1. Prioritize correctness fixes,
+provider conformance, packaging and documentation. This is a scope
+decision, not a release announcement, a cross-toolchain ABI guarantee
+or a claim of full .NET or OpenSF parity.
+
+The [v1 components](../../README.md#components) cover cryptography, keys,
+certificate loading and self-signing, stores, PEM and PFX interchange,
+CMS, chain validation with supplied CRLs, and optional OpenSSL and
+Schannel bindings with rotation and per-connection peer verification.
+
+### Remaining validation and maintenance
+
+| Area | Verified | Still open |
+| --- | --- | --- |
+| [Installed package](modules.md#one-compatible-profile-per-build-tree) | Header, module and mixed consumers passed on Windows and Linux with compatible settings. | Enforce incompatible module profiles before link. MSVC allowed a conflicting `/Zc:wchar_t-` importer to link; a runtime mismatch produced warnings before failing at link. |
+| [.NET 11 comparison](interop.md#coverage) | The Windows aggregate passed with both providers. Linux passed the native suites and the selected CI comparisons. | The full Linux aggregate reports one DNS display-name discrepancy for [a BMPString CN](../../tests/bmp-name.pem). This is not a TLS hostname check. |
+| [Windows key persistence](keys.md#named-windows-keys) | Disposable CurrentUser Software KSP keys and isolated identity installation have dedicated opt-in tests. | Positive LocalMachine key creation, reopening, use and cleanup still need validation. A scope-mismatch test is not a machine-key lifecycle test. |
+
+### Outside the v1 feature set
+
+`Planned` describes a follow-up design, not a v1 requirement. Examples
+include CSR and CA issuance, general name builders and standalone SPKI
+import. `Deferred` includes [CRL retrieval, caching, delta CRLs and OCSP
+processing](revocation.md#retrieval-caching-and-ocsp). `Excluded` means
+intentionally outside SSC, such as application authorization and transport
+framing. [OpenSF adoption](opensf.md#adoption-gates) is independent of
+standalone feature completion.
+
+Change a row to `Supported` only with links to passing tests and the
+tested providers. Split a row if provider support differs.
 
 ## Intentional differences
 
@@ -38,7 +67,7 @@ use [.NET 11](interop.md) and the [OpenSF baseline](opensf.md).
 | [CMS encryption](cms.md) | RSA-OAEP SHA-256, MGF1 SHA-256, AES-256-CBC and explicit recipient collections. SKI addressing requires an SKI extension. | Specify `RSAEncryptionPadding.OaepSHA256` in .NET. SSC rejects the legacy RSA key transport used by default OpenSF writers. |
 | [CMS signing](cms.md#signed-data) | One issuer/serial signer, one embedded certificate, SHA-256 and no attributes. Signing enforces KeyUsage. | Use `EndCertOnly` and `CheckSignature(true)` in .NET. Chain validation is separate from signature verification. |
 
-Legacy Windows CryptoAPI key acquisition is still pending.
+Legacy Windows CryptoAPI key acquisition is not supported in v1.
 NCrypt acquisition is supported, but a Crypt32 property is not proof that
 the caller has permission to use the key.
 
@@ -110,5 +139,5 @@ the caller has permission to use the key.
 | `System.Formats.Asn1` | No standalone requirement | General-purpose ASN.1 reader/writer | Deferred |
 | Authenticode, `ProtectedData` | Windows-specific operations | Platform-only extensions | Deferred |
 | Certificate selection UI | Interactive prompts | No implicit UI in service processes | Excluded |
-| `SslStream` transport | Security negotiation, framing and connection state | Credentials only; no TLS protocol implementation | Excluded |
+| `SslStream` transport | Security negotiation, framing and connection state | SSC supplies credentials and peer verification; callers drive native TLS and transport I/O | Excluded |
 | Application authorization | ACLs, peer exceptions, RBAC and account derivation | Keep in [OpenSF](opensf.md) | Excluded |

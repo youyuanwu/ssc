@@ -6,33 +6,26 @@ Use [OpenSF at revision `5bd948f3`](https://github.com/youyuanwu/opensf/tree/5bd
 as the compatibility reference, not a build dependency. Use
 [.NET 11](api-parity.md) as the starting point for new SSC APIs and
 validation policy. A difference from OpenSF is not by itself a missing
-library feature. The adapter belongs in
-OpenSF. Existing native and managed APIs continue to call OpenSF, which
-translates its contracts to SSC. Preserve the original MIT copyright and
+library feature. A future adapter belongs in OpenSF, where it would
+translate existing native and managed contracts to SSC. Preserve the original MIT copyright and
 license notices for ported code.
 
 ## Standalone library roadmap
 
-Prioritize the operations OpenSF needs over broader .NET API coverage.
-**Finish and validate the standalone library before starting OpenSF
-integration.** Until then, use OpenSF as a behavioral reference only.
-Keep tests, disposable fixtures and provider implementations in SSC. Do not
-link SSC into OpenSF, add an adapter or switch runtime callers during these
-milestones. The compatibility contracts below describe the later integration.
-
-SSC already provides secure buffers and erasure, OS randomness, SHA-2,
-certificate inspection and searches, memory and Windows stores, read-only
-directory snapshots, RSA and EC signatures, key association, plain and
-encrypted PKCS#8, PEM identities and certificates-only PKCS#7.
+The [standalone v1 feature set](api-parity.md#standalone-v1-status) is
+complete. The milestones below describe coverage of OpenSF use cases,
+not a requirement to reproduce every legacy behavior. Keep SSC independent
+of OpenSF and apply the [adoption gates](#adoption-gates) before switching
+any runtime caller.
 
 | Order | Library milestone | OpenSF use case and acceptance criteria |
 | --- | --- | --- |
 | 1 | [Crypto compatibility](crypto.md) (implemented) | Return a negative verdict for wrong-key RSA signatures on CNG. Match `ComputeHmac` (HMAC-SHA512) and support [legacy SHA-1 certificate lookup](identity.md#identifiers) without adding general SHA-1 signing. |
-| 2 | [Usable identities](keys.md) (partial) | Combined and separate PEM files, source paths and non-exportable NCrypt signers are implemented. Legacy CryptoAPI support and machine-scope validation remain. |
+| 2 | [Usable identities](keys.md) | Combined and separate PEM files, source paths and non-exportable NCrypt signers are implemented. Legacy CryptoAPI signers remain on the existing OpenSF path. |
 | 3 | [Self-signed certificates](issuance.md) (implemented) | Generate client/server identities or explicit CA roots with a retained signer. CSR and issuer-signed workflows are lower priority. |
 | 4 | [CMS](cms.md) | Multi-recipient RSA-OAEP SHA-256/AES-256-CBC and single-signer attached or detached SHA-256 signatures. Legacy envelopes are excluded. Trust evaluation belongs to milestone 6. |
 | 5 | [PFX and persistence](encoding.md#pfx-limits-and-selection) | Modern PFX exchange, [private file exports](encoding.md#identity-files), [named Windows keys](keys.md#named-windows-keys), installation with [existing](stores.md#install-an-existing-windows-identity) or [imported](stores.md#persist-an-imported-windows-identity) keys and [explicit deletion](keys.md#delete-a-named-windows-key) are implemented. Machine-scope validation remains. |
-| 6 | [Peer validation](validation.md) (partial) | Offline system and custom root trust, supplied intermediates, verification time, application policies (including client/server EKU), path diagnostics, separate [DNS/IP matching](identity.md#names) and [offline revocation with supplied CRLs](revocation.md) are implemented. SSC-managed CRL downloads and caching, [OCSP validation and stapling](revocation.md#ocsp-scope) are deferred. |
+| 6 | [Offline peer validation](validation.md) | System and custom root trust, supplied intermediates, verification time, application policies (including client/server EKU), path diagnostics, separate [DNS/IP matching](identity.md#names) and [offline revocation with supplied CRLs](revocation.md) are implemented. SSC-managed CRL downloads and caching, [OCSP validation and stapling](revocation.md#ocsp-scope) are deferred. |
 | 7 | [Native TLS handoff](native-interop.md) | [Offline certificate contexts](tls.md) retain the local identity and selected issuers without serializing private keys. OpenSSL and Schannel bindings support both roles, with [cross-provider TLS 1.2 and 1.3 comparisons](../../tests/dotnet/README.md#windows-tls-handshakes) against .NET. |
 | 8 | [Rotation and monitoring](tls.md) (implemented) | [Selection](tls.md#selecting-credentials), atomic replacement and [caller-driven monitoring](tls.md#caller-driven-monitoring) retain live snapshots. OpenSF owns timers, event coalescing, [expiry warnings and health reporting](health.md). |
 | 9 | [TLS peer verification](validation.md#tls-peer-validation) | 9.1-9.3 Both adapters support per-connection verification, a .NET-style final policy callback and all matching server targets. 9.4 [Standalone coverage and remaining migration restrictions](#peer-verification-compatibility). |

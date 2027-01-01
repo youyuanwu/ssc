@@ -240,7 +240,7 @@ credential, KeyUsage, or peer identity check.
 
 ## TLS peer validation
 
-**Milestone 9 (partial).** OpenSSL and Schannel implement connection-scoped
+**Milestone 9 (standalone v1 complete).** OpenSSL and Schannel implement connection-scoped
 verification, optional mutual TLS, structured diagnostics and a
 [final policy callback](#application-verification-options). The built-in checks follow the
 [.NET 11 `SslStream` verification path](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/System.Net.Security/src/System/Net/Security/SslStream.Protocol.cs)

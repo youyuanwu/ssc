@@ -1,7 +1,14 @@
 # SSC
 
-A standalone C++23 library with matching named modules and traditional
-headers. Available components:
+SSC is a standalone C++23 library for certificates, cryptography and TLS
+credentials. Named modules and traditional headers expose the same API.
+
+**Standalone v1 is feature-complete.** The public API is frozen for v1.
+Remaining work focuses on fixes, validation and documentation, not new
+features. See the [v1 scope and known limitations](docs/design/api-parity.md#standalone-v1-status)
+before choosing a provider or deployment configuration.
+
+## Components
 
 | Module | Header | Functionality |
 | --- | --- | --- |
@@ -9,7 +16,7 @@ headers. Available components:
 | `ssc.crypto` | `<ssc/crypto.hpp>` | Provider selection, one-shot and incremental SHA-256/384/512, HMAC-SHA256/512, ephemeral RSA and EC keys, named Windows keys, encrypted and plain PKCS#8, signatures, public key inspection, SPKI export and fingerprints |
 | `ssc.x509` | `<ssc/x509.hpp>` | Self-signed certificates, public DER/PEM certificates, private key association, names, validity, serials, version, signature OID, SHA-2 fingerprints, legacy SHA-1 lookup, raw and typed extensions, PEM and PKCS#7 collections, single-identity PFX, memory, directory and Windows system stores, typed searches |
 | `ssc.cms` | `<ssc/cms.hpp>` | Multi-recipient RSA-OAEP SHA-256/AES-256-CBC EnvelopedData and single-signer attached or detached SignedData |
-| `ssc.tls` | `<ssc/tls.hpp>` | Offline certificate contexts, ranked selection and explicit credential refresh with a native adapter |
+| `ssc.tls` | `<ssc/tls.hpp>` | Offline certificate contexts, ranked selection, credential rotation, authentication options and peer validation results |
 | `ssc.tls.openssl` | `<ssc/tls/openssl.hpp>` | OpenSSL credentials, connection-scoped verification and peer diagnostics on Linux and Windows |
 | `ssc.tls.schannel` | `<ssc/tls/schannel.hpp>` | Windows SSPI credentials, connection-scoped verification and peer diagnostics |
 
