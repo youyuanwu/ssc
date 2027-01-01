@@ -9,6 +9,7 @@
 import std;
 import ssc.tls.schannel;
 import ssc.tests.schannel;
+import ssc.tests.tls_policy;
 import boost.ut;
 
 using namespace ssc;
@@ -43,21 +44,20 @@ struct test_key {
 };
 
 static certificate make_cert(const private_key& key, std::string_view subject, const char* purpose = nullptr,
-    key_usage_flags flags = key_usage_flags::digital_signature)
+    std::optional<key_usage_flags> flags = {}, std::chrono::seconds lifetime = std::chrono::hours(1),
+    std::vector<std::string> names = {})
 {
     using namespace std::chrono;
     auto scheme = key.public_key().value().key_size().value() == 256 ?
         signature_scheme::ecdsa_p256_sha256 : signature_scheme::rsa_pkcs1_sha256;
     auto request = certificate_request::create(subject, key, scheme).value();
-    if (purpose) {
-        request.add_extension(enhanced_key_usage{{purpose}}, false).value();
-        request.add_extension(key_usage{flags}, true).value();
-    } else {
-        request.add_extension(basic_constraints{true}, true).value();
-        request.add_extension(key_usage{key_usage_flags::key_cert_sign}, true).value();
-    }
+    if (purpose) request.add_extension(enhanced_key_usage{{purpose}}, false).value();
+    else request.add_extension(basic_constraints{true}, true).value();
+    auto usage = flags.value_or(purpose ? key_usage_flags::digital_signature : key_usage_flags::key_cert_sign);
+    request.add_extension(key_usage{usage}, true).value();
+    if (!names.empty()) request.add_extension(subject_alternative_name{std::move(names)}, false).value();
     auto now = floor<seconds>(system_clock::now());
-    return request.create_self_signed(now - hours(1), now + hours(1)).value();
+    return request.create_self_signed(now - hours(1), now + lifetime).value();
 }
 
 static bytes encode(LPCSTR type, const void* object)
@@ -255,10 +255,12 @@ int main(int argc, char** argv)
         test_key rsa{private_key::create_persisted_rsa(ctx, user, key_name(), 2048).value()};
         test_key ec{private_key::create_persisted_ec(ctx, user, key_name(), crypto::ec_curve::nist_p256).value()};
         auto root = make_cert(private_key::generate_rsa(ctx, 2048).value(), "CN=SSC TLS Root");
-        auto issuer = issue(ctx, make_cert(private_key::generate_rsa(ctx, 2048).value(), "CN=SSC TLS CA"), root);
+        auto issuer = issue(ctx, make_cert(private_key::generate_rsa(ctx, 2048).value(), "CN=SSC TLS CA",
+            nullptr, key_usage_flags::key_cert_sign | key_usage_flags::crl_sign, -std::chrono::minutes(10)), root);
         auto client_cert = make_cert(ec.key, "CN=SSC TLS Client", enhanced_key_usage::client_auth);
         {
-            auto leaf = issue(ctx, make_cert(rsa.key, "CN=service.test", enhanced_key_usage::server_auth), issuer);
+            auto leaf = issue(ctx, make_cert(rsa.key, "CN=service.test", enhanced_key_usage::server_auth,
+                key_usage_flags::digital_signature, std::chrono::hours(1), {"service.test", "renewal.test"}), issuer);
             certificate_collection candidates(ctx);
             (void)candidates.add(issuer).value();
             (void)candidates.add(root).value();
@@ -270,6 +272,19 @@ int main(int argc, char** argv)
             auto partial = tls::certificate_context::create(leaf, candidates).value();
             auto missing_last = binding::prepare(partial, role::server);
             expect(!missing_last && missing_last.error().code == errc::not_supported);
+
+            // Only send the leaf. Supply the intermediate to the verifier, never a Windows CA store.
+            auto inbound = binding::prepare(tls::certificate_context::create(leaf).value(), role::server).value();
+            auto outbound = binding::prepare_client().value();
+            tests::check_peer_policies(leaf, issuer, root, [&](tls::ssl_client_authentication_options options) {
+                auto client = outbound.begin_verification(std::move(options)).value();
+                auto server = inbound.begin_verification(tls::ssl_server_authentication_options{}).value();
+                connection session(client, server);
+                auto peer = client.verify_remote_certificate().value();
+                expect(server.verify_remote_certificate().value().accepted);
+                if (peer.accepted) expect(session.transfer_byte());
+                return peer;
+            });
         }
         bytes expected;
         auto inbound = [&] {

@@ -4,6 +4,7 @@
 
 import std;
 import ssc.tls.openssl;
+import ssc.tests.tls_policy;
 import boost.ut;
 
 using namespace ssc;
@@ -34,7 +35,8 @@ struct authority {
         EVP_PKEY_Q_keygen(nullptr, nullptr, "EC", "P-256"), EVP_PKEY_free};
     std::unique_ptr<X509, decltype(&X509_free)> cert{X509_new(), X509_free};
 
-    explicit authority(const char* name, const authority* parent = nullptr, const char* purpose = nullptr)
+    explicit authority(const char* name, const authority* parent = nullptr, const char* purpose = nullptr,
+        long expires_in_seconds = 86400)
     {
         std::unique_ptr<X509_NAME, decltype(&X509_NAME_free)> subject(X509_NAME_new(), X509_NAME_free);
         std::unique_ptr<X509_EXTENSION, decltype(&X509_EXTENSION_free)> ca(
@@ -42,7 +44,7 @@ struct authority {
         if (!key || !cert || !subject || !ca || X509_set_version(cert.get(), 2) != 1 ||
             ASN1_INTEGER_set(X509_get_serialNumber(cert.get()), parent ? 2 : 1) != 1 ||
             !X509_gmtime_adj(X509_getm_notBefore(cert.get()), -3600) ||
-            !X509_gmtime_adj(X509_getm_notAfter(cert.get()), 86400) ||
+            !X509_gmtime_adj(X509_getm_notAfter(cert.get()), expires_in_seconds) ||
             X509_NAME_add_entry_by_txt(subject.get(), "CN", MBSTRING_ASC,
                 reinterpret_cast<const unsigned char*>(name), -1, -1, 0) != 1 ||
             X509_set_subject_name(cert.get(), subject.get()) != 1 ||
@@ -61,6 +63,19 @@ struct authority {
     {
         if (X509_set_issuer_name(subject, X509_get_subject_name(cert.get())) != 1 ||
             X509_sign(subject, key.get(), EVP_sha256()) <= 0) throw std::runtime_error("Test CA signing");
+    }
+
+    certificate crl_signer(const provider_context& ctx) const
+    {
+        // Import only this in-memory test CA key for SSC's CRL builder.
+        int size = i2d_PrivateKey(key.get(), nullptr);
+        if (size <= 0) throw std::runtime_error("Test CA key size");
+        secure_buffer encoded(size);
+        auto out = reinterpret_cast<unsigned char*>(encoded.bytes().data());
+        if (i2d_PrivateKey(key.get(), &out) != size) throw std::runtime_error("Test CA key encoding");
+        auto signer = crypto::private_key::import_unencrypted_der(ctx, crypto::private_key_format::ec_sec1,
+            encoded.bytes()).value();
+        return certificate_loader::load(ctx, encode(cert.get())).value().copy_with_private_key(signer).value();
     }
 };
 
@@ -309,49 +324,28 @@ int main()
         expect(!client.begin_verification(options));
     };
 
-    "a_consumer_can_pair_each_matching_server_name_with_its_own_issuer"_test = [&] {
+    "consumer_policies_use_the_negotiated_openssl_peer_and_chain"_test = [&] {
         authority root("SSC Rollover Root");
-        authority issuer("SSC Rollover Issuer", &root);
+        authority issuer("SSC Rollover Issuer", &root, nullptr, -600);
         auto anchor = certificate_loader::load(ctx, encode(root.cert.get())).value();
-        auto intermediate = certificate_loader::load(ctx, encode(issuer.cert.get())).value();
-        certificate_collection roots(ctx), extra(ctx);
+        auto intermediate = issuer.crl_signer(ctx);
+        certificate_collection roots(ctx);
         (void)roots.add(anchor).value();
-        (void)extra.add(intermediate).value();
         auto trust = tls::certificate_trust::create_for_x509_collection(roots);
         auto leaf = issue(ctx, role::server, &issuer, nullptr, key_usage_flags::digital_signature,
             std::chrono::hours(1), {{"service.test", "renewal.test"}});
-        auto server = binding::prepare(tls::certificate_context::create(leaf, extra, true, trust).value(), role::server).value();
+        auto server = binding::prepare(tls::certificate_context::create(leaf, {}, true, trust).value(), role::server).value();
         auto client = binding::prepare(tls::certificate_context::create(issue(ctx, role::client), {}, true, trust).value(),
             role::client).value();
 
-        struct rule { std::string name; crypto::digest issuer; };
-        auto check = [&](rule primary, rule alternate, std::vector<std::size_t> matches, bool allowed) {
-            ssl_client_authentication_options options{primary.name};
-            options.additional_target_hosts = {alternate.name};
-            options.remote_certificate_validation_callback =
-                [rules = std::array{primary, alternate}](const tls::peer_validation_context& peer) -> result<bool> {
-                    if (peer.errors != ssl_policy_errors::none || !peer.chain || peer.chain->elements.size() < 2) return false;
-                    auto pin = peer.chain->elements[1].cert.fingerprint(crypto::hash_algorithm::sha256);
-                    if (!pin) return std::unexpected(pin.error());
-                    return std::ranges::any_of(peer.matched_target_indices, [&](auto i) { return rules.at(i).issuer == *pin; });
-                };
-            auto c = client.begin_verification(options).value();
+        tests::check_peer_policies(leaf, intermediate, anchor, [&](ssl_client_authentication_options options) {
+            auto c = client.begin_verification(std::move(options)).value();
             auto s = server.begin_verification(ssl_server_authentication_options{}).value();
-            expect(connection::negotiate(c.native_handle(), s.native_handle()) == allowed);
+            bool connected = connection::negotiate(c.native_handle(), s.native_handle());
             auto peer = c.verify_remote_certificate().value();
-            expect(peer.matched_target_indices == matches);
-            expect(peer.errors == ssl_policy_errors::none && peer.chain && peer.chain->trusted);
-            expect(peer.accepted == allowed && peer.stages.callback == (allowed ? stage::passed : stage::failed));
-        };
-        // The root is trusted and present in the chain, but is not the immediate issuer.
-        rule old{"service.test", anchor.fingerprint(crypto::hash_algorithm::sha256).value()};
-        rule renewal{"renewal.test", intermediate.fingerprint(crypto::hash_algorithm::sha256).value()};
-        rule unrelated{"other.test", renewal.issuer};
-        check(old, unrelated, {0}, false);
-        check(unrelated, old, {1}, false);
-        check(old, renewal, {0, 1}, true);
-        check(renewal, old, {0, 1}, true);
-        check(unrelated, renewal, {1}, true);
+            expect(connected == peer.accepted);
+            return peer;
+        });
     };
 
     "verification_context_uses_the_cn_only_in_the_absence_of_dns_names"_test = [&] {

@@ -103,8 +103,8 @@ corresponding issuer or leaf restriction. With `(A, issuer X)` and
 If both A and B match, consider both rules. Client subject CN restrictions
 are a separate OpenSF comparison, not TLS server name matching.
 
-The [OpenSSL handshake fixture](../../tests/TlsOpenSSL.Test.cpp) exercises
-this as a consumer callback. It checks both rollover orders and rejects
+The [shared policy fixture](../../tests/TlsPolicy.cppm) exercises this as
+a consumer callback on OpenSSL and Schannel. It checks both rollover orders and rejects
 the case where the matching name pins the root but only an unrelated name
 pins the immediate issuer. The chain remains trusted even when the callback
 denies the peer.

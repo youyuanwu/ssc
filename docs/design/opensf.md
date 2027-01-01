@@ -255,6 +255,22 @@ issuer stores and renewal. Include a CRL outage alone and combined with an
 expired intermediate or a wrong name. Record unsupported configurations before migration;
 do not add Fabric types or policy switches to SSC.
 
+The [shared TLS consumer tests](../../tests/TlsPolicy.cppm) exercise the
+following subset on both adapters, without linking the OpenSF transport:
+
+- **Issuer rollover:** match each DNS reference against its own immediate
+  issuer fingerprint. A root elsewhere in the path cannot satisfy that pin.
+- **Thumbprint admission:** compare the legacy leaf thumbprint with and
+  without required chain trust. The test exception permits only an isolated
+  untrusted root, never a wrong name. This is deliberately narrower than
+  OpenSF's `CertChainShouldBeVerified() == false` branch, not a claim of
+  parity for arbitrary legacy trust exceptions.
+- **Offline CRLs:** a simulated application outage signal permits only
+  missing leaf evidence on an otherwise valid path. Missing evidence alone,
+  a stale CRL, an authenticated revocation, a wrong name or an expired
+  intermediate still rejects. The tests do not exercise retrieval or
+  `CrlOfflineErrCache`.
+
 ## Adoption gates
 
 1. Build and install SSC in a clean standalone checkout. Build module,

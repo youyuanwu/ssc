@@ -58,6 +58,13 @@ For a named server, also require a positive
 [`leaf.matches_hostname(expected_host)`](identity.md#names) result. Pass
 `true, false` after the host to allow wildcards but require SANs.
 
+Do not rely on a future `verification_time` to forecast intermediate
+expiry on Windows. On Windows build 26300, Crypt32 and .NET 11 both
+reported a currently valid intermediate as valid beyond its `notAfter`
+when the leaf was still valid. The [cross-provider tests](../../tests/TlsPolicy.cppm)
+use an intermediate that has already expired, first verifying it at a
+historical time and then at the current time with a still-valid leaf and root.
+
 In custom mode, Crypt32 uses an exclusive root store and runs the same
 offline base chain policy. Its exclusive engine cannot also
 restrict the intermediate store, so SSC stops at any unsupplied issuer and
