@@ -122,7 +122,9 @@ The provider header identifies the **client**. For each case, the
 [native probe](TlsHandshake.cpp) connects the two SSC bindings. The
 [managed runner](TlsHandshake.cs) then replaces the Schannel endpoint with
 `SslStream` for both the default and diagnostic runs described above.
-All three runs must match the expected result.
+All three runs must match the expected result. When negotiation reaches
+Schannel verification, also compare the peer DER, `SslPolicyErrors` and
+aggregate chain status against the managed diagnostic run.
 
 The RSA server and P-256 client switch providers. Windows uses overlapping
 self-signed renewals with a fresh named key. The runner independently ranks
@@ -141,9 +143,11 @@ As with
 the [key checks](#disposable-windows-keys), let cleanup finish.
 
 The matrix covers one-way and mutual authentication, Any EKU, wrong host
-and untrusted clients and servers. Windows clients additionally check a
-missing intermediate, Microsoft Application Policies overriding EKU, wildcard
-and trailing-dot CNs, and an IP CN alongside a DNS SAN.
+and untrusted clients and servers. Windows clients additionally check an
+optional certificate request without a client identity, simultaneous name
+and trust errors, a missing intermediate, Microsoft Application Policies
+overriding EKU, wildcard and trailing-dot CNs, an IP CN alongside a DNS SAN,
+bracketed and zero-scope IPv6, and a 253-byte DNS name with trailing dots.
 
 ### Disposable Windows keys
 

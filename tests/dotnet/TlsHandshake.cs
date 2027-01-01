@@ -188,11 +188,17 @@ static partial class Checks
                 Check("untrusted-client", client ? "openssl-trust" : "windows-rejected", mutual: true);
                 if (client)
                 {
+                    Check("optional-request", "accepted");
+                    Check("wrong-host-untrusted", "windows-rejected", host: "wrong.test");
                     Check("missing-issuer", "windows-rejected");
                     Check("client-policy", "windows-rejected");
                     Check("wildcard-cn", "accepted", host: "service.example.test");
                     Check("trailing-dot-cn", "accepted", host: "service.test.");
                     Check("ip-cn-dns-san", "windows-rejected", host: "192.0.2.1");
+                    Check("ipv6-bracket", "accepted", host: "[2001:db8::1]");
+                    Check("ipv6-zero-scope", "accepted", host: "2001:db8::1%0.");
+                    Check("ipv6-wrong", "windows-rejected", host: "[2001:db8::2]");
+                    Check("long-dns", "accepted", host: LongDnsName + "..");
                 }
 
                 void Check(string profile, string expected, bool mutual = false, string host = "service.test")
@@ -208,12 +214,12 @@ static partial class Checks
                     using var leaf = peer.Create(issuer.SubjectName, X509SignatureGenerator.CreateForECDsa(issuerKey),
                         now.AddHours(-1), now.AddHours(1), RandomNumberGenerator.GetBytes(16));
                     probe.Send("protocol", protocol == SslProtocols.Tls12 ? "12" : "13");
-                    probe.Send("authentication", mutual ? "mutual" : "one-way");
+                    probe.Send("authentication", mutual ? "mutual" : profile == "optional-request" ? "optional" : "one-way");
                     probe.Send("host", host);
                     probe.Send("trust", profile switch
                     {
                         "untrusted-client" => "server",
-                        "untrusted-server" => "client",
+                        "untrusted-server" or "wrong-host-untrusted" => "client",
                         _ => "both"
                     });
                     probe.Send("leaf", leaf.RawData);
@@ -223,7 +229,7 @@ static partial class Checks
                     if (native != expected)
                         throw new InvalidDataException($"{profile}: expected {expected}, SSC {native}");
                     CompareManaged(probe, identity, root, issuer, leaf, client, protocol, profile, host, mutual,
-                        expected == "windows-rejected" ? "rejected" : expected);
+                        expected == "windows-rejected" ? "rejected" : expected, compareSchannel: !native.StartsWith("openssl-"));
                 }
             }
             probe.Send("protocol", "");
@@ -244,6 +250,9 @@ static partial class Checks
         return req;
     }
 
+    static readonly string LongDnsName = string.Join('.', new string('a', 63), new string('b', 63),
+        new string('c', 63), new string('d', 61));
+
     static void AddUsage(CertificateRequest req, bool client, string profile = "")
     {
         req.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
@@ -254,6 +263,8 @@ static partial class Checks
         if (client || profile is "wildcard-cn" or "trailing-dot-cn" or "cn-only") return;
         var san = new SubjectAlternativeNameBuilder();
         san.AddDnsName("service.test");
+        if (profile == "long-dns") san.AddDnsName(LongDnsName);
+        if (profile.StartsWith("ipv6-", StringComparison.Ordinal)) san.AddIpAddress(System.Net.IPAddress.Parse("2001:db8::1"));
         if (profile == "portable")
         {
             san.AddIpAddress(System.Net.IPAddress.Parse("192.0.2.1"));
@@ -264,7 +275,7 @@ static partial class Checks
 
     static void CompareManaged(Probe probe, X509Certificate2? identity, X509Certificate2 root, X509Certificate2 issuer,
         X509Certificate2 leaf, bool client, SslProtocols protocol, string profile, string host, bool mutual, string expected,
-        bool compareNativeClient = false)
+        bool compareNativeClient = false, bool compareSchannel = false)
     {
         Console.WriteLine($"  {protocol} {profile}");
         bool trusted = profile != (client ? "untrusted-server" : "untrusted-client") && profile != "wrong-host-untrusted";
@@ -278,6 +289,9 @@ static partial class Checks
             if (trusted) probe.Send("anchor", root.RawData);
             probe.Send("anchor", "");
             probe.Send("purpose", purpose);
+        }
+        if (compareNativeClient || compareSchannel)
+        {
             string accepted = probe.Read("accepted");
             nativeErrors = (SslPolicyErrors)int.Parse(probe.Read("errors"));
             nameIncomplete = probe.Read("name-incomplete") == "1";
@@ -299,7 +313,8 @@ static partial class Checks
             if (observed != null) throw new InvalidDataException("Repeated SslStream validation callback");
             if (!client && (!mutual || profile == "missing-client"))
             {
-                if (certificate != null || errors != SslPolicyErrors.RemoteCertificateNotAvailable)
+                if (certificate != null || errors != SslPolicyErrors.RemoteCertificateNotAvailable ||
+                    (compareSchannel && (nativeErrors != errors || nativeChain != X509ChainStatusFlags.NoError)))
                     throw new InvalidDataException($"{profile}: expected an absent client certificate, got {errors}");
                 observed = errors;
                 Console.WriteLine($"    {errors}; required={mutual}");
@@ -318,12 +333,14 @@ static partial class Checks
             };
             var expectedErrors = expectedStatus == X509ChainStatusFlags.NoError
                 ? SslPolicyErrors.None : SslPolicyErrors.RemoteCertificateChainErrors;
-            if (client && profile is ("wrong-host" or "ip-cn-dns-san" or "san-over-cn" or "wrong-host-untrusted" or "numeric-dns"))
+            if (client && profile is ("wrong-host" or "ip-cn-dns-san" or "san-over-cn" or "wrong-host-untrusted" or "numeric-dns" or "ipv6-wrong"))
                 expectedErrors |= SslPolicyErrors.RemoteCertificateNameMismatch;
             if (errors != expectedErrors || statuses != expectedStatus)
                 throw new InvalidDataException($"{profile}: expected {expectedErrors}/{expectedStatus}, got {errors}/{statuses}");
             // OpenSSL can stop at the path failure before checking the name.
             var comparableErrors = nameIncomplete ? errors & ~SslPolicyErrors.RemoteCertificateNameMismatch : errors;
+            if (compareSchannel && (nativeChain != statuses || nativeErrors != errors || nameIncomplete))
+                throw new InvalidDataException($"{profile}: Schannel {nativeErrors}/{nativeChain}, SslStream {errors}/{statuses}");
             if (compareNativeClient && (nativeChain != statuses || nativeErrors != comparableErrors ||
                 (nameIncomplete && !nativeErrors.HasFlag(SslPolicyErrors.RemoteCertificateChainErrors))))
                 throw new InvalidDataException($"{profile}: SSC {nativeErrors}/{nativeChain}, SslStream {errors}/{statuses}");

@@ -22,10 +22,14 @@ struct openssl_endpoint {
     byte_view expected;
 
     openssl_endpoint(const tls::openssl::binding& binding, bool client, bool mutual, int protocol,
-        const char* host, byte_view peer)
+        const char* host, byte_view peer, bool request_optional_client = false)
         : openssl_endpoint(client ? binding.begin_verification(tls::ssl_client_authentication_options{host}).value()
                                   : binding.begin_verification(tls::ssl_server_authentication_options{mutual}).value(),
-            protocol, client || mutual ? peer : byte_view{}) {}
+            protocol, client || mutual ? peer : byte_view{})
+    {
+        // Fixture: send CertificateRequest without requiring a certificate in the reply.
+        if (request_optional_client) SSL_set_verify(session.native_handle(), SSL_VERIFY_PEER, nullptr);
+    }
 
     openssl_endpoint(tls::openssl::verification_context connection, int protocol, byte_view peer)
         : session(std::move(connection)), version(protocol), expected(peer)
@@ -101,25 +105,35 @@ struct openssl_endpoint {
     }
 };
 
+void send_validation(const tls::peer_validation_result& peer)
+{
+    std::cout << "accepted=" << peer.accepted << '\n'
+              << "errors=" << std::to_underlying(peer.errors) << '\n'
+              << "name-incomplete=" << (peer.stages.name == tls::validation_stage_status::incomplete) << '\n'
+              << "chain=" << (peer.chain ? std::to_underlying(peer.chain->status) : 0) << std::endl;
+}
+
 #ifdef TEST_WINDOWS_TLS
 std::string_view negotiate(openssl_endpoint& ssl, const tls::schannel::binding& binding,
-    bool windows_client, bool mutual, const char* host)
+    bool windows_client, bool mutual, const char* host, tls::peer_validation_result* evidence = nullptr)
 {
-    tests::schannel_endpoint windows;
+    auto session = windows_client ? binding.begin_verification(tls::ssl_client_authentication_options{host}).value()
+                                  : binding.begin_verification(tls::ssl_server_authentication_options{mutual}).value();
+    tests::schannel_endpoint windows(session);
     bytes token;
     for (int round = 0; round < 32; ++round) {
         if (round && token.empty()) break;
         const bool from_windows = (round % 2 == 0) == windows_client;
         if (from_windows) {
-            token = windows.step(binding.native_handle(), windows_client, mutual, std::move(token), host);
+            token = windows.step(std::move(token));
         } else {
             token = ssl.step(token);
             if (ssl.status.starts_with("openssl-")) return ssl.status;
         }
         if (windows.complete && ssl.status == "accepted") {
-            if ((windows_client || mutual) && !binding.verify_peer(windows.handle, windows_client ? host : "").value()) {
-                return "windows-rejected";
-            }
+            auto peer = session.verify_remote_certificate().value();
+            if (evidence) *evidence = peer;
+            if (!peer.accepted) return "windows-rejected";
             // A TLS 1.3 server can emit a session ticket with its final SSPI token.
             if (from_windows) ssl.feed(token);
             ssl.check_record(windows.encrypt_byte());
@@ -148,11 +162,11 @@ void exchange(openssl_endpoint& ssl)
 }
 
 void compare_managed(const tls::openssl::binding& binding, bool client, bool mutual,
-    int version, const char* host, byte_view peer, bool omit_client_certificate = false)
+    int version, const char* host, byte_view peer, bool omit_client_certificate = false, bool request_optional_client = false)
 {
     for (auto mode : {"default", "diagnostic"}) {
         std::cout << "mode=" << mode << std::endl;
-        openssl_endpoint endpoint(binding, client, mutual, version, host, peer);
+        openssl_endpoint endpoint(binding, client, mutual, version, host, peer, request_optional_client);
         if (omit_client_certificate) SSL_certs_clear(endpoint.session.native_handle());
         exchange(endpoint);
     }
@@ -207,10 +221,7 @@ void check_server_peer(const provider_context& ctx, const tls::openssl::binding&
                 if (SSL_write(ssl, "*", 1) != 1) throw std::runtime_error("SSC TLS write");
                 inbound.check_record(outbound.drain());
             }
-            std::cout << "accepted=" << peer.accepted << '\n'
-                      << "errors=" << std::to_underlying(peer.errors) << '\n'
-                      << "name-incomplete=" << (peer.stages.name == tls::validation_stage_status::incomplete) << '\n'
-                      << "chain=" << (peer.chain ? std::to_underlying(peer.chain->status) : 0) << std::endl;
+            send_validation(peer);
             return;
         }
         if (token.empty()) break;
@@ -318,8 +329,9 @@ void check_windows_tls(const provider_context& client)
         if (protocol.empty()) return;
         auto version = tls_version(protocol);
         auto authentication = read_text("authentication");
-        if (authentication != "mutual" && authentication != "one-way") throw std::runtime_error("Unknown TLS authentication");
         const bool mutual = authentication == "mutual";
+        const bool optional = windows_client && authentication == "optional";
+        if (!mutual && !optional && authentication != "one-way") throw std::runtime_error("Unknown TLS authentication");
         auto host = read_text("host");
         auto trust = read_text("trust");
         if (trust != "both" && trust != "server" && trust != "client") throw std::runtime_error("Unknown TLS trust");
@@ -337,10 +349,18 @@ void check_windows_tls(const provider_context& client)
             auto untrusted = tls::certificate_context::create(preferred->identity, {}, true, peer_trust(windows, root, false));
             alternate = tls::schannel::binding::prepare(untrusted.value(), policy.usage).value();
         }
-        openssl_endpoint native(binding, !windows_client, mutual, version, host.c_str(), der);
-        auto outcome = negotiate(native, alternate ? *alternate : preferred->credentials, windows_client, mutual, host.c_str());
+        openssl_endpoint native(binding, !windows_client, mutual, version, host.c_str(), der, optional);
+        tls::peer_validation_result peer;
+        auto outcome = negotiate(native, alternate ? *alternate : preferred->credentials, windows_client, mutual, host.c_str(), &peer);
         std::cout << "native=" << outcome << std::endl;
-        compare_managed(binding, !windows_client, mutual, version, host.c_str(), der);
+        if (!outcome.starts_with("openssl-")) {
+            if ((windows_client || mutual) && (!peer.certificate ||
+                !std::ranges::equal(peer.certificate->raw_data(), leaf.raw_data()))) {
+                throw std::runtime_error("Schannel verified a different peer certificate");
+            }
+            send_validation(peer);
+        }
+        compare_managed(binding, !windows_client, mutual, version, host.c_str(), der, false, optional);
     }
 }
 #endif

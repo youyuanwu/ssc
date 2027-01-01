@@ -59,8 +59,10 @@ build\windows-dev\tests\ssc_tls_schannel_test.exe --windows-keys
 This creates and deletes two randomly named **CurrentUser Software KSP**
 keys (RSA and P-256), not system store entries. It tests one-way and mutual
 TLS, missing intermediates, Windows SSL name matching, Microsoft Application
-Policies precedence, trust rejection and credential lifetime. Windows CNG
-CI runs both modes.
+Policies precedence, trust rejection and credential lifetime. Its reconnect
+control requires Schannel session caching: the raw pair must resume before
+testing each isolated endpoint against a warm peer. Windows CNG CI runs
+both modes.
 
 The [cross-provider check](../../tests/dotnet/README.md#windows-tls-handshakes)
 is separate from context construction. Run `--windows-tls` with both adapters

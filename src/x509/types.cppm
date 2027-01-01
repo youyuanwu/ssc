@@ -133,7 +133,9 @@ struct backend {
         std::uint32_t scope = 0;
     };
     static result<parsed_host> parse_host(std::string_view hostname);
-    static result<std::chrono::sys_seconds> check_chain_policy(const chain_policy& policy, provider selected);
+    static result<parsed_host> normalize_tls_host(std::string_view& hostname);
+    static result<std::chrono::sys_seconds> check_chain_policy(const chain_policy& policy, provider selected,
+        certificate_collection_limits* remaining = nullptr);
     static const certificate_impl& native(const certificate& cert) { return *cert.impl_; }
     static const crl_impl* native(const certificate_revocation_list& crl) { return crl.impl_.get(); }
     static certificate public_copy(const certificate& cert) { return certificate(cert.impl_); }

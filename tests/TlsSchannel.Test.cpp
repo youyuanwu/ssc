@@ -14,12 +14,14 @@ import boost.ut;
 using namespace ssc;
 using namespace ssc::x509;
 using tls::schannel::binding;
+using tls::schannel::verification_context;
 using tls::role;
 using crypto::private_key;
 using crypto::signature_scheme;
 using cert_owner = std::unique_ptr<const CERT_CONTEXT, decltype(&CertFreeCertificateContext)>;
 
 static_assert(!std::is_copy_constructible_v<binding> && std::is_nothrow_move_constructible_v<binding>);
+static_assert(!std::is_copy_constructible_v<verification_context> && std::is_nothrow_move_constructible_v<verification_context>);
 
 static std::string key_name()
 {
@@ -121,14 +123,29 @@ struct connection {
     tests::schannel_endpoint client, server;
 
     connection(const binding& outbound, const binding& inbound, bool mutual)
+        : client(outbound, true, false), server(inbound, false, mutual) { negotiate(); }
+
+    connection(const verification_context& outbound, const binding& inbound, bool mutual)
+        : client(outbound), server(inbound, false, mutual) { negotiate(); }
+
+    connection(const binding& outbound, const verification_context& inbound)
+        : client(outbound, true, false), server(inbound) { negotiate(); }
+
+    connection(const verification_context& outbound, const verification_context& inbound)
+        : client(outbound), server(inbound) { negotiate(); }
+
+    void negotiate()
     {
         bytes token;
         for (int i = 0; i < 32; ++i) {
             const bool sending = i % 2 == 0;
             auto& side = sending ? client : server;
             if (side.complete || (i && token.empty())) break;
-            token = side.step((sending ? outbound : inbound).native_handle(), sending, mutual, std::move(token));
-            if (client.complete && server.complete) return;
+            token = side.step(std::move(token));
+            if (client.complete && server.complete) {
+                if (!token.empty()) (sending ? server : client).receive_ticket(std::move(token));
+                return;
+            }
         }
         throw std::runtime_error("SSPI handshake stalled");
     }
@@ -204,6 +221,31 @@ int main(int argc, char** argv)
         expect(prepare(large, fitting).has_value());
         auto excessive_size = prepare(large, fitting + 1);
         expect(!excessive_size && excessive_size.error().code == errc::limit_exceeded);
+    };
+
+    "schannel_verification_requires_valid_client_options_and_a_completed_handshake"_test = [&] {
+        auto client = binding::prepare_client().value();
+        expect(!client.begin_verification(tls::ssl_server_authentication_options{}));
+        for (auto host : {"", "...", "bad name", "a..b", "[2001:db8::1", "2001:db8::1%3", "fe80::1%eth0"}) {
+            auto invalid = client.begin_verification(tls::ssl_client_authentication_options{host});
+            expect(!invalid && invalid.error().code == errc::invalid_argument);
+        }
+        tls::ssl_client_authentication_options options{"service.test.."};
+        auto session = client.begin_verification(options).value();
+        auto moved = std::move(session);
+        expect(!session.native_handle() && !session.credential_handle());
+        expect(moved.target_name() == L"service.test");
+        expect(!moved.verify_remote_certificate());
+        tests::schannel_endpoint endpoint(moved);
+        expect(!endpoint.step({}).empty());
+        auto early = moved.verify_remote_certificate();
+        expect(!early && early.error().code == errc::invalid_state);
+        auto& policy = options.certificate_chain_policy.emplace(ctx);
+        policy.application_policy = {"invalid"};
+        expect(!client.begin_verification(options));
+        policy.application_policy.clear();
+        policy.verification_time = std::chrono::sys_days{std::chrono::year{1949}/1/1};
+        expect(!client.begin_verification(options));
     };
 
     if (argc == 1) return 0;
@@ -318,6 +360,109 @@ int main(int argc, char** argv)
         expect(!replacement && replacement.error().code == crypto::key_errc::incompatible_key);
         expect(mutual.transfer_byte()) << "after failed replacement";
 
+        for (bool require_client : {false, true}) {
+            auto raw = require_client ? binding::prepare(context, role::client).value() :
+                binding::prepare_client(trust(ctx, root)).value();
+            auto reconnect = [&] {
+                connection session(raw, inbound, require_client);
+                expect(raw.verify_peer(session.client.handle, "service.test").value());
+                if (require_client) expect(inbound.verify_peer(session.server.handle).value());
+                expect(session.transfer_byte());
+                auto resumed = session.client.resumed();
+                expect(resumed == session.server.resumed());
+                return resumed;
+            };
+            expect(!reconnect()) << "fresh raw credentials";
+            expect(reconnect()) << "raw reconnect control requires Schannel session caching";
+            {
+                auto client = raw.begin_verification(tls::ssl_client_authentication_options{"service.test"}).value();
+                connection session(client, inbound, require_client);
+                expect(!session.client.resumed() && !session.server.resumed());
+                expect(client.verify_remote_certificate().value().accepted);
+                if (require_client) expect(inbound.verify_peer(session.server.handle).value());
+                expect(session.transfer_byte());
+            }
+            {
+                auto server = inbound.begin_verification(tls::ssl_server_authentication_options{require_client}).value();
+                connection session(raw, server);
+                expect(!session.client.resumed() && !session.server.resumed());
+                expect(raw.verify_peer(session.client.handle, "service.test").value());
+                auto peer = server.verify_remote_certificate().value();
+                expect(peer.accepted && peer.certificate.has_value() == require_client);
+                expect(session.transfer_byte());
+            }
+        }
+
+        using enum tls::validation_stage_status;
+        using errors = tls::ssl_policy_errors;
+        tls::ssl_server_authentication_options required{true};
+        tls::ssl_client_authentication_options options{"service.test."};
+        int calls = 0;
+        options.remote_certificate_validation_callback = [&](const certificate& leaf, const chain_result& path) {
+            ++calls;
+            return path.trusted && !leaf.has_private_key() && std::ranges::equal(leaf.raw_data(), expected);
+        };
+        required.remote_certificate_validation_callback = [](const auto&, const auto&) { return false; };
+        auto optional = required;
+        optional.client_certificate_required = false;
+        expect(!inbound.begin_verification(optional));
+        optional.remote_certificate_validation_callback = {};
+        tls::peer_validation_result retained;
+        for (int i = 1; i <= 2; ++i) {
+            auto client = authenticated.begin_verification(options).value();
+            auto server = inbound.begin_verification(required).value();
+            connection session(client, server);
+            retained = client.verify_remote_certificate().value();
+            expect(retained.accepted && retained.stages.name == passed && retained.stages.callback == passed);
+            expect(client.verify_remote_certificate().value().accepted && calls == i);
+            auto denied = server.verify_remote_certificate().value();
+            expect(!denied.accepted && denied.errors == errors::none && denied.stages.callback == failed);
+            expect(denied.stages.name == not_requested && denied.chain->trusted);
+        }
+        expect(retained.chain->trusted && std::ranges::equal(retained.certificate->raw_data(), expected));
+        {
+            auto client = moved.begin_verification(options).value();
+            auto server = inbound.begin_verification(optional).value();
+            connection session(client, server);
+            auto peer = server.verify_remote_certificate().value();
+            expect(peer.accepted && !peer.certificate && !peer.chain && peer.errors == errors::remote_certificate_not_available);
+            expect(client.verify_remote_certificate().value().accepted && session.transfer_byte());
+        }
+        auto verify = [&](tls::ssl_client_authentication_options settings) {
+            auto client = moved.begin_verification(std::move(settings)).value();
+            auto server = inbound.begin_verification(optional).value();
+            connection session(client, server);
+            auto peer = client.verify_remote_certificate();
+            (void)client.verify_remote_certificate();
+            return peer;
+        };
+        options.target_host = "wrong.test";
+        auto wrong = verify(options).value();
+        expect(!wrong.accepted && wrong.errors == errors::remote_certificate_name_mismatch && wrong.chain->trusted);
+        expect(wrong.stages.name == failed && wrong.stages.path == passed && wrong.stages.callback == incomplete);
+        auto& policy = options.certificate_chain_policy.emplace(ctx);
+        policy.trust_mode = chain_trust_mode::custom_root_trust;
+        auto both = verify(options).value();
+        expect(!both.accepted && both.errors == (errors::remote_certificate_name_mismatch | errors::remote_certificate_chain_errors));
+        expect(both.stages.name == failed && both.stages.path == failed && !both.chain->trusted);
+        options.target_host = "service.test";
+        (void)policy.custom_trust_store.add(root).value();
+        policy.application_policy = {enhanced_key_usage::client_auth};
+        auto purpose = verify(options).value();
+        expect(!purpose.accepted && purpose.stages.purpose == failed && purpose.stages.name == passed);
+        policy.application_policy.clear();
+        policy.revocation_mode = revocation_mode::offline;
+        auto missing_crl = verify(options).value();
+        expect(!missing_crl.accepted && missing_crl.stages.revocation == failed && missing_crl.stages.path == passed);
+        expect(calls == 3);
+        policy.revocation_mode = revocation_mode::no_check;
+        options.remote_certificate_validation_callback = [&](const auto&, const auto&) -> result<bool> {
+            ++calls;
+            throw std::runtime_error("test");
+        };
+        auto thrown = verify(options);
+        expect(!thrown && thrown.error().code == errc::provider_failure && calls == 4);
+
         tls::certificate_inputs inputs{certificate_collection(ctx), {}, trust(ctx, root)};
         (void)inputs.identities.add(client_cert).value();
         auto provider = tls::certificate_provider<binding>::create([&] { return inputs; }, role::client).value();
@@ -328,8 +473,8 @@ int main(int argc, char** argv)
         inputs.identities.clear();
         (void)inputs.identities.add(make_cert(private_key::generate_ec(ctx, crypto::ec_curve::nist_p256).value(),
             "CN=Ephemeral", enhanced_key_usage::client_auth)).value();
-        auto failed = provider.refresh();
-        expect(!failed && failed.error().code == errc::not_supported && provider.current().value() == initial);
+        auto failed_refresh = provider.refresh();
+        expect(!failed_refresh && failed_refresh.error().code == errc::not_supported && provider.current().value() == initial);
         inputs.identities.clear();
         (void)inputs.identities.add(client_cert).value();
         inputs.trust = empty;

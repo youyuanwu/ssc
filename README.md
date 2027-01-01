@@ -11,7 +11,7 @@ headers. Available components:
 | `ssc.cms` | `<ssc/cms.hpp>` | Multi-recipient RSA-OAEP SHA-256/AES-256-CBC EnvelopedData and single-signer attached or detached SignedData |
 | `ssc.tls` | `<ssc/tls.hpp>` | Offline certificate contexts, ranked selection and explicit credential refresh with a native adapter |
 | `ssc.tls.openssl` | `<ssc/tls/openssl.hpp>` | OpenSSL credentials, connection-scoped verification and peer diagnostics on Linux and Windows |
-| `ssc.tls.schannel` | `<ssc/tls/schannel.hpp>` | Optional Windows SSPI credentials and post-handshake peer verification |
+| `ssc.tls.schannel` | `<ssc/tls/schannel.hpp>` | Windows SSPI credentials, connection-scoped verification and peer diagnostics |
 
 [Offline chain validation](docs/design/validation.md) supports system trust,
 custom roots and application policies. [Hostname matching](docs/design/identity.md#names)
@@ -257,17 +257,21 @@ or request `modules tls_schannel` and link `ssc::tls_schannel_modules`.
 ```cpp
 import ssc.tls.schannel;
 
-auto server = ssc::tls::schannel::binding::prepare(context, ssc::tls::role::server);
 auto client = ssc::tls::schannel::binding::prepare_client(); // no client certificate
+if (!client) return 1;
+auto connection = client->begin_verification(ssc::tls::ssl_client_authentication_options{"service.test"});
+if (!connection) return 2;
+if (!negotiate_sspi(*connection)) return 3; // Application supplies SSPI token I/O.
+auto peer = connection->verify_remote_certificate();
+if (!peer || !peer->accepted) return 4;
 ```
 
-Check preparation results before borrowing `native_handle()` for SSPI.
+Use the [connection's SSPI inputs](docs/design/native-interop.md#peer-verification),
+not the binding's raw handle. **SSPI negotiation is not peer verification.**
+For a server, use `binding::prepare(context, role::server)` and
+`ssl_server_authentication_options`. Set `client_certificate_required` for mutual TLS.
 Local identities require a named Software KSP key. SSC never installs
 intermediates; selected intermediates must already be available to Windows.
-**SSPI negotiation is not peer verification.** Before exchanging application
-data, check `auto verified = client->verify_peer(connection, "service.test");`
-and reject on `!verified || !*verified`. For mutual TLS, also request and
-[verify the client certificate](docs/design/native-interop.md#schannel-windows).
 The opt-in [Windows handshake checker](tests/dotnet/README.md#windows-tls-handshakes)
 compares both TLS directions with .NET `SslStream` using disposable CurrentUser keys.
 

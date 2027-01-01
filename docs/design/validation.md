@@ -123,10 +123,10 @@ credential, KeyUsage, or peer identity check.
 
 ## TLS peer validation
 
-**Milestone 9 (partial).** The OpenSSL adapter implements connection-scoped
+**Milestone 9 (partial).** OpenSSL and Schannel implement connection-scoped
 verification for a single server name, optional mutual TLS, an application
-callback and structured diagnostics. The Schannel context and the identity
-rules in 9.3 remain planned. The built-in checks follow the
+callback and structured diagnostics. The identity rules in 9.3 remain
+planned. The built-in checks follow the
 [.NET 11 `SslStream` verification path](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/System.Net.Security/src/System/Net/Security/SslStream.Protocol.cs)
 by default. Path building stays in `ssc::x509`. Use the TLS options
 and result through `import ssc.tls;` or
@@ -165,14 +165,22 @@ struct ssl_server_authentication_options {
 | Server, `client_certificate_required = true` | Request and require a client certificate and validate it for client authentication. Absence or a failed check rejects mutual TLS. Never apply the server hostname check to a client. |
 
 Like [.NET `SslStream`](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/Common/src/System/Net/Security/TargetHostNameHelper.cs),
-the OpenSSL client strips trailing dots **before** classifying `target_host`.
-Supply ASCII DNS names (IDNA A-labels) or IP addresses. A DNS SAN takes
+both clients strip trailing dots **before** checking length and classifying
+`target_host`. Supply ASCII DNS names (IDNA A-labels) or IP addresses.
+Bracketed IPv6 and numeric scope zero are accepted. Named and nonzero
+scopes are rejected. The standalone hostname matcher has a separate contract.
+
+On OpenSSL a DNS SAN takes
 precedence over the subject CN, even on mismatch. Only when there is no DNS
 SAN does the client allow CN fallback, including on OpenSSL 4.1 and later.
 Partial-label wildcards are disabled. IP addresses always require matching
 IP SAN bytes, never a numeric DNS SAN or CN. This deliberately differs from
-some Windows name checks. The [standalone matcher](identity.md#names) and
-raw OpenSSL bindings retain their separate contracts.
+some Windows name checks. The raw OpenSSL binding retains its separate contract.
+
+Schannel uses the normalized target with `CERT_CHAIN_POLICY_SSL` on the
+Crypt32 path, like [Windows `SslStream`](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/Common/src/System/Net/Security/CertificateValidation.Windows.cs).
+The name verdict is separate from path trust. On a failed path a diagnostic
+name check can report a simultaneous mismatch, never reverse the failure.
 
 For every presented certificate enforce path trust, validity, signatures,
 constraints, Key Usage and the peer's TLS purpose. Use the
@@ -192,8 +200,9 @@ verification. Reject unsupported settings rather than silently ignoring them.
 
 #### Connection lifecycle
 
-The [OpenSSL binding](../../include/ssc/tls/openssl.hpp) provides
-`begin_verification(options)` overloads for its local role. They return
+The [OpenSSL](../../include/ssc/tls/openssl.hpp) and
+[Schannel](../../include/ssc/tls/schannel.hpp) bindings provide
+`begin_verification(options)` overloads for their local role. They return
 `ssc::result<verification_context>`, where
 `verification_context` is a move-only, adapter-specific object for **one**
 connection. The caller retains the binding or [credential snapshot](tls.md#explicit-refresh)
@@ -202,7 +211,7 @@ the options, the effective trust and issuer inputs, and the cached decision.
 No connection may change the shared credential or another connection's policy.
 
 ```cpp
-// The transport supplies the handshake I/O.
+// OpenSSL example; the transport supplies the handshake I/O.
 ssc::tls::ssl_client_authentication_options options;
 options.target_host = "service.example.com";
 auto connection = binding.begin_verification(options);
@@ -315,11 +324,12 @@ a pass or waive an error to obtain more diagnostics.
   to that same path, then calls the optional application callback inside the
   certificate verification hook. Denial fails the handshake. Reading the
   outcome does not build a second path or rerun the callback.
-- **Schannel (planned):** expose the context's SSPI target, required request flags and
-  `CtxtHandle` storage to the transport. Require mutual authentication when
-  configured. After SSPI negotiation, `verify_remote_certificate()` obtains
-  the peer from that handle and runs the built-in checks, rules and callback
-  before releasing application data. SSPI success alone is insufficient.
+- **Schannel:** the context exposes its [private credential](#921---schannel-session-isolation),
+  target, request flags and `CtxtHandle` storage to the [SSPI transport](native-interop.md#peer-verification).
+  It requests mutual authentication when configured. After SSPI negotiation,
+  `verify_remote_certificate()` checks for resumption before obtaining the
+  peer and running the built-in checks, rules and callback. SSPI success
+  alone is insufficient to release application data.
   Preserve the existing raw `verify_peer()` contract for legacy callers.
 
 Capture the public leaf and actual path used by the [native binding](native-interop.md)
@@ -345,6 +355,57 @@ return `not_supported` at setup. Reject unexpected resumption or missing
 required verification evidence; never reuse another connection's decision.
 Renegotiation and post-handshake authentication require a fresh verification
 cycle or must be rejected. These restrictions do not change the raw bindings.
+
+#### 9.2.1 - Schannel session isolation
+
+The [Schannel adapter](../../src/windows/windows_tls.cpp) acquires a private `CredHandle`
+for each options-based connection, using the binding's selected identity
+or anonymous client configuration. Never pass the raw binding's credential
+to this handshake. Keep the SSPI target unchanged: [Schannel's client cache](https://learn.microsoft.com/en-us/windows/win32/secauthn/initializesecuritycontext--schannel)
+requires the same credential handle as well as the same target. On servers
+also set [`SCH_CRED_DISABLE_RECONNECTS`](https://learn.microsoft.com/en-us/windows/win32/api/schannel/ns-schannel-sch_credentials)
+at acquisition. Destroy the `CtxtHandle` before freeing its credential.
+If acquisition fails, propagate the error; do not retry with the raw handle.
+
+After `SEC_E_OK`, query `SECPKG_ATTR_SESSION_INFO` on **both roles** before
+any certificate decision, including optional client authentication. Reject
+[`SSL_SESSION_RECONNECT`](https://learn.microsoft.com/en-us/windows/win32/api/schannel/ns-schannel-secpkgcontext_sessioninfo)
+and fail closed on query errors. A resumed session can return the expected
+peer certificate even though no fresh certificate exchange occurred. Do not
+infer resumption from a session ID's presence or from receipt of a ticket.
+Forward [final SSPI tokens](native-interop.md#interoperability) as usual.
+
+[.NET 11](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/System.Net.Security/src/System/Net/Security/SslStream.Protocol.cs)
+partitions cached credentials by `AllowTlsResume`. Its [Windows implementation](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/System.Net.Security/src/System/Net/Security/SslStreamPal.Windows.cs)
+uses the server flag above. On clients it sets `dwSessionLifespan` to
+`-1`, applies `SSL_SESSION_DISABLE_RECONNECTS` after the first
+`InitializeSecurityContext` call and regenerates the ClientHello on builds
+below 22000. SSC chooses handle isolation instead: the [session token](https://learn.microsoft.com/en-us/windows/win32/api/schannel/ns-schannel-schannel_session_token)
+is documented only for session IDs, and cannot retract an already generated
+ClientHello. The lifespan setting alone did not prevent reuse in testing.
+
+**Reconnect experiment (Windows build 26300, .NET 11.0.1).** For TLS 1.2
+and 1.3, each with one-way and mutual authentication, use the same target
+and identities. Establish a full connection, then demonstrate resumption
+before changing either endpoint. Repeat eight times per configuration.
+The in-memory SSPI and `SslStream` probes observed:
+
+| Change after warming the cache | Native resumed | `SslStream` resumed |
+| --- | ---: | ---: |
+| None | 32/32 | 32/32 |
+| Private client credential / client `AllowTlsResume=false` | 0/32 | 0/32 |
+| Private server credential with reconnects disabled / server `AllowTlsResume=false` | 0/32 | 0/32 |
+| Both restrictions | 0/32 | 0/32 |
+| Client control token alone, reusing the warm credential | 4/32 (first retry in each group) | Not applicable |
+
+Check the echoed nonempty TLS 1.2 session ID or TLS 1.3 ServerHello
+`pre_shared_key` selection in these fixtures, not handshake size. Both SSPI
+session flags agreed with the wire observations. The probes checked peer
+identities and exchanged encrypted data in both directions. These results
+cover one Windows build, not all supported versions. The [native regression
+test](../../tests/TlsSchannel.Test.cpp) warms a raw client/server pair,
+confirms resumption on both sides, then isolates one endpoint at a time
+and checks for full authentication with and without a client certificate.
 
 #### Chain policy inputs
 
@@ -373,7 +434,7 @@ or network restriction, return `not_supported` rather than approximating it.
 
 #### Application verification options
 
-The callback is available on OpenSSL. The following `additional_target_hosts`,
+The callback is available on both adapters. The following `additional_target_hosts`,
 `remote_certificate_identity`, `identity` stage and `matched_rule_index`
 are planned extensions. The index will identify the first complete rule
 in the captured policy, not an assigned role.

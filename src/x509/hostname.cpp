@@ -114,6 +114,15 @@ result<detail::backend::parsed_host> detail::backend::parse_host(std::string_vie
     return host;
 }
 
+result<detail::backend::parsed_host> detail::backend::normalize_tls_host(std::string_view& hostname)
+{
+    // SslStream removes trailing dots before validating or classifying the target.
+    while (hostname.ends_with('.')) hostname.remove_suffix(1);
+    auto parsed = parse_host(hostname);
+    if (!parsed || parsed->scope) return std::unexpected(error{errc::invalid_argument, "TLS target host"});
+    return parsed;
+}
+
 result<bool> certificate::matches_hostname(std::string_view hostname,
     bool allow_wildcards, bool allow_common_name) const
 {

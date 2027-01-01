@@ -1,7 +1,6 @@
 module ssc.x509.backend;
 import std;
 import ssc.native.windows;
-import ssc.x509.name_match;
 import :windows_names;
 import :windows_certificate;
 
@@ -38,7 +37,7 @@ static chain_status_flags chain_status(DWORD errors)
 }
 
 static result<chain_result> build_chain(const certificate& leaf, const chain_policy& policy,
-    std::chrono::sys_seconds time, wchar_t* server_name)
+    std::chrono::sys_seconds time, wchar_t* server_name, std::optional<bool>& name_match)
 {
     auto extra = chain_store(policy.extra_store);
     if (!extra) return std::unexpected(extra.error());
@@ -91,18 +90,6 @@ static result<chain_result> build_chain(const certificate& leaf, const chain_pol
     if (!CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_BASE, path.get(), &base, &verdict)) {
         return win_error("CertVerifyCertificateChainPolicy", errc::provider_failure);
     }
-    if (server_name && !verdict.dwError && !path->TrustStatus.dwErrorStatus) {
-        // SslStream checks the name on this same path, not with X509Certificate2.MatchesHostname.
-        SSL_EXTRA_CERT_CHAIN_POLICY_PARA ssl{};
-        ssl.cbSize = sizeof(ssl);
-        ssl.dwAuthType = AUTHTYPE_SERVER;
-        ssl.pwszServerName = server_name;
-        base.pvExtraPolicyPara = &ssl;
-        if (!CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_SSL, path.get(), &base, &verdict)) {
-            return win_error("CertVerifyCertificateChainPolicy(SSL)", errc::provider_failure);
-        }
-    }
-
     chain_result result;
     result.native_status = path->TrustStatus.dwErrorStatus;
     result.status = chain_status(result.native_status);
@@ -110,6 +97,33 @@ static result<chain_result> build_chain(const certificate& leaf, const chain_pol
         result.native_status = verdict.dwError;
         result.status = chain_status_flags::other;
     }
+    if (server_name) {
+        // Like SslStream, diagnose the name on the same path even if the chain failed.
+        // Ignore unrelated errors only for this diagnostic, never for the trust decision.
+        if (result.native_status) {
+            base.dwFlags = CERT_CHAIN_POLICY_ALLOW_UNKNOWN_CA_FLAG | CERT_CHAIN_POLICY_IGNORE_ALL_NOT_TIME_VALID_FLAGS |
+                CERT_CHAIN_POLICY_IGNORE_NOT_TIME_NESTED_FLAG | CERT_CHAIN_POLICY_IGNORE_INVALID_BASIC_CONSTRAINTS_FLAG |
+                CERT_CHAIN_POLICY_IGNORE_WRONG_USAGE_FLAG | CERT_CHAIN_POLICY_IGNORE_INVALID_POLICY_FLAG |
+                CERT_CHAIN_POLICY_IGNORE_ALL_REV_UNKNOWN_FLAGS;
+        }
+        SSL_EXTRA_CERT_CHAIN_POLICY_PARA ssl{};
+        ssl.cbSize = sizeof(ssl);
+        ssl.dwAuthType = AUTHTYPE_SERVER;
+        ssl.pwszServerName = server_name;
+        base.pvExtraPolicyPara = &ssl;
+        verdict = {};
+        verdict.cbSize = sizeof(verdict);
+        if (!CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_SSL, path.get(), &base, &verdict)) {
+            return win_error("CertVerifyCertificateChainPolicy(SSL)", errc::provider_failure);
+        }
+        if (!verdict.dwError || verdict.dwError == CERT_E_CN_NO_MATCH) {
+            name_match = !verdict.dwError;
+        } else if (!result.native_status) {
+            result.native_status = verdict.dwError;
+            result.status = chain_status_flags::other;
+        }
+    }
+
     const auto& simple = *path->rgpChain[0];
     for (DWORD i = 0; i < simple.cElement; ++i) {
         const auto& entry = *simple.rgpElement[i];
@@ -132,26 +146,24 @@ static result<chain_result> build_chain(const certificate& leaf, const chain_pol
 
 result<chain_result> windows_chain(const certificate& leaf, const chain_policy& policy, std::chrono::sys_seconds time)
 {
-    return build_chain(leaf, policy, time, nullptr);
+    std::optional<bool> unused;
+    return build_chain(leaf, policy, time, nullptr, unused);
 }
 
-result<bool> windows_verify_server(const certificate& leaf, const chain_policy& policy, std::string_view host)
+result<std::wstring> windows_server_name(std::string_view host)
 {
-    const auto invalid = std::unexpected(error{errc::invalid_argument, "TLS expected host"});
-    if (host.size() > 254 || host.contains('\0')) return invalid;
-    while (host.ends_with('.')) host.remove_suffix(1);
-    if (host.contains(':')) {
-        std::array<std::byte, 16> address;
-        if (!parse_ipv6(std::string(host).c_str(), address)) return invalid;
-    } else if (!valid_dns(host, dns_usage::hostname)) {
-        return invalid;
-    }
-    std::wstring name(host.begin(), host.end());
-    auto now = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
-    auto path = build_chain(leaf, policy, now, name.data());
-    return backend::finish_chain(std::move(path), policy, now).transform([](const chain_result& result) {
-        return result.trusted;
-    });
+    auto parsed = backend::normalize_tls_host(host);
+    if (!parsed) return std::unexpected(parsed.error());
+    return std::wstring(host.begin(), host.end());
+}
+
+result<chain_result> windows_peer_chain(const certificate& leaf, const chain_policy& policy,
+    std::wstring& server_name, std::optional<bool>& name_match)
+{
+    using namespace std::chrono;
+    auto time = policy.verification_time.value_or(floor<seconds>(system_clock::now()));
+    auto path = build_chain(leaf, policy, time, server_name.empty() ? nullptr : server_name.data(), name_match);
+    return backend::finish_chain(std::move(path), policy, time);
 }
 
 }

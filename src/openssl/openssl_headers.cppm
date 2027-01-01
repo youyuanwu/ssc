@@ -37,8 +37,8 @@ using ::X509_VERIFY_PARAM_get0_host, ::X509_STORE_CTX_get0_cert, ::X509_STORE_CT
 using ::CRYPTO_EX_DATA, ::X509_get_extended_key_usage, ::X509_dup, ::X509_delete_ext, ::X509_get_ext_by_NID;
 using ::X509_STORE_CTX_get0_untrusted, ::X509_STORE_CTX_set0_untrusted, ::X509_STORE_CTX_set_error;
 using ::X509_STORE_CTX_set_error_depth, ::X509_STORE_CTX_set_current_cert;
-long (SSL_CTX_set_session_cache_mode)(SSL_CTX* ctx, long mode) { return SSL_CTX_set_session_cache_mode(ctx, mode); }
-long (SSL_CTX_get_session_cache_mode)(SSL_CTX* ctx) { return SSL_CTX_get_session_cache_mode(ctx); }
+inline long (SSL_CTX_set_session_cache_mode)(SSL_CTX* ctx, long mode) { return SSL_CTX_set_session_cache_mode(ctx, mode); }
+inline long (SSL_CTX_get_session_cache_mode)(SSL_CTX* ctx) { return SSL_CTX_get_session_cache_mode(ctx); }
 int (SSL_CTX_get_ex_new_index)(long arg, void* data, CRYPTO_EX_new* create, CRYPTO_EX_dup* copy, CRYPTO_EX_free* free)
 {
     return SSL_CTX_get_ex_new_index(arg, data, create, copy, free);

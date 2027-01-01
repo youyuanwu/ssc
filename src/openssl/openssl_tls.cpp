@@ -431,11 +431,10 @@ result<verification_context> binding::begin(role usage, std::string host, bool r
     const bool client = usage == role::client;
     using x509::detail::backend;
     backend::parsed_host target;
+    std::string_view normalized(host);
     if (client) {
-        // SslStream trims trailing dots before classifying the reference as DNS or IP.
-        while (host.ends_with('.')) host.pop_back();
-        auto parsed = backend::parse_host(host);
-        if (!parsed || parsed->scope) return std::unexpected(error{errc::invalid_argument, "TLS target host"});
+        auto parsed = backend::normalize_tls_host(normalized);
+        if (!parsed) return std::unexpected(parsed.error());
         target = *parsed;
     }
     auto provider = backend::native(context_.target_certificate()).context;
@@ -486,8 +485,8 @@ result<verification_context> binding::begin(role usage, std::string host, bool r
             if (X509_VERIFY_PARAM_set1_ip(param, address, target.size) != 1) {
                 return failure("X509_VERIFY_PARAM_set1_ip");
             }
-        } else {
-            if (X509_VERIFY_PARAM_set1_host(param, host.data(), host.size()) != 1) return failure("X509_VERIFY_PARAM_set1_host");
+        } else if (X509_VERIFY_PARAM_set1_host(param, normalized.data(), normalized.size()) != 1) {
+            return failure("X509_VERIFY_PARAM_set1_host");
         }
         SSL_set_connect_state(ssl);
     } else {

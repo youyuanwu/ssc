@@ -52,7 +52,7 @@ the same types and link to the same implementation.
 | [CMS messages](cms.md) | Multi-recipient encryption and attached or detached signatures | `EnvelopedCms`, `SignedCms` |
 | [TLS credentials and rotation](tls.md) | Credential snapshots, renewal and change notifications | `SslStreamCertificateContext` plus refresh support |
 | [Native TLS handoff](native-interop.md) | Optional OpenSSL and Schannel bindings and lifetimes | Provider-specific integration |
-| [TLS peer validation](validation.md#tls-peer-validation) | OpenSSL connection-scoped verification, stage diagnostics and optional application callback | `SslStream` authentication options, `RemoteCertificateValidationCallback` and `SslPolicyErrors` |
+| [TLS peer validation](validation.md#tls-peer-validation) | OpenSSL and Schannel connection-scoped verification, stage diagnostics and optional application callback | `SslStream` authentication options, `RemoteCertificateValidationCallback` and `SslPolicyErrors` |
 | [OpenSF migration](opensf.md) | Source inventory, compatibility adapter and acceptance tests | Service Fabric native and managed consumers |
 | [Interoperability](interop.md) | Cross-provider, .NET and OpenSF test plan | Bidirectional format and policy tests |
 

@@ -32,7 +32,9 @@ result<bytes> windows_subject(const subject_fields&);
 result<bytes> windows_self_sign(const issuance&);
 result<bytes> windows_sign_crl(const crl_issuance&);
 result<chain_result> windows_chain(const certificate&, const chain_policy&, std::chrono::sys_seconds);
-result<bool> windows_verify_server(const certificate&, const chain_policy&, std::string_view host);
+result<std::wstring> windows_server_name(std::string_view host);
+result<chain_result> windows_peer_chain(const certificate&, const chain_policy&, std::wstring& server_name,
+    std::optional<bool>& name_match);
 result<crl_ptr> windows_crl(provider_context, byte_view, crl_fields);
 
 struct close_store {

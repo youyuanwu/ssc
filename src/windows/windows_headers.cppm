@@ -48,7 +48,10 @@ using ::BOOL, ::BYTE, ::FILETIME, ::LPCSTR, ::LPCWSTR, ::LPSTR, ::NTSTATUS, ::PB
 using ::SECURITY_STATUS, ::ULONGLONG;
 #ifdef SSC_ENABLE_TLS_SCHANNEL
 using ::CredHandle, ::CtxtHandle, ::SCH_CREDENTIALS, ::TimeStamp;
-using ::AcquireCredentialsHandleW, ::FreeCredentialsHandle, ::QueryContextAttributesW;
+using ::AcquireCredentialsHandleW, ::FreeCredentialsHandle, ::QueryContextAttributesW, ::DeleteSecurityContext;
+using ::SecPkgContext_SessionInfo;
+void (SecInvalidateHandle)(CtxtHandle* handle) { SecInvalidateHandle(handle); }
+bool (SecIsValidHandle)(CtxtHandle* handle) { return SecIsValidHandle(handle); }
 #endif
 using ::MultiByteToWideChar, ::WideCharToMultiByte;
 
@@ -117,11 +120,26 @@ inline constexpr auto sch_cred_cache_only_url_retrieval = SCH_CRED_CACHE_ONLY_UR
 inline constexpr auto sch_cred_manual_cred_validation = SCH_CRED_MANUAL_CRED_VALIDATION;
 inline constexpr auto sch_cred_no_default_creds = SCH_CRED_NO_DEFAULT_CREDS;
 inline constexpr auto sch_cred_no_system_mapper = SCH_CRED_NO_SYSTEM_MAPPER;
+inline constexpr auto sch_cred_disable_reconnects = SCH_CRED_DISABLE_RECONNECTS;
+inline constexpr auto isc_req_replay_detect = ISC_REQ_REPLAY_DETECT;
+inline constexpr auto isc_req_sequence_detect = ISC_REQ_SEQUENCE_DETECT;
+inline constexpr auto isc_req_stream = ISC_REQ_STREAM;
+inline constexpr auto isc_req_confidentiality = ISC_REQ_CONFIDENTIALITY;
+inline constexpr auto isc_req_manual_cred_validation = ISC_REQ_MANUAL_CRED_VALIDATION;
+inline constexpr auto asc_req_replay_detect = ASC_REQ_REPLAY_DETECT;
+inline constexpr auto asc_req_sequence_detect = ASC_REQ_SEQUENCE_DETECT;
+inline constexpr auto asc_req_extended_error = ASC_REQ_EXTENDED_ERROR;
+inline constexpr auto asc_req_stream = ASC_REQ_STREAM;
+inline constexpr auto asc_req_confidentiality = ASC_REQ_CONFIDENTIALITY;
+inline constexpr auto asc_req_mutual_auth = ASC_REQ_MUTUAL_AUTH;
 inline constexpr auto sch_send_aux_record = SCH_SEND_AUX_RECORD;
 inline constexpr auto sch_use_strong_crypto = SCH_USE_STRONG_CRYPTO;
 inline constexpr auto secpkg_cred_inbound = SECPKG_CRED_INBOUND;
 inline constexpr auto secpkg_cred_outbound = SECPKG_CRED_OUTBOUND;
 inline constexpr auto secpkg_attr_remote_cert_context = SECPKG_ATTR_REMOTE_CERT_CONTEXT;
+inline constexpr auto secpkg_attr_session_info = SECPKG_ATTR_SESSION_INFO;
+inline constexpr auto ssl_session_reconnect = SSL_SESSION_RECONNECT;
+inline constexpr auto sec_e_invalid_handle = SEC_E_INVALID_HANDLE;
 inline constexpr auto sec_e_no_credentials = SEC_E_NO_CREDENTIALS;
 #endif
 
@@ -133,6 +151,14 @@ inline constexpr auto cert_chain_cache_only_url_retrieval = CERT_CHAIN_CACHE_ONL
 inline constexpr auto usage_match_type_and = USAGE_MATCH_TYPE_AND;
 inline const auto cert_chain_policy_base = CERT_CHAIN_POLICY_BASE;
 inline const auto cert_chain_policy_ssl = CERT_CHAIN_POLICY_SSL;
+inline constexpr auto cert_e_cn_no_match = static_cast<DWORD>(CERT_E_CN_NO_MATCH);
+inline constexpr auto cert_chain_policy_allow_unknown_ca_flag = CERT_CHAIN_POLICY_ALLOW_UNKNOWN_CA_FLAG;
+inline constexpr auto cert_chain_policy_ignore_all_not_time_valid_flags = CERT_CHAIN_POLICY_IGNORE_ALL_NOT_TIME_VALID_FLAGS;
+inline constexpr auto cert_chain_policy_ignore_not_time_nested_flag = CERT_CHAIN_POLICY_IGNORE_NOT_TIME_NESTED_FLAG;
+inline constexpr auto cert_chain_policy_ignore_invalid_basic_constraints_flag = CERT_CHAIN_POLICY_IGNORE_INVALID_BASIC_CONSTRAINTS_FLAG;
+inline constexpr auto cert_chain_policy_ignore_wrong_usage_flag = CERT_CHAIN_POLICY_IGNORE_WRONG_USAGE_FLAG;
+inline constexpr auto cert_chain_policy_ignore_invalid_policy_flag = CERT_CHAIN_POLICY_IGNORE_INVALID_POLICY_FLAG;
+inline constexpr auto cert_chain_policy_ignore_all_rev_unknown_flags = CERT_CHAIN_POLICY_IGNORE_ALL_REV_UNKNOWN_FLAGS;
 inline constexpr auto authtype_server = AUTHTYPE_SERVER;
 inline constexpr auto mb_err_invalid_chars = MB_ERR_INVALID_CHARS;
 inline constexpr auto wc_err_invalid_chars = WC_ERR_INVALID_CHARS;

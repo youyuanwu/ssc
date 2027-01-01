@@ -177,7 +177,8 @@ result<void> detail::backend::check_chain_store(const certificate_collection& st
     return {};
 }
 
-result<std::chrono::sys_seconds> detail::backend::check_chain_policy(const chain_policy& policy, provider selected)
+result<std::chrono::sys_seconds> detail::backend::check_chain_policy(const chain_policy& policy, provider selected,
+    certificate_collection_limits* peer_limits)
 {
     using namespace std::chrono;
     if (policy.trust_mode != chain_trust_mode::system && policy.trust_mode != chain_trust_mode::custom_root_trust) {
@@ -202,6 +203,7 @@ result<std::chrono::sys_seconds> detail::backend::check_chain_policy(const chain
         auto status = check_chain_store(*store, selected, remaining);
         if (!status) return std::unexpected(status.error());
     }
+    if (peer_limits) *peer_limits = remaining;
     return time;
 }
 

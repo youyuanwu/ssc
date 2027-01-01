@@ -94,6 +94,11 @@ int main()
     if (!outbound) return 16;
     CredHandle* credential = outbound->native_handle();
     if (!credential || !SecIsValidHandle(credential)) return 17;
+    auto session = outbound->begin_verification(ssc::tls::ssl_client_authentication_options{"service.test"});
+    if (!session || !session->credential_handle() || !session->native_handle() ||
+        !(session->request_flags() & ISC_REQ_MANUAL_CRED_VALIDATION)) return 20;
+    auto premature = session->verify_remote_certificate();
+    if (premature || premature.error().code != ssc::errc::invalid_state) return 20;
 #endif
     ssc::secure_buffer buffer(32);
     return ssc::random::fill(buffer.bytes()) ? 0 : 3;
