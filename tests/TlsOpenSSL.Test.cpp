@@ -66,7 +66,7 @@ struct authority {
 
 static certificate issue(const provider_context& ctx, role usage, const authority* issuer = nullptr,
     const char* purpose = nullptr, key_usage_flags flags = key_usage_flags::digital_signature,
-    std::chrono::hours lifetime = std::chrono::hours(1))
+    std::chrono::hours lifetime = std::chrono::hours(1), subject_alternative_name san = {{"service.test"}})
 {
     using namespace std::chrono;
     auto server = usage == role::server;
@@ -77,8 +77,6 @@ static certificate issue(const provider_context& ctx, role usage, const authorit
     request.add_extension(key_usage{flags}, true).value();
     if (!purpose) purpose = server ? enhanced_key_usage::server_auth : enhanced_key_usage::client_auth;
     request.add_extension(enhanced_key_usage{{purpose}}, false).value();
-    subject_alternative_name san;
-    san.dns_names.emplace_back("service.test");
     request.add_extension(san, false).value();
     auto now = floor<seconds>(system_clock::now());
     auto identity = request.create_self_signed(now - hours(1), now + lifetime).value();
@@ -309,6 +307,51 @@ int main()
         expect(c.verify_remote_certificate().value().matched_target_indices == expected);
         options.additional_target_hosts.push_back("");
         expect(!client.begin_verification(options));
+    };
+
+    "a_consumer_can_pair_each_matching_server_name_with_its_own_issuer"_test = [&] {
+        authority root("SSC Rollover Root");
+        authority issuer("SSC Rollover Issuer", &root);
+        auto anchor = certificate_loader::load(ctx, encode(root.cert.get())).value();
+        auto intermediate = certificate_loader::load(ctx, encode(issuer.cert.get())).value();
+        certificate_collection roots(ctx), extra(ctx);
+        (void)roots.add(anchor).value();
+        (void)extra.add(intermediate).value();
+        auto trust = tls::certificate_trust::create_for_x509_collection(roots);
+        auto leaf = issue(ctx, role::server, &issuer, nullptr, key_usage_flags::digital_signature,
+            std::chrono::hours(1), {{"service.test", "renewal.test"}});
+        auto server = binding::prepare(tls::certificate_context::create(leaf, extra, true, trust).value(), role::server).value();
+        auto client = binding::prepare(tls::certificate_context::create(issue(ctx, role::client), {}, true, trust).value(),
+            role::client).value();
+
+        struct rule { std::string name; crypto::digest issuer; };
+        auto check = [&](rule primary, rule alternate, std::vector<std::size_t> matches, bool allowed) {
+            ssl_client_authentication_options options{primary.name};
+            options.additional_target_hosts = {alternate.name};
+            options.remote_certificate_validation_callback =
+                [rules = std::array{primary, alternate}](const tls::peer_validation_context& peer) -> result<bool> {
+                    if (peer.errors != ssl_policy_errors::none || !peer.chain || peer.chain->elements.size() < 2) return false;
+                    auto pin = peer.chain->elements[1].cert.fingerprint(crypto::hash_algorithm::sha256);
+                    if (!pin) return std::unexpected(pin.error());
+                    return std::ranges::any_of(peer.matched_target_indices, [&](auto i) { return rules.at(i).issuer == *pin; });
+                };
+            auto c = client.begin_verification(options).value();
+            auto s = server.begin_verification(ssl_server_authentication_options{}).value();
+            expect(connection::negotiate(c.native_handle(), s.native_handle()) == allowed);
+            auto peer = c.verify_remote_certificate().value();
+            expect(peer.matched_target_indices == matches);
+            expect(peer.errors == ssl_policy_errors::none && peer.chain && peer.chain->trusted);
+            expect(peer.accepted == allowed && peer.stages.callback == (allowed ? stage::passed : stage::failed));
+        };
+        // The root is trusted and present in the chain, but is not the immediate issuer.
+        rule old{"service.test", anchor.fingerprint(crypto::hash_algorithm::sha256).value()};
+        rule renewal{"renewal.test", intermediate.fingerprint(crypto::hash_algorithm::sha256).value()};
+        rule unrelated{"other.test", renewal.issuer};
+        check(old, unrelated, {0}, false);
+        check(unrelated, old, {1}, false);
+        check(old, renewal, {0, 1}, true);
+        check(renewal, old, {0, 1}, true);
+        check(unrelated, renewal, {1}, true);
     };
 
     "verification_context_uses_the_cn_only_in_the_absence_of_dns_names"_test = [&] {
@@ -638,7 +681,9 @@ int main()
             tls::certificate_trust::create_for_x509_collection(certificate_collection(ctx))};
         (void)inputs.identities.add(initial).value();
         auto now = initial.not_before().value();
-        auto provider = credentials::create([&] { return inputs; }, role::client, [&] { return now++; }).value();
+        auto provider = credentials::create([&] { return inputs; }, role::client, [&] {
+            return std::exchange(now, now + seconds(1));
+        }).value();
         (void)inputs.identities.add(renewal).value();
         // Ranking and publication see a valid renewal; the next clock read reaches NotAfter.
         now = renewal.not_after().value() - seconds(2);

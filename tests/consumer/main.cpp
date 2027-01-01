@@ -14,6 +14,7 @@ int main() { return mixed_round_trip() ? 0 : 1; }
 #endif
 #ifdef USE_MODULES
 #include <chrono>
+#include <memory>
 #include <system_error>
 import ssc.cms;
 import ssc.tls;
