@@ -281,8 +281,16 @@ Use a fresh name for each installation and do not reuse it concurrently.
 
 `find(filter)` returns all matches in snapshot order, possibly none. Filters
 own their values. Searches check arguments before scanning, even on an empty
-snapshot. An invalid filter returns `invalid_argument`; a failed metadata
-read fails the search rather than returning partial matches.
+snapshot. Invalid filters return `invalid_argument`. Metadata errors normally
+fail the search rather than returning partial matches.
+
+For `by_common_name` only, `certificate_errc::invalid_encoding` while reading
+a candidate's subject means no match for that candidate. This follows the
+[.NET 11 X.500 decoder](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/X500NameEncoder.cs#L75)
+for nonempty name searches, without adopting substring matching. Direct
+`subject_name()` access still reports the error. Other failures propagate:
+in particular `by_dns_san` distinguishes an absent SAN from a malformed one.
+This rule does not apply to certificate loading, hostname checks or trust.
 
 | Filter | Comparison |
 | --- | --- |
@@ -294,8 +302,10 @@ read fails the search rather than returning partial matches.
 | `valid_at` | Inclusive UTC `not_before` through `not_after`; no trust or revocation check |
 
 `find_by_thumbprint(algorithm, bytes_or_hex)` is the .NET-style alternative
-to `find(by_fingerprint{digest})`. Supply an explicit SHA-2 algorithm and
-the exact digest length. Hex accepts either case, without separators.
+to `find(by_fingerprint{digest})`. Supply an explicit SHA-2 algorithm.
+Odd-length or non-hex text is invalid. Well-formed input of the wrong
+digest length returns an empty collection with the original provider.
+Hex accepts either case, without separators.
 For existing SHA-1 identifiers use the separate
 [`find_by_legacy_sha1_thumbprint`](identity.md#identifiers) lookup.
 Search never sorts by expiry. [TLS selection](tls.md#selecting-credentials)

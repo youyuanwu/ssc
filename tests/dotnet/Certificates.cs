@@ -25,7 +25,9 @@ static partial class Checks
                     inputs.Add(other);
                 }
                 expected.Add("Find.Thumbprint", Ids(collection.FindByThumbprint(HashAlgorithmName.SHA256, expected["SHA256"])));
+                expected.Add("Find.ShortThumbprint", Ids(collection.FindByThumbprint(HashAlgorithmName.SHA256, expected["SHA256"][..62])));
                 expected.Add("Find.LegacyThumbprint", Ids(collection.FindByThumbprint(HashAlgorithmName.SHA1, cert.Thumbprint)));
+                expected.Add("Find.ShortLegacyThumbprint", Ids(collection.FindByThumbprint(HashAlgorithmName.SHA1, cert.GetCertHash().AsSpan(0, 19))));
                 expected.Add("Find.Serial", Ids(collection.Find(X509FindType.FindBySerialNumber, cert.SerialNumber, false)));
                 expected.Add("Find.NotBefore", Ids(collection.Find(X509FindType.FindByTimeValid, cert.NotBefore, false)));
                 expected.Add("Find.NotAfter", Ids(collection.Find(X509FindType.FindByTimeValid, cert.NotAfter, false)));
