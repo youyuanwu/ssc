@@ -153,14 +153,15 @@ specify that operation separately from trust before adding an API.
 Trusting a self-signed certificate did **not** trust its renewal, even
 when both used the same key and subject. Adding both certificates to
 custom trust was order-dependent on OpenSSL. Reversing the order changed
-which peer succeeded; it did not make both work.
+which peer succeeded; it did not make both work. **Do not rely on the
+first or last configured anchor winning.**
 
 The following results are for two valid non-CA server certificates with
 the same DNS SAN. Each was tested as the peer, with both certificates
 configured as anchors in **both orders**. All had a Subject Key Identifier
 (SKI). Where present, the AKI contained the certificate's own SKI only.
 
-| Old and new certificates | Windows .NET / SSC Crypt32 | Linux .NET / SSC OpenSSL |
+| Old and new certificates | Windows .NET / SSC Crypt32 | Linux .NET / SSC OpenSSL (3.0.13) |
 | --- | --- | --- |
 | Same subject DN, same key, with or without AKI | Both trusted | Only the first trusted |
 | Same subject DN, different keys, no AKI | Both trusted | Only the first trusted |
@@ -172,6 +173,13 @@ looks up an issuer and [requires an exact certificate match](https://github.com/
 for a self-signed peer. A key identifier cannot distinguish two reissues
 with the same key identifier. Rejection here was `UntrustedRoot`, not a
 hostname failure.
+
+On Windows, direct verification of the same two same-key certificates in
+both orders selected the **second** configured anchor with OpenSSL 3.5.10
+and the **first** with 4.1.1. OpenSSL 3.6.5's [store](https://github.com/openssl/openssl/blob/openssl-3.6.5/crypto/x509/x509_lu.c)
+compares certificates by subject and [sorts](https://github.com/openssl/openssl/blob/openssl-3.6.5/crypto/stack/stack.c)
+using `qsort`, which need not preserve insertion order for equal subjects.
+The first issuer found need not be the first certificate supplied.
 
 **Reference experiment:** on the versions above, 96 custom-trust builds
 per implementation covered RSA-2048 and P-256, three renewal patterns,
@@ -194,6 +202,11 @@ The [chain comparison](../../tests/dotnet/Chains.cs) checks single-anchor
 rejection and both peers in both orders, including distinct subjects and
 rotated keys with and without AKI. The [native TLS fixture](../../tests/TlsPolicy.cppm)
 checks same-key overlap separately from [application pins](identity.md#explicit-peer-keys-across-renewal).
+For ambiguous pairs both tests compare each SSC verdict with
+[direct OpenSSL verification](../../tests/OpenSSLAnchors.cppm) using the
+same certificate bytes and anchor order. They require exactly one trusted
+peer per order on OpenSSL and both on Crypt32. An OpenSSL rejection must
+be a depth-zero self-signed certificate error, reported as `UntrustedRoot`.
 If a provider starts finding both exact matches, compare against .NET
 on that provider and review the expectations; do not emulate an old rejection.
 

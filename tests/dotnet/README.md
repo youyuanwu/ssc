@@ -63,7 +63,10 @@ The chain suite compares [self-signed anchor rollover](../../docs/design/validat
 in both orders using public-only certificates. It distinguishes same-key
 renewal, a new key under the same subject, and a distinct subject, with
 and without authority key identifiers. Windows .NET uses Crypt32 even when
-the SSC probe tests OpenSSL; the expected results distinguish these engines.
+the SSC probe tests OpenSSL. For ambiguous pairs the probe also runs
+[OpenSSL directly](../OpenSSLAnchors.cppm) to identify which anchor is
+trusted rather than assuming a fixed order. Linux .NET must agree with
+that verdict; Windows .NET must trust both configured anchors.
 
 The chain suite sets `SSL_CERT_FILE` and `SSL_CERT_DIR` only for its native
 child, checking empty paths, mixed bundles, plain PEM files, hashed names

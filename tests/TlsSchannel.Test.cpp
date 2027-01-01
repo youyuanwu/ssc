@@ -269,7 +269,8 @@ int main(int argc, char** argv)
                 if (peer.accepted) expect(session.transfer_byte());
                 return peer;
             };
-            tests::check_anchor_rollover(rsa.key, ec.key, [&](const certificate& identity, tls::ssl_client_authentication_options options) {
+            auto trusts_both = [](const certificate&, const chain_policy&) { return true; };
+            tests::check_anchor_rollover(rsa.key, ec.key, trusts_both, [&](const certificate& identity, tls::ssl_client_authentication_options options) {
                 auto server = binding::prepare(tls::certificate_context::create(identity).value(), role::server).value();
                 return verify(server, std::move(options));
             });

@@ -4,6 +4,7 @@
 
 import std;
 import ssc.tls.openssl;
+import ssc.tests.openssl_anchors;
 import ssc.tests.tls_policy;
 import boost.ut;
 
@@ -355,7 +356,7 @@ int main()
         auto client = binding::prepare(tls::certificate_context::create(issue(ctx, role::client), {}, true, empty).value(),
             role::client).value();
         for (int version : {TLS1_2_VERSION, TLS1_3_VERSION}) {
-            tests::check_anchor_rollover(rsa, ec, [&](const certificate& leaf, ssl_client_authentication_options options) {
+            tests::check_anchor_rollover(rsa, ec, tests::openssl_trusts_anchor, [&](const certificate& leaf, ssl_client_authentication_options options) {
                 auto server = binding::prepare(tls::certificate_context::create(leaf, {}, true, empty).value(), role::server).value();
                 auto c = client.begin_verification(std::move(options)).value();
                 auto s = server.begin_verification(ssl_server_authentication_options{}).value();

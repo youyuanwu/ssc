@@ -149,6 +149,7 @@ void check_reconnects(const certificate& first, const certificate& renewal, cons
 }
 
 export void check_anchor_rollover(const crypto::private_key& rsa, const crypto::private_key& ec,
+    bool (*trusts_anchor)(const certificate&, const chain_policy&),
     const std::function<peer_validation_result(const certificate&, ssl_client_authentication_options)>& verify)
 {
     using namespace std::chrono;
@@ -179,15 +180,19 @@ export void check_anchor_rollover(const crypto::private_key& rsa, const crypto::
 
     auto check = [&](const certificate& first, const certificate& second) {
         auto request = options({first, second});
+        int accepted = 0;
         for (auto leaf : {&first, &second}) {
+            const bool trusted = trusts_anchor(*leaf, *request.certificate_chain_policy);
             auto peer = verify(*leaf, request);
-            const bool trusted = leaf == &first || original.selected_provider() == provider::cng;
+            accepted += peer.accepted;
             expect(peer.accepted == trusted && peer.chain && peer.chain->trusted == trusted &&
                 peer.errors == (trusted ? errors::none : errors::remote_certificate_chain_errors) &&
                 peer.chain->status == (trusted ? chain_status_flags::none : chain_status_flags::untrusted_root) &&
                 peer.stages.name == stage::passed && peer.certificate &&
-                std::ranges::equal(peer.certificate->raw_data(), leaf->raw_data())) << "same-subject anchor order";
+                std::ranges::equal(peer.certificate->raw_data(), leaf->raw_data()))
+                << "same-subject anchor" << (leaf == &first ? 1 : 2) << "expected trust" << trusted;
         }
+        expect(accepted == (original.selected_provider() == provider::cng ? 2 : 1)) << "same-subject trusted peers";
     };
     check(original, renewed);
     check(renewed, original);

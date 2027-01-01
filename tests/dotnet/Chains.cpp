@@ -1,6 +1,9 @@
 module ssc.tests.dotnet;
 import std;
 import ssc.cms;
+#ifdef TEST_OPENSSL
+import ssc.tests.openssl_anchors;
+#endif
 
 using namespace ssc;
 using namespace ssc::x509;
@@ -53,7 +56,7 @@ void check_chains(const provider_context& ctx, bool revocation)
         chain_policy policy(ctx);
         policy.verification_time = sys_seconds{seconds{timestamp}};
         auto mode = read_text("trust-mode");
-        if (mode == "CustomRootTrust") policy.trust_mode = chain_trust_mode::custom_root_trust;
+        if (mode == "CustomRootTrust" || mode == "AnchorRollover") policy.trust_mode = chain_trust_mode::custom_root_trust;
         else if (mode != "System") throw std::runtime_error("Invalid chain trust mode");
         for (;;) {
             auto oid = read_text("application-policy");
@@ -65,6 +68,11 @@ void check_chains(const provider_context& ctx, bool revocation)
         if (revocation) read_revocation(ctx, policy);
         auto target = certificate_loader::load(ctx, read_bytes("leaf")).value();
         auto path = check_error_queue(ctx, [&] { return chain::build(target, policy); }).value();
+#ifdef TEST_OPENSSL
+        if (mode == "AnchorRollover") {
+            std::cout << "openssl-trusted=" << tests::openssl_trusts_anchor(target, policy) << std::endl;
+        }
+#endif
         std::cout << "trusted=" << path.trusted << "\nstatus=" << std::to_underlying(path.status)
             << "\ncount=" << path.elements.size() << std::endl;
         for (const auto& element : path.elements) {
