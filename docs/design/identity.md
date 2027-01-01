@@ -17,15 +17,16 @@ match answers only the question asked. It never bypasses [chain validation](vali
 
 Follow [.NET FindByThumbprint](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.x509certificates.x509certificate2collection.findbythumbprint?view=net-11.0):
 `certificate_collection::find_by_thumbprint` accepts digest bytes or hex
-with an explicit algorithm. It and `find(by_fingerprint{digest})` validate
-digest length before scanning. Accept either hex case, emit
-uppercase hex without separators and never guess the algorithm by length.
+with an explicit algorithm. It and `find(by_fingerprint{digest})` return
+no matches for a different digest length, not a prefix match or an error.
+Reject malformed hex, including an odd digit count. Accept either hex case,
+emit uppercase hex without separators and never guess the algorithm by length.
 
 For existing OpenSF identifiers, `certificate::legacy_sha1_thumbprint()`
 returns the 20-byte SHA-1 digest of the original certificate DER. Format it
 with `crypto::to_hex` for the equivalent of .NET `X509Certificate2.Thumbprint`.
-`certificate_collection::find_by_legacy_sha1_thumbprint` accepts 20 bytes
-or 40 hex digits without separators. Leave SF text normalization to the
+`certificate_collection::find_by_legacy_sha1_thumbprint` follows the same
+rules and matches only 20 bytes or 40 hex digits. Leave SF text normalization to the
 future adapter. SHA-1 is not available for generic hashes, signatures or
 SPKI pins. Use SHA-256 for new identifiers.
 

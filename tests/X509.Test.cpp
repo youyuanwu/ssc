@@ -1889,15 +1889,37 @@ int main()
         }
     };
 
+    "common_name_search_continues_past_an_undecodable_subject"_test = [] {
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = provider_context::create(choice).value();
+            auto leaf = certificate_loader::load_file(ctx, "dotnet.pem").value();
+            auto malformed = changed(leaf.export_der(), "leaf.example.test"sv, 4, 0);
+            auto candidate = certificate_loader::load(ctx, malformed).value();
+            if (choice == provider::cng) {
+                auto subject = candidate.subject_name();
+                expect(!subject && subject.error().code == certificate_errc::invalid_encoding) << fatal;
+            }
+            certificate_collection all(ctx);
+            all.add_range(std::array{candidate, leaf}).value();
+            auto found = all.find(by_common_name{"leaf.example.test"}).value();
+            expect(found.size() == 1) << fatal;
+            expect(std::ranges::equal(found.at(0).raw_data(), leaf.raw_data()));
+            expect(all.find(by_common_name{"leaf"}).value().empty());
+        }
+    };
+
     "algorithm_aware_thumbprints_and_invalid_filters"_test = [] {
         using enum crypto::hash_algorithm;
         auto empty = certificate_store::open_memory().value().certificates().value();
-        auto invalid = empty.find(by_fingerprint{{sha256, bytes(31)}});
+        auto invalid = empty.find(by_fingerprint{{static_cast<crypto::hash_algorithm>(99), bytes(32)}});
         expect(!invalid && invalid.error().code == errc::invalid_argument);
+        expect(empty.find(by_fingerprint{{sha256, bytes(31)}}).value().empty());
         expect(!empty.find_by_thumbprint(sha256, std::string(64, 'z')));
         expect(!empty.find_by_thumbprint(sha256, std::string(65, 'a')));
-        expect(!empty.find_by_thumbprint(sha384, bytes(32)));
-        expect(!empty.find_by_legacy_sha1_thumbprint(bytes(19)));
+        expect(!empty.find_by_thumbprint(sha256, "0z"));
+        expect(empty.find_by_thumbprint(sha384, bytes(32)).value().empty());
+        expect(empty.find_by_legacy_sha1_thumbprint(bytes(19)).value().empty());
         expect(!empty.find_by_legacy_sha1_thumbprint(std::string(41, 'a')));
         expect(!empty.find_by_legacy_sha1_thumbprint(std::string(40, 'z')));
         expect(!empty.find(by_serial_number{}) && !empty.find(by_common_name{}));
@@ -1913,7 +1935,10 @@ int main()
             expect(crypto::to_hex(legacy) == "093C7A02682254506A483E1D9ED309D6A227BD55");
             expect(all.find_by_legacy_sha1_thumbprint(legacy).value().size() == 1);
             expect(all.find_by_legacy_sha1_thumbprint("093c7a02682254506a483e1d9ed309d6a227bd55").value().size() == 1);
-            expect(!all.find_by_thumbprint(sha256, legacy));
+            expect(all.find_by_thumbprint(sha256, legacy).value().empty());
+            expect(all.find_by_legacy_sha1_thumbprint("09").value().empty());
+            auto oversized = all.find_by_thumbprint(sha512, std::string(130, 'a')).value();
+            expect(oversized.empty() && oversized.selected_provider() == choice);
             legacy.front() ^= std::byte{1};
             expect(all.find_by_legacy_sha1_thumbprint(legacy).value().empty());
             for (auto algorithm : {sha256, sha384, sha512}) {

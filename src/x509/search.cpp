@@ -17,22 +17,22 @@ result<certificate_collection> certificate_collection::select(Predicate matches)
     return selected;
 }
 
-static bool valid_size(crypto::hash_algorithm algorithm, std::size_t size)
+static std::size_t thumbprint_size(crypto::hash_algorithm algorithm)
 {
     switch (algorithm) {
-    case crypto::hash_algorithm::sha256: return size == 32;
-    case crypto::hash_algorithm::sha384: return size == 48;
-    case crypto::hash_algorithm::sha512: return size == 64;
-    default: return false;
+    case crypto::hash_algorithm::sha256: return 32;
+    case crypto::hash_algorithm::sha384: return 48;
+    case crypto::hash_algorithm::sha512: return 64;
+    default: return 0;
     }
 }
 
 result<certificate_collection> certificate_collection::find_by_thumbprint(
     crypto::hash_algorithm algorithm, byte_view thumbprint) const
 {
-    if (!valid_size(algorithm, thumbprint.size())) {
-        return std::unexpected(error{errc::invalid_argument, "find_by_thumbprint"});
-    }
+    auto size = thumbprint_size(algorithm);
+    if (!size) return std::unexpected(error{errc::invalid_argument, "find_by_thumbprint"});
+    if (thumbprint.size() != size) return certificate_collection(context_);
     return select([&](const certificate& cert) {
         return cert.fingerprint(algorithm).transform([&](const crypto::digest& actual) {
             return std::ranges::equal(actual.value, thumbprint);
@@ -40,11 +40,11 @@ result<certificate_collection> certificate_collection::find_by_thumbprint(
     });
 }
 
-static result<void> decode_thumbprint(std::string_view hex, std::span<std::byte> buffer)
+static result<bool> decode_thumbprint(std::string_view hex, std::span<std::byte> buffer)
 {
-    if (hex.size() != buffer.size() * 2) {
-        return std::unexpected(error{errc::invalid_argument, "thumbprint hex"});
-    }
+    if (hex.size() % 2) return std::unexpected(error{errc::invalid_argument, "thumbprint hex"});
+    // FindByThumbprint rejects malformed hex even when the length cannot match.
+    const bool exact_size = hex.size() / 2 == buffer.size();
     for (std::size_t i = 0; i < hex.size(); i += 2) {
         auto first = hex.data() + i;
         unsigned char value;
@@ -52,29 +52,27 @@ static result<void> decode_thumbprint(std::string_view hex, std::span<std::byte>
         if (status != std::errc{} || end != first + 2) {
             return std::unexpected(error{errc::invalid_argument, "thumbprint hex"});
         }
-        buffer[i / 2] = static_cast<std::byte>(value);
+        if (exact_size) buffer[i / 2] = static_cast<std::byte>(value);
     }
-    return {};
+    return exact_size;
 }
 
 result<certificate_collection> certificate_collection::find_by_thumbprint(
     crypto::hash_algorithm algorithm, std::string_view hex) const
 {
-    if (!valid_size(algorithm, hex.size() / 2)) {
-        return std::unexpected(error{errc::invalid_argument, "find_by_thumbprint"});
-    }
+    auto size = thumbprint_size(algorithm);
+    if (!size) return std::unexpected(error{errc::invalid_argument, "find_by_thumbprint"});
     std::array<std::byte, 64> buffer;
-    auto thumbprint = std::span(buffer).first(hex.size() / 2);
+    auto thumbprint = std::span(buffer).first(size);
     auto decoded = decode_thumbprint(hex, thumbprint);
     if (!decoded) return std::unexpected(decoded.error());
+    if (!*decoded) return certificate_collection(context_);
     return find_by_thumbprint(algorithm, thumbprint);
 }
 
 result<certificate_collection> certificate_collection::find_by_legacy_sha1_thumbprint(byte_view thumbprint) const
 {
-    if (thumbprint.size() != 20) {
-        return std::unexpected(error{errc::invalid_argument, "find_by_legacy_sha1_thumbprint"});
-    }
+    if (thumbprint.size() != 20) return certificate_collection(context_);
     return select([&](const certificate& cert) {
         return cert.legacy_sha1_thumbprint().transform([&](const bytes& actual) {
             return std::ranges::equal(actual, thumbprint);
@@ -87,6 +85,7 @@ result<certificate_collection> certificate_collection::find_by_legacy_sha1_thumb
     std::array<std::byte, 20> thumbprint;
     auto decoded = decode_thumbprint(hex, thumbprint);
     if (!decoded) return std::unexpected(decoded.error());
+    if (!*decoded) return certificate_collection(context_);
     return find_by_legacy_sha1_thumbprint(thumbprint);
 }
 
@@ -122,7 +121,11 @@ result<certificate_collection> certificate_collection::find(const by_common_name
     }
     return select([&](const certificate& cert) -> result<bool> {
         auto subject = cert.subject_name();
-        if (!subject) return std::unexpected(subject.error());
+        if (!subject) {
+            // Like .NET subject searches, an undecodable X.500 name cannot match.
+            if (subject.error().code == certificate_errc::invalid_encoding) return false;
+            return std::unexpected(subject.error());
+        }
         for (const auto& rdn : subject->rdns()) {
             for (const auto& attr : rdn) {
                 if (attr.oid == "2.5.4.3" && attr.text && detail::equal_name(*attr.text, filter.name)) return true;
