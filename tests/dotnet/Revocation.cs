@@ -35,6 +35,9 @@ static partial class Checks
         request.CertificateExtensions.Add(CertificateRevocationListBuilder.BuildCrlDistributionPointExtension(
             ["http://ssc.example.invalid/issuer.crl"]));
         using var advertised = request.Create(signer, from, until, [4]);
+        var directRequest = Request("Direct", leafKey, X509KeyUsageFlags.DigitalSignature);
+        directRequest.CertificateExtensions.Add(CertificateRevocationListBuilder.BuildCrlDistributionPointExtension([RootCrlUrl]));
+        using var direct = directRequest.Create(root, from, until, [6]);
         var ocspRequest = Request("Responder", leafKey, X509KeyUsageFlags.DigitalSignature);
         ocspRequest.CertificateExtensions.Add(new X509AuthorityInformationAccessExtension(
             ["http://ssc.example.invalid/ocsp"], null));
@@ -90,6 +93,7 @@ static partial class Checks
         var parent = List(root);
         var revoked = List(signer, leaf);
         var revokedRoot = List(root, root);
+        var revokedDirect = List(root, direct);
         var bad = (byte[])revoked.Clone();
         bad[^1] ^= 1;
         var keyId = X509AuthorityKeyIdentifierExtension.CreateFromCertificate(issuer, true, false);
@@ -98,7 +102,7 @@ static partial class Checks
         const Status ok = Status.NoError;
         const Flag endOnly = Flag.EndCertificateOnly;
         const Flag all = Flag.EntireChain;
-        Probe.Run(executable, "revocation", [], probe =>
+        void Run(Probe probe)
         {
             var unknown = probe.Provider == "openssl" ? offline : Status.RevocationStatusUnknown;
             void Check(string label, byte[][] lists, string[] diagnostics, Status[] flags,
@@ -111,7 +115,7 @@ static partial class Checks
                 policy.TrustMode = X509ChainTrustMode.CustomRootTrust;
                 if (!untrusted) policy.CustomTrustStore.Add(root);
                 else if (!rootOnly) policy.ExtraStore.Add(root);
-                if (!rootOnly) policy.ExtraStore.Add(intermediate ?? issuer);
+                if (!rootOnly && target != direct) policy.ExtraStore.Add(intermediate ?? issuer);
                 policy.DisableCertificateDownloads = true;
                 policy.VerificationTime = time.UtcDateTime;
                 policy.RevocationFlag = flag;
@@ -163,7 +167,7 @@ static partial class Checks
                             $"expected {flags[i]}/{diagnostics[i]}");
                 }
                 if (OperatingSystem.IsLinux() && rootOnly && lists.Length == 1 && flag == all)
-                    CompareCachedRoot(label, root, lists[0], time, expected);
+                    CompareCachedCrl(label, root, root, lists[0], time, expected);
             }
 
             const string skip = "not_checked", missing = "missing_evidence", valid = "good:0";
@@ -173,6 +177,13 @@ static partial class Checks
             Check("advertised CRL", [], [missing, skip, skip], [offline, ok, ok], endOnly, target: advertised);
             Check("advertised OCSP", [], [missing, skip, skip], [offline, ok, ok], endOnly, target: ocsp);
             Check("supplied despite URL", [good], [valid, skip, skip], [ok, ok, ok], endOnly, target: advertised);
+            if (OperatingSystem.IsLinux())
+            {
+                Check("cached only", [], [missing, skip], [offline, ok], endOnly, target: direct);
+                Check("supplied despite cached revocation", [parent], [valid, skip], [ok, ok], endOnly, target: direct);
+                Check("cached list supplied explicitly", [revokedDirect], ["revoked:0", skip], [Status.Revoked, ok],
+                    endOnly, target: direct);
+            }
             Check("missing entire chain", [], [missing, missing, missing], [unknown, unknown, ok], all);
             Check("trusted root", [], [missing], [ok], all, rootOnly: true);
             Check("untrusted self-signed", [], [skip], [Status.UntrustedRoot], rootOnly: true, untrusted: true);
@@ -240,6 +251,17 @@ static partial class Checks
             End("wrong AKI", "wrong_issuer", unknown,
                 Custom(X509AuthorityKeyIdentifierExtension.CreateFromCertificate(root, true, false), issuerKey));
             probe.Send("verification-time", "");
-        });
+        }
+
+        if (OperatingSystem.IsLinux())
+        {
+            // Only the isolated .NET reference and the native child see this cached revocation.
+            CompareCachedCrl("cached leaf", root, direct, revokedDirect, at, Status.Revoked,
+                home => Probe.Run(executable, "revocation", [], Run, home: home));
+        }
+        else
+        {
+            Probe.Run(executable, "revocation", [], Run);
+        }
     }
 }

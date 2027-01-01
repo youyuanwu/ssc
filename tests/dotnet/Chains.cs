@@ -188,10 +188,54 @@ static partial class Checks
             policy.ExtraStore.Add(root);
             Compare("untrusted", leaf, X509ChainStatusFlags.UntrustedRoot);
             policy.ExtraStore.Clear();
+            CheckAnchorRollover();
             policy.TrustMode = X509ChainTrustMode.System;
             policy.ExtraStore.Add(unrelated);
             Compare("system rejects extra root", unrelated, X509ChainStatusFlags.UntrustedRoot);
             probe.Send("verification-time", "");
+
+            void CheckAnchorRollover()
+            {
+                const X509ChainStatusFlags ok = X509ChainStatusFlags.NoError, rejected = X509ChainStatusFlags.UntrustedRoot;
+                X509Certificate2 Anchor(string name, RSA key, bool withAki, int days)
+                {
+                    var request = Request(name, key, null);
+                    if (withAki)
+                    {
+                        var ski = request.CertificateExtensions.OfType<X509SubjectKeyIdentifierExtension>().Single();
+                        request.CertificateExtensions.Add(X509AuthorityKeyIdentifierExtension.CreateFromSubjectKeyIdentifier(ski));
+                    }
+                    using var identity = request.CreateSelfSigned(from, until.AddDays(days));
+                    return X509CertificateLoader.LoadCertificate(identity.RawData);
+                }
+
+                foreach (bool withAki in new[] { false, true })
+                {
+                    using var original = Anchor("Peer", leafKey, withAki, 0);
+                    using var renewed = Anchor("Peer", leafKey, withAki, 1);
+                    using var rotated = Anchor("Peer", previousKey, withAki, 1);
+                    using var distinct = Anchor("Other peer", previousKey, withAki, 1);
+                    CheckPair("same key", renewed, ambiguous: true);
+                    CheckPair("new key", rotated, ambiguous: !withAki);
+                    CheckPair("different subject", distinct, ambiguous: false);
+
+                    void CheckPair(string change, X509Certificate2 next, bool ambiguous)
+                    {
+                        foreach (bool reverse in new[] { false, true })
+                        {
+                            var (first, second) = reverse ? (next, original) : (original, next);
+                            string label = $"self-signed {change}, AKI={withAki}, reverse={reverse}";
+                            policy.CustomTrustStore.Add(first);
+                            Compare($"{label}, absent", second, rejected);
+                            policy.CustomTrustStore.Add(second);
+                            Compare($"{label}, first", first, ok);
+                            // OpenSSL checks the selected issuer for an exact match, not every same-name anchor.
+                            Compare($"{label}, second", second, ok, ambiguous ? (rejected, 0, null) : null);
+                            policy.CustomTrustStore.Clear();
+                        }
+                    }
+                }
+            }
 
             void CheckApplications()
             {

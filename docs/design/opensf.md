@@ -3,7 +3,10 @@
 [Design index](README.md) | Integration plan
 
 Use [OpenSF at revision `5bd948f3`](https://github.com/youyuanwu/opensf/tree/5bd948f36a037be454ddd98d52176d740ae7d8c8)
-as the behavioral reference, not a build dependency. The adapter belongs in
+as the compatibility reference, not a build dependency. Use
+[.NET 11](api-parity.md) as the starting point for new SSC APIs and
+validation policy. A difference from OpenSF is not by itself a missing
+library feature. The adapter belongs in
 OpenSF. Existing native and managed APIs continue to call OpenSF, which
 translates its contracts to SSC. Preserve the original MIT copyright and
 license notices for ported code.
@@ -29,10 +32,10 @@ encrypted PKCS#8, PEM identities and certificates-only PKCS#7.
 | 3 | [Self-signed certificates](issuance.md) (implemented) | Generate client/server identities or explicit CA roots with a retained signer. CSR and issuer-signed workflows are lower priority. |
 | 4 | [CMS](cms.md) | Multi-recipient RSA-OAEP SHA-256/AES-256-CBC and single-signer attached or detached SHA-256 signatures. Legacy envelopes are excluded. Trust evaluation belongs to milestone 6. |
 | 5 | [PFX and persistence](encoding.md#pfx-limits-and-selection) | Modern PFX exchange, [private file exports](encoding.md#identity-files), [named Windows keys](keys.md#named-windows-keys), installation with [existing](stores.md#install-an-existing-windows-identity) or [imported](stores.md#persist-an-imported-windows-identity) keys and [explicit deletion](keys.md#delete-a-named-windows-key) are implemented. Machine-scope validation remains. |
-| 6 | [Peer validation](validation.md) (partial) | Offline system and custom root trust, supplied intermediates, verification time, application policies (including client/server EKU), path diagnostics, separate [DNS/IP matching](identity.md#names) and [offline revocation with supplied CRLs](revocation.md) are implemented. SSC-managed CRL downloads and caching are deferred. |
+| 6 | [Peer validation](validation.md) (partial) | Offline system and custom root trust, supplied intermediates, verification time, application policies (including client/server EKU), path diagnostics, separate [DNS/IP matching](identity.md#names) and [offline revocation with supplied CRLs](revocation.md) are implemented. SSC-managed CRL downloads and caching, [OCSP validation and stapling](revocation.md#ocsp-scope) are deferred. |
 | 7 | [Native TLS handoff](native-interop.md) | [Offline certificate contexts](tls.md) retain the local identity and selected issuers without serializing private keys. OpenSSL and Schannel bindings support both roles, with [cross-provider TLS 1.2 and 1.3 comparisons](../../tests/dotnet/README.md#windows-tls-handshakes) against .NET. |
 | 8 | [Rotation and monitoring](tls.md) (implemented) | [Selection](tls.md#selecting-credentials), atomic replacement and [caller-driven monitoring](tls.md#caller-driven-monitoring) retain live snapshots. OpenSF owns timers, event coalescing, [expiry warnings and health reporting](health.md). |
-| 9 | [TLS peer verification](validation.md#tls-peer-validation) (partial) | 9.1-9.3 Both adapters support per-connection verification, a .NET-style final policy callback and all matching server targets. 9.4 Check [OpenSF compatibility](#peer-verification-compatibility). |
+| 9 | [TLS peer verification](validation.md#tls-peer-validation) | 9.1-9.3 Both adapters support per-connection verification, a .NET-style final policy callback and all matching server targets. 9.4 [Standalone coverage and remaining migration restrictions](#peer-verification-compatibility). |
 
 After these milestones, apply the [adoption gates](#adoption-gates).
 Fabric paths, selector syntax, primary/secondary policy, ACLs, account
@@ -231,6 +234,14 @@ implementation before negotiation for unsupported configurations.
 
 ### Peer verification compatibility
 
+**9.4.5 - Policy and migration audit.** For new deployments prefer normal
+chain validation, an explicit server identity, role-appropriate credentials
+and no callback. Configure private trust anchors out of band. Where pins
+are needed, prefer SHA-256 and make them additional restrictions on a valid
+peer. These are recommendations, not implicit conversions of existing
+OpenSF configuration. A stricter policy that rejects previously admitted
+peers also requires an explicit migration decision.
+
 The future adapter translates a snapshot of `SecuritySettings` into
 [per-connection options](validation.md#connection-lifecycle). On inbound
 connections read the outer `ClientAuthHeader` first, as in
@@ -239,37 +250,86 @@ before processing its TLS payload. OpenSF supplies a callback only when
 it needs a custom certificate decision. Neither
 settings reload nor credential rotation changes an in-flight decision.
 
-| OpenSF scenario | Proposed integration |
+**SSC** means tested standalone behavior, not end-to-end OpenSF support.
+**Adapter** means OpenSF owns the decision and must test it before switching.
+**Legacy** means do not migrate that configuration unchanged.
+
+| Scenario | Status | Evidence and boundary |
+| --- | --- | --- |
+| Server authentication and mTLS | SSC | [TLS 1.2 and 1.3 handshakes](../../tests/dotnet/README.md#portable-tls-handshakes) check the path, purpose, target and required client identity. A trusted client is not necessarily an authorized cluster member. |
+| Renewal and trust replacement | SSC | [Reconnects](validation.md#944---fresh-authentication-across-connections) preserve pending and live connections and recheck both directions after trust changes. The caller schedules refresh and decides when to close old sessions. |
+| Session resumption | Legacy if required | SSC requires fresh authentication, equivalent to selecting `AllowTlsResume = false`, not the full .NET options surface. A cached verdict cannot authorize a new policy. |
+| Primary and secondary selectors | Adapter | [Acquire the primary first](#store-discovery-and-selection). Combining both inputs up front would change the default when a usable primary has an earlier expiry. |
+| Multiple server names and issuer pins | Adapter, tested subset | Map every `matched_target_indices` entry to [its own rule](identity.md#pins-and-opensf). The [consumer tests](../../tests/TlsPolicy.cppm) exercise both orders and reject an issuer pinned only to an unrelated name. |
+| Self-signed identity | SSC for explicit trust; overlap restricted | Prefer a stable private CA for renewal. [Same-subject self-signed anchors](validation.md#self-signed-anchor-rollover) can depend on order on OpenSSL. Test both generations before switching; SSC does not retry in another order. The Windows subject-plus-own-issuer exception remains unproven. |
+| Thumbprint admission | Adapter, tested subset | The fixture requires the exact leaf and permits at most an isolated untrusted root, never a wrong name. It does not implement every `CertChainShouldBeVerified() == false` case. A thumbprint is not a `target_host`. |
+| Implicit peer trust | Adapter, legacy parity unproven | `TryAuthenticateRemoteAsPeer` compares the remote key with the first local credential in peer mode when enabled. For new configurations prefer normal mTLS and [explicit peer keys](identity.md#explicit-peer-keys-across-renewal) only if needed. |
+| Issuer-store renewal | Adapter, tested subset | [Issuer key snapshots](identity.md#issuer-keys-across-renewal) restrict a validated path independently of credential rotation. [Store discovery and publication](#issuer-store-refresh) remain in OpenSF. |
+| Client CN, roles and claims | Adapter | Keep client CN and issuer comparison, the separate admin allowlist and role assignment in OpenSF. A valid claims header selects one-way TLS before negotiation; authorization stays pending until claims validation succeeds. |
+| Interchangeable client/server EKU | Legacy | Linux can ignore `X509_V_ERR_INVALID_PURPOSE`; Windows can try client and server policy paths. SSC requires the local role during preparation. A peer callback cannot repair an incompatible local credential. |
+| Supplied CRLs | SSC; outage decision in adapter | The [fixture](../../tests/TlsPolicy.cppm) requires an external outage signal and missing leaf evidence only. Missing evidence alone, stale CRLs, signed revocation, wrong name or expired issuer still reject. |
+| Online retrieval and `CrlOfflineErrCache` | Legacy | The [Windows default](#trust-and-authorization) permits retrieval. OpenSF separately defaults to ignoring offline errors outbound, not inbound. Supplied CRLs do not reproduce retrieval, timeouts or cache behavior. |
+| OCSP-dependent validation | Legacy | [Crypt32 can use OCSP](https://learn.microsoft.com/en-us/windows/win32/seccrypto/certificate-revocation-list-semantics) as part of online chain policy. Keep such configurations on the existing path. An advertised responder or a successful TLS negotiation does not prove a response was checked. |
+
+#### Issuer-store refresh
+
+`IssuerStoreKeyValueMap::GetPublicKeys` collects keys from configured
+`LocalMachine` stores, optionally filtered by subject. The transport
+timer calls `RefreshIssuersIfNeeded` separately from local credential
+refresh. It compares key sets and replaces issuer restrictions on remote
+names and, when applicable, admin names. A certificate reissue does not
+necessarily change that set. A change to that set does not require a new
+local certificate.
+
+For new policies, read [store snapshots](stores.md#opening-and-changing-a-store)
+before negotiation, resolve the configured selectors, and capture the
+resulting [issuer keys](identity.md#issuer-keys-across-renewal) by value.
+Publish the name and admin rules together only after all required sources
+were read successfully. Do not read a live store inside a TLS callback.
+
+| Input | Recommended application behavior |
 | --- | --- |
-| Standard server authentication or mutual TLS | Use built-in verification with the configured target identity, client certificate requirement and trust source. No callback needed. |
-| Multiple remote server names and rollover | Choose `target_host` and `additional_target_hosts` from trusted configuration. For each entry in `matched_target_indices`, evaluate only [that name's issuer restrictions](identity.md#pins-and-opensf). Compare against Linux `X509_check_host` and Windows `CERT_CHAIN_POLICY_SSL`. |
-| Client subject names and issuer restrictions | Apply OpenSF's client CN comparison and issuer checks in OpenSF. A subject CN is not an alternative to native server hostname verification. |
-| Cluster-specific certificate admission | Inspect the public leaf, evaluated path, errors and stages in the callback. Keep the matched rule, separate admin allowlist and role assignment in OpenSF. Do not grant roles from inside the callback. |
-| Claims-based client authentication | Select one-way TLS before negotiation, without a client certificate rule or callback. OpenSF must verify claims separately before granting access. |
-| Legacy thumbprint-only trust, implicit peer trust, interchangeable TLS purposes or CRL exceptions | Model explicit policy decisions in OpenSF only where the available evidence and provider behavior demonstrate parity. A callback cannot add online retrieval or supply missing mandatory evidence. Otherwise retain the existing transport. |
-| Session resumption | The initial SSC verification path requires full authentication. Check backend support before migration; existing session state cannot supply a new policy decision. |
+| No issuer restriction configured | Use the ordinary validation and admission rules. |
+| Restriction configured, successful scan with no matching keys | No issuer satisfies that rule. Do not drop the restriction. |
+| Read, decode or key extraction failure | Report the error. Do not publish a partial or unrestricted set. Without a usable policy, reject new admissions requiring that rule. |
 
-Compare isolated fixtures with `Transport/SecureTransport.Test.cpp` scenarios
-for self-signed identities, implicit peer trust, claims with client roles,
-issuer stores and renewal. Include a CRL outage alone and combined with an
-expired intermediate or a wrong name. Record unsupported configurations before migration;
-do not add Fabric types or policy switches to SSC.
+This distinction matters because the legacy `X509NameMap::MatchIssuer`
+treats an empty set as unrestricted. The [memory-store test](../../tests/TlsPolicy.cppm)
+uses an exact subject DN and a moved-from store to distinguish a failed
+read from an empty result. It does not exercise OS permissions, polling,
+configuration publication or actual cluster roles. Like .NET, SSC can
+read existing Windows `My`, `Root` and `CA` stores; unlike the string
+overload of `X509Store`, it does not open arbitrary named stores. Leave
+unsupported store names and legacy selector semantics on the existing path.
 
-The [shared TLS consumer tests](../../tests/TlsPolicy.cppm) exercise the
-following subset on both adapters, without linking the OpenSF transport:
+#### Remaining adapter comparisons
 
-- **Issuer rollover:** match each DNS reference against its own immediate
-  issuer fingerprint. A root elsewhere in the path cannot satisfy that pin.
-- **Thumbprint admission:** compare the legacy leaf thumbprint with and
-  without required chain trust. The test exception permits only an isolated
-  untrusted root, never a wrong name. This is deliberately narrower than
-  OpenSF's `CertChainShouldBeVerified() == false` branch, not a claim of
-  parity for arbitrary legacy trust exceptions.
-- **Offline CRLs:** a simulated application outage signal permits only
-  missing leaf evidence on an otherwise valid path. Missing evidence alone,
-  a stale CRL, an authenticated revocation, a wrong name or an expired
-  intermediate still rejects. The tests do not exercise retrieval or
-  `CrlOfflineErrCache`.
+Use the baseline [secure transport cases](https://github.com/youyuanwu/opensf/blob/5bd948f36a037be454ddd98d52176d740ae7d8c8/src/prod/src/Transport/SecureTransport.Test.cpp)
+as expected outcomes, not a reason to add Fabric policy switches to SSC:
+
+- `X509Test_SelfSigned_ChainValidation1/2`, `X509Test_Expired` and
+  `X509CertIssuerMatchTest_UntrustedRoot`: distinguish required chain trust,
+  exact leaf admission and the Windows name-plus-issuer exception. Test
+  absent and wrong issuers, wrong name, expiry and a missing CA. Windows
+  uses element zero for a certificate marked self-signed by Crypt32, not
+  for every one-element path. Linux rejects a remaining non-CRL chain
+  failure before its name/issuer branch.
+- `X509_ImplicitPeerTrust_Enabled/Disabled/Disabled2`: compare reused and
+  rotated keys on different certificates, with and without peer mode.
+  [OpenSF key equality](https://github.com/youyuanwu/opensf/blob/5bd948f36a037be454ddd98d52176d740ae7d8c8/src/prod/src/Common/X509PubKey.cpp)
+  compares key bits on Linux and also the algorithm and parameters on
+  Windows. Do not silently replace either comparison with an SPKI digest.
+  A configured remote pin set is independent of the active local key:
+  changing local credentials must not silently change cluster membership.
+  Moving from implicit trust to explicit admission requires a coordinated
+  settings change, not a new SSC default.
+- `X509Test_CertRefresh_IssuerStore`: verify actual store rescan, role
+  updates and reconnects during overlap and removal. Windows can match
+  issuer key or thumbprint; the Linux verification path uses an issuer
+  thumbprint. Moving to key pins requires an explicit policy decision.
+- `ClaimsAuthTestsWithClientRoles` and `ClaimsTokenExpirationTest`: verify
+  normal and admin decisions, invalid claims and expiry after negotiation.
+  Never grant roles from inside a certificate callback.
 
 ## Adoption gates
 

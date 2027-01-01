@@ -348,6 +348,27 @@ int main()
         });
     };
 
+    "self_signed_anchor_rollover_and_leaf_key_pins"_test = [&] {
+        auto rsa = crypto::private_key::generate_rsa(ctx, 2048).value();
+        auto ec = crypto::private_key::generate_ec(ctx, crypto::ec_curve::nist_p256).value();
+        auto empty = tls::certificate_trust::create_for_x509_collection(certificate_collection(ctx));
+        auto client = binding::prepare(tls::certificate_context::create(issue(ctx, role::client), {}, true, empty).value(),
+            role::client).value();
+        for (int version : {TLS1_2_VERSION, TLS1_3_VERSION}) {
+            tests::check_anchor_rollover(rsa, ec, [&](const certificate& leaf, ssl_client_authentication_options options) {
+                auto server = binding::prepare(tls::certificate_context::create(leaf, {}, true, empty).value(), role::server).value();
+                auto c = client.begin_verification(std::move(options)).value();
+                auto s = server.begin_verification(ssl_server_authentication_options{}).value();
+                auto ssl = c.native_handle();
+                expect(SSL_set_min_proto_version(ssl, version) == 1 && SSL_set_max_proto_version(ssl, version) == 1) << fatal;
+                bool connected = connection::negotiate(ssl, s.native_handle());
+                auto peer = c.verify_remote_certificate().value();
+                expect(connected == peer.accepted);
+                return peer;
+            });
+        }
+    };
+
     "verification_context_uses_the_cn_only_in_the_absence_of_dns_names"_test = [&] {
         using namespace std::chrono;
         auto key = crypto::private_key::generate_ec(ctx, crypto::ec_curve::nist_p256).value();

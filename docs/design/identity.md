@@ -113,6 +113,9 @@ Match a pin set if any of its certificate fingerprints or SPKI digests
 matches the specified element of the evaluated path. Allow overlapping pins
 during renewal. Never infer issuance from the order of a peer-supplied
 bundle. If there is no distinct issuer, an issuer pin does not match.
+For a provisioned self-signed peer, configure explicit trust and use a
+leaf pin if required. Do not reinterpret element zero as the issuer just
+because the [path contains one certificate](validation.md#self-issued-certificates-and-trust).
 By default require successful certificate validation as well. Any explicit
 exception belongs to [OpenSF's certificate decision](opensf.md#trust-and-authorization);
 matching a pin does not change the chain's trust status.
@@ -120,3 +123,80 @@ matching a pin does not change the chain's trust status.
 **Acceptance:** Cover SAN/CN disagreement, IPv6, wildcard depth, ambiguous
 CNs, invalid hex, a certificate matching two names with different issuer
 pins, and renewals with reused and rotated keys.
+
+### Explicit peer keys across renewal
+
+`SslStream` does not admit a peer because it shares the local key.
+[Microsoft's pinning example](https://learn.microsoft.com/en-us/dotnet/core/extensions/sslstream-best-practices#certificate-pinning)
+uses a configured `GetPublicKeyString()` value in a callback and allows
+chain errors. That is an example of application policy, not the default.
+For new deployments, prefer normal validation against the intended CA.
+If the application also needs key continuity, require **both** successful
+validation and a pin from trusted configuration for this peer.
+
+Compare `SHA256.HashData(cert.PublicKey.ExportSubjectPublicKeyInfo())` in
+.NET with `spki_fingerprint(sha256)` on the SSC certificate's public key.
+SSC [retains the original SPKI](../../src/x509/certificate_keys.cpp),
+including the algorithm and parameters. Neither `GetPublicKeyString()`
+nor a hash of the whole certificate is that pin.
+
+| Change to an otherwise valid server certificate | Effect of the configured restriction |
+| --- | --- |
+| Reissue with the same SPKI | The leaf key pin still matches; the old certificate fingerprint does not. |
+| Same SPKI, different intermediate under the trusted root | The leaf key pin still matches. To restrict issuance, also check the immediate issuer for the matched name. |
+| New SPKI | The old pin rejects it. Provision both pins before rotating, then retire the old one. |
+| Wrong target, expired leaf or untrusted path | Reject even if the leaf key matches. |
+
+**Reference experiment:** Windows and Linux .NET 11.0.1 clients each ran
+ten profiles per TLS version (1.2 and 1.3) against a Windows SSC OpenSSL
+server, with custom CA trust, no downloads, no revocation and no resumption.
+The default client and an SSC OpenSSL client agreed on the built-in
+decisions. A separate managed callback applied the restrictions above;
+each rejection of an otherwise valid peer retained `SslPolicyErrors.None`.
+Both SSC providers matched .NET's SPKI bytes, SHA-256 SPKI digest and
+certificate digest for all ten public fixtures. This tests an explicit
+application policy, not OpenSF cluster membership or implicit trust.
+
+The [shared TLS tests](../../tests/TlsPolicy.cppm) exercise the stricter
+callback on OpenSSL and Schannel. They deliberately change trust and pins
+independently. The old key pin admits a trusted same-key renewal, but
+cannot fix a missing anchor or wrong name. For a new key, overlapping pins
+allow the transition; retiring the old pin then rejects that key even
+while its certificate is still trusted. Pin overlap is not
+[self-signed anchor overlap](validation.md#self-signed-anchor-rollover).
+
+### Issuer keys across renewal
+
+The same trusted root can issue through several intermediates. Keep these
+three inputs separate:
+
+| Input | .NET 11 | SSC | Purpose |
+| --- | --- | --- | --- |
+| Trust anchors | `CustomTrustStore` with `CustomRootTrust` | `custom_trust_store` with `custom_root_trust` | Which roots may terminate a trusted path |
+| Issuer candidates | `ExtraStore` | `extra_store` | Additional certificates available for path construction, **not** an allowlist |
+| Allowed issuer keys | `RemoteCertificateValidationCallback` | `remote_certificate_validation_callback` | An application restriction on the immediate issuer in the evaluated path |
+
+For an issuer-restricted name, require successful validation, a match for
+that name and a distinct issuer. Compare the SHA-256 SPKI digest of
+`ChainElements[1].Certificate` or `chain->elements[1].cert` against the
+captured rule. Do not search the whole path for a matching key. Do not
+replace the roots or add certificates to path building just to express
+an admission rule.
+
+**Reference experiment:** Windows and Linux .NET 11.0.1 clients each ran
+12 profiles per TLS version (1.2 and 1.3) against the native SSC OpenSSL
+endpoint. Two same-subject intermediates A and B had different keys under
+one trusted root; the two server certificates shared a key and DNS name
+and identified their respective issuers by AKI. Supplying only B in
+`ExtraStore` did not exclude A when the peer sent A. Default validation
+accepted both paths. A callback allowing only B rejected A with
+`SslPolicyErrors.None` and a trusted chain. Allowing both keys admitted
+both. Reissuing A with the same key preserved its match. An empty set or
+the root key alone rejected the peer issued by A. Matching
+pins did not override a wrong name, expiry or a missing trust root.
+
+The [shared TLS fixture](../../tests/TlsPolicy.cppm) tests the complementary
+case on OpenSSL and Schannel: keep the negotiated leaf, intermediate and
+root fixed while replacing an in-memory issuer rule. See the
+[OpenSF refresh boundary](opensf.md#issuer-store-refresh) for empty sets,
+read failures and publication.

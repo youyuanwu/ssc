@@ -4,7 +4,9 @@
 
 **Implemented:** [CRL loading, inspection, export and signature verification](#crl-objects-and-verification),
 [building and signing](#building-and-signing) and [offline chain evaluation](#offline-evaluation).
-Retrieval, OCSP and delta processing are proposed.
+**Deferred:** SSC-managed CRL downloads, caching, delta CRL processing,
+[OCSP response validation and TLS stapling](#ocsp-scope).
+
 Revocation is part of [chain validation](validation.md), not a
 separate module or a property of a certificate in isolation. A Certificate
 Revocation List (CRL) covers certificates within an issuer's stated scope.
@@ -23,10 +25,11 @@ Keep **where to get evidence** independent of **which certificates to check**.
 | `revocation_flag::exclude_root` | `X509RevocationFlag.ExcludeRoot` | Default. Check the leaf and intermediates, excluding the trust anchor. |
 | `revocation_flag::entire_chain` | `X509RevocationFlag.EntireChain` | Include the trust anchor. Reject a known revocation but tolerate unknown status at the anchor. |
 
-[.NET's policy reset](https://github.com/dotnet/runtime/blob/cb0d02446afbdd8820f4097752ddc5cf375ecf6b/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/X509ChainPolicy.cs)
+[.NET 11's standalone policy reset](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/X509ChainPolicy.cs)
 selects `Online` and `ExcludeRoot`. SSC keeps `exclude_root` as the default
-scope but preserves its existing no-check default. Online mode is not
-implemented. Unlike .NET, SSC also accepts a
+scope but defaults to `no_check`, like
+[`SslStream` authentication options](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/System.Net.Security/src/System/Net/Security/SslAuthenticationOptions.cs).
+SSC does not implement `Online`. Unlike .NET, SSC accepts a
 per-evaluation collection of CRLs. Neither `ExtraStore` nor `CustomTrustStore`
 in .NET is a CRL collection.
 
@@ -204,16 +207,57 @@ status codes. Operational failures and invalid policies return API errors.
 
 ## Retrieval, caching and OCSP
 
-**CRL downloads and caching are deferred.** OpenSF delegates online retrieval
-to Crypt32 on Windows and does not fetch CRLs on Linux. SSC does not need
-its own downloader for the current OpenSF scope. Callers can inspect
+**Keep SSC-managed CRL downloads and caching out of the current scope.**
+OpenSF has no portable CRL downloader to replace. On Windows it delegates
+online checks to Crypt32; on Linux it sets OpenSSL verification flags
+without fetching CRLs. Callers can inspect
 [AIA and CRL distribution points](extensions.md#discovery-extensions) with
 `certificate::get_extension<T>()` and supply CRLs directly for offline checks.
 
-OCSP remains a separate planned feature. Validate the OCSP response status,
-certificate ID, signature, issuer or authorized delegated responder, and
-freshness. Require a bounded age when an OCSP response omits `nextUpdate`.
-An OCSP `unknown` response is not an assertion of good standing.
+Do not confuse three different caches:
+
+| Owner | What it stores | Effect on validation |
+| --- | --- | --- |
+| Crypt32 or .NET on Unix | Revocation evidence available to the chain engine | .NET `Offline` can use cached evidence. `Online` permits retrieval when needed; it does not force a download on every build. |
+| OpenSF `CrlOfflineErrCache` | Per-certificate failure records, not signed CRLs | When outage policy permits, OpenSF temporarily masks revocation flags. Suppression is not proof of good status. |
+| SSC verification context | The decision for one authentication | Repeated reads return that result. A new connection evaluates its own policy; it does not inherit CRLs from an earlier evaluation. |
+
+SSC `offline` means **supplied only**, not system cache only. The
+[Linux cache isolation test](../../tests/dotnet/CachedRevocation.cs)
+demonstrates the difference. Do not map an OpenSF configuration requiring
+online checks to `offline` or `no_check`. Keep that configuration on its
+[existing implementation](opensf.md#trust-and-authorization) until the
+required provider behavior is available. Delegating to a native engine
+would be a separate capability, not a reason to change `offline`.
+
+### OCSP scope
+
+**Keep URI discovery, defer response processing.** SSC can issue and
+enumerate OCSP responder URIs in [AIA](extensions.md#discovery-extensions).
+An advertised endpoint is not evidence. SSC does not expose an OCSP
+response input, use a staple for its certificate decision, or fetch,
+cache or serve OCSP responses. Its `offline` mode still requires supplied
+CRLs. Neither OCSP validation nor stapling is an initial release gate.
+
+.NET 11 exposes revocation policy through `X509Chain` and `SslStream`,
+not a public standalone OCSP response verifier. OpenSF's Windows transport
+uses Crypt32 chain flags; its Linux transport configures OpenSSL CRL checks.
+Neither requires an application-facing OCSP parser. The
+[reference handshakes](interop.md#ocsp-reference-observations) also show
+why a response verifier alone would not establish TLS parity.
+
+Revisit these capabilities separately when a consumer requires them:
+
+- **Supplied responses:** bind the response to the certificate and issuer on
+  the selected path. Check response status, certificate ID, signature,
+  responder authorization and freshness, including a bounded age without
+  `nextUpdate`. Never treat `unknown` as good or silently clear revocation
+  from another authenticated source.
+- **TLS stapling:** distinguish requesting and consuming a peer's staple
+  from supplying a local staple. Verify when the response becomes available
+  for each TLS version before promising a decision at the certificate hook.
+- **Retrieval and caching:** require an explicit network policy. Neither
+  of the preceding features should implicitly enable downloads.
 
 Treat certificate-provided URLs as untrusted. Enforce an application URL
 policy, finite total retrieval timeout, response-size and request-count
@@ -227,13 +271,13 @@ Never cache a timeout as a good response or mutate machine trust stores.
 The following .NET runtime sources inform the design, not a requirement to
 reproduce every platform-specific outcome:
 
-- **Windows native:** [ChainPal.Windows.BuildChain.cs](https://github.com/dotnet/runtime/blob/cb0d02446afbdd8820f4097752ddc5cf375ecf6b/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/ChainPal.Windows.BuildChain.cs)
+- **Windows native:** [ChainPal.Windows.BuildChain.cs](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/ChainPal.Windows.BuildChain.cs)
   maps scope and cache-only flags to Crypt32 `CertGetCertificateChain`.
   CNG handles keys, not chain policy. Cache-only is not supplied-only;
   evaluate explicit CRLs against the selected path without ambient evidence.
-- **OpenSSL on Linux and Windows:** [.NET's OpenSslCrlCache](https://github.com/dotnet/runtime/blob/cb0d02446afbdd8820f4097752ddc5cf375ecf6b/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslCrlCache.cs)
-  looks up distribution points and cached lists before downloading.
-  [OpenSslX509ChainProcessor](https://github.com/dotnet/runtime/blob/cb0d02446afbdd8820f4097752ddc5cf375ecf6b/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslX509ChainProcessor.cs)
+- **.NET on Linux:** [OpenSslCrlCache](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslCrlCache.cs)
+  checks memory and disk for a distribution point's CRL before downloading.
+  [OpenSslX509ChainProcessor](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslX509ChainProcessor.cs)
   rebuilds with CRL checking, handles root scope separately and consults OCSP
   for unresolved status. SSC must not assume an OpenSSL flag alone implements
   `exclude_root`, downloading or OCSP.
@@ -243,5 +287,5 @@ reproduce every platform-specific outcome:
 | Stage | Deliverable and acceptance |
 | --- | --- |
 | P0 | Read, inspect and verify full CRLs; support supplied-only offline evaluation and all three scopes. At a fixed time test revoked leaf and intermediate, absent and expired lists, wrong issuer, invalid signature and equal serials under different issuers. Prove no network access or reliance on ambient caches. |
-| P1 | Distribution point and AIA URI inspection and issuance are implemented. CRL downloads and caching are deferred. For OCSP, use a controlled test responder to exercise timeout, wrong certificate ID, unauthorized responder, stale response and conflicting evidence. |
+| P1 | Distribution point and AIA URI inspection and issuance are implemented. CRL downloads and caching, OCSP response processing and TLS stapling are deferred. |
 | P2 | Full CRL generation and signing are implemented. Delta processing with matching authenticated base lists remains deferred. |

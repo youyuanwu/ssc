@@ -259,6 +259,21 @@ int main(int argc, char** argv)
             nullptr, key_usage_flags::key_cert_sign | key_usage_flags::crl_sign, -std::chrono::minutes(10)), root);
         auto client_cert = make_cert(ec.key, "CN=SSC TLS Client", enhanced_key_usage::client_auth);
         {
+            auto outbound = binding::prepare_client().value();
+            auto verify = [&](const binding& inbound, tls::ssl_client_authentication_options options) {
+                auto client = outbound.begin_verification(std::move(options)).value();
+                auto server = inbound.begin_verification(tls::ssl_server_authentication_options{}).value();
+                connection session(client, server);
+                auto peer = client.verify_remote_certificate().value();
+                expect(server.verify_remote_certificate().value().accepted);
+                if (peer.accepted) expect(session.transfer_byte());
+                return peer;
+            };
+            tests::check_anchor_rollover(rsa.key, ec.key, [&](const certificate& identity, tls::ssl_client_authentication_options options) {
+                auto server = binding::prepare(tls::certificate_context::create(identity).value(), role::server).value();
+                return verify(server, std::move(options));
+            });
+
             auto leaf = issue(ctx, make_cert(rsa.key, "CN=service.test", enhanced_key_usage::server_auth,
                 key_usage_flags::digital_signature, std::chrono::hours(1), {"service.test", "renewal.test"}), issuer);
             certificate_collection candidates(ctx);
@@ -275,15 +290,8 @@ int main(int argc, char** argv)
 
             // Only send the leaf. Supply the intermediate to the verifier, never a Windows CA store.
             auto inbound = binding::prepare(tls::certificate_context::create(leaf).value(), role::server).value();
-            auto outbound = binding::prepare_client().value();
             tests::check_peer_policies(leaf, issuer, root, [&](tls::ssl_client_authentication_options options) {
-                auto client = outbound.begin_verification(std::move(options)).value();
-                auto server = inbound.begin_verification(tls::ssl_server_authentication_options{}).value();
-                connection session(client, server);
-                auto peer = client.verify_remote_certificate().value();
-                expect(server.verify_remote_certificate().value().accepted);
-                if (peer.accepted) expect(session.transfer_byte());
-                return peer;
+                return verify(inbound, std::move(options));
             });
         }
         bytes expected;

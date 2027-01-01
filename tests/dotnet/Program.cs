@@ -13,8 +13,8 @@ static int Usage()
     return 2;
 }
 
-if (OperatingSystem.IsLinux() && args is ["--cached-root", var path, var time, var flags])
-    return Checks.VerifyCachedRoot(path, long.Parse(time), (X509ChainStatusFlags)uint.Parse(flags));
+if (OperatingSystem.IsLinux() && args is ["--cached-crl", var path, var target, var time, var flags])
+    return Checks.VerifyCachedCrl(path, target, long.Parse(time), (X509ChainStatusFlags)uint.Parse(flags));
 if (args.Length < 2) return Usage();
 var executable = args[0];
 Console.WriteLine($"{RuntimeInformation.FrameworkDescription} on {RuntimeInformation.OSDescription}");

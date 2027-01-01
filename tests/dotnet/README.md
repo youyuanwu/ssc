@@ -59,6 +59,12 @@ Supply only public certificates, one per file.
 | `signed` | Attached and detached CMS signatures | [C#](Signed.cs) / [C++](Signed.cpp) |
 | `pkcs12` | PFX exchange, key association, PFX and encrypted PEM files, resource limits and rejection cases | [C#](Pkcs12.cs) / [C++](Pkcs12.cpp) |
 
+The chain suite compares [self-signed anchor rollover](../../docs/design/validation.md#self-signed-anchor-rollover)
+in both orders using public-only certificates. It distinguishes same-key
+renewal, a new key under the same subject, and a distinct subject, with
+and without authority key identifiers. Windows .NET uses Crypt32 even when
+the SSC probe tests OpenSSL; the expected results distinguish these engines.
+
 The chain suite sets `SSL_CERT_FILE` and `SSL_CERT_DIR` only for its native
 child, checking empty paths, mixed bundles, plain PEM files, hashed names
 and preservation of the caller's OpenSSL error queue.
@@ -280,8 +286,12 @@ On Linux the suite also checks `EntireChain` on a root against .NET 11
 a fresh temporary `HOME` containing only its test data, so neither a
 previous cache entry nor a machine trust change is needed. The cache
 filename follows .NET 11 `OpenSslCrlCache` for the fixed `CN=SSC Root`
-issuer and distribution point. Only the managed reference reads this
-cache; the SSC probe receives DER over the pipe.
+issuer and distribution point. For a directly issued leaf the suite gives
+both the .NET reference and the SSC probe the same isolated `HOME`.
+The reference must see the cached revocation. SSC must report
+`missing_evidence` without supplied lists, `good` with only a fresh good
+list, and `revoked` with the identical cached CRL supplied over the pipe.
+This tests evidence isolation, not network retrieval.
 
 For `hostnames`, send a public DER `certificate` followed by `hostname`
 fields. An empty hostname ends the list; an empty certificate ends the

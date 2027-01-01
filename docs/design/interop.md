@@ -105,7 +105,11 @@ diagnostics and trust against explicit expectations using .NET-signed lists.
 On Linux, [cached root checks](../../tests/dotnet/CachedRevocation.cs)
 also run .NET `Offline` with the same signed CRLs under a fresh temporary
 home per list. These cover equivalent name encodings, future entries,
-expired and not-yet-current lists, and omitted `nextUpdate`. No system or
+expired and not-yet-current lists, and omitted `nextUpdate`. A separate
+leaf case gives the native child the same temporary `HOME` in which .NET
+`Offline` sees a revoked leaf. SSC must report missing evidence without a
+supplied list, use a supplied good list independently of the cache, and
+report revocation when supplied the cached list explicitly. No system or
 user store is modified.
 
 The [hostname suite](../../tests/dotnet/Hostnames.cs) compares each provider
@@ -245,6 +249,51 @@ to UTC and requests SHA-256 explicitly. The native [strict framing tests](../../
 intentionally reject trailing data and multiple objects even where the
 platform .NET loader accepts them.
 
+## OCSP reference observations
+
+This was a one-off .NET 11.0.1 experiment, not an SSC feature or CI
+requirement. The [scope decision](revocation.md#ocsp-scope) separates
+URI discovery, response validation, TLS stapling and retrieval.
+
+Use a disposable root and directly issued server leaf, custom root trust,
+`EndCertificateOnly`, no issuer downloads, no resumption and no AIA or CRL
+URLs. An OpenSSL 3.0.13 server exchanged TLS records over pipes. Run each
+case without a callback and with a diagnostic callback preserving the
+default decision. Check the requested protocol, negotiated leaf, chain
+status and an application record on success. Eight cases covered absent,
+fresh good, fresh revoked, unknown, another certificate, expired good,
+expired revoked and good without `nextUpdate`.
+
+| Evidence with revocation checking enabled | Fresh good | Fresh revoked | Expired revoked | Good without `nextUpdate` |
+| --- | --- | --- | --- | --- |
+| Linux, isolated .NET cache, TLS 1.2 or 1.3 | Accept | Revoked | Unknown | Unknown |
+| Linux, staple only, TLS 1.2 | Unknown | Unknown | Unknown | Unknown |
+| Linux, staple only, TLS 1.3 | Accept | Revoked | Revoked | Accept |
+| Windows build 26300, staple requested, TLS 1.2 or 1.3 | Accept | Revoked | Unknown | Accept |
+
+`Unknown` means rejection with `RevocationStatusUnknown`, also
+`OfflineRevocation` on Linux. Absent, unknown, wrong-certificate and
+expired-good responses all gave that outcome. `NoCheck` accepted the
+otherwise valid leaf; it did not establish good revocation status.
+
+- **Linux (192 handshakes):** `Offline` and `Online` agreed in these
+  URL-free cases. The TLS 1.2 server flight contained the exact OCSP
+  response in `CertificateStatus`. OpenSSL 3.0.13
+  [verifies the certificate](https://github.com/openssl/openssl/blob/openssl-3.0.13/ssl/statem/statem_clnt.c#L1870)
+  before processing that [separate message](https://github.com/openssl/openssl/blob/openssl-3.0.13/ssl/statem/statem_clnt.c#L308).
+  TLS 1.3 carries the status in a certificate entry, available during
+  [.NET's verification hook](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/Common/src/Interop/Unix/System.Security.Cryptography.Native/Interop.OpenSsl.cs#L1195).
+- **Windows (128 handshakes):** setting only `CertificateChainPolicy.RevocationMode`
+  to `Offline` enabled the [chain check](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/System.Net.Security/src/System/Net/Security/SslStream.Protocol.cs#L1248),
+  but the server saw no status request and all eight cases were unknown.
+  The table shows the result with `CertificateRevocationCheckMode` also
+  set to `Offline`. The [Schannel credential flags](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/System.Net.Security/src/System/Net/Security/SslStreamPal.Windows.cs#L440)
+  depend on that separate option. The Windows runs tested neither online
+  retrieval nor a prepopulated Windows cache.
+
+These observations are version-specific. Requesting a staple, receiving
+it and having it available at validation time are separate checks.
+
 ## Windows system stores
 
 Run this separate, opt-in comparison with the Windows-native provider
@@ -348,7 +397,7 @@ out of source control and logs. Never install test roots into system trust.
 | Key interchange | Read a legacy `.prv` and combined PEM. Test all [plain key formats](encoding.md), encrypted imports, no prompts and policy-gated export. |
 | Signing and issuance | Cross-verify CSR and certificate signatures, SANs, EKU and constraints. Reject altered bytes and an unapproved CA request. |
 | Chains and identities | Compare trust, failure categories and depth with the same roots and purpose. Exercise hostname mismatch, overlapping issuer pins and an expired intermediate. |
-| CRLs and OCSP | Exchange signed CRLs with .NET's builder. Use an isolated responder for online cases. Test SSC's supplied-only mode separately; .NET exposes no equivalent CRL collection on `X509ChainPolicy`. |
+| Offline CRLs | Exchange signed CRLs with .NET's builder. Test SSC's supplied-only mode separately; .NET exposes no equivalent CRL collection on `X509ChainPolicy`. [OCSP is deferred](revocation.md#ocsp-scope). |
 | Native TLS | Exercise [client and server bindings](native-interop.md), lifetime across rotation, wrong-provider rejection and explicit Schannel key persistence requirements. |
 | CMS | Decrypt in both directions, verify attached and detached signatures, and compare recovered binary content including nulls and line endings. |
 | OpenSF | Compare `My` resolution, primary/secondary ordering, key access, expiry warnings and legacy UTF-16/Base64 values. Verify failed refresh retains the previous usable identity. |

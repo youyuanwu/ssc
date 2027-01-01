@@ -50,10 +50,14 @@ evaluation, or leave it unset for the current time. Years outside 1950-9999
 are invalid. A provider unable to represent a time (notably some Windows
 OpenSSL 3 builds) returns `not_supported`. At the exact `notAfter` second,
 OpenSSL 3 reports expiration while Crypt32 and OpenSSL 4 accept that second.
-SSC does not adjust the requested time. Both trust modes default to .NET
-`NoCheck` and `DisableCertificateDownloads = true`. Set `revocation_mode`
-to `offline` and supply [full CRLs](revocation.md) to check the selected
-path at the same time. Hostname verification is separate.
+SSC does not adjust the requested time. Both SSC trust modes default to
+`no_check` and disable issuer downloads. This matches the **revocation**
+default of `SslStream`, not the defaults of a standalone
+[.NET 11 `X509ChainPolicy`](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/X509ChainPolicy.cs):
+`Online`, `ExcludeRoot`, `DisableCertificateDownloads = false`. Set the
+managed policy explicitly for offline comparisons. In SSC, set
+`revocation_mode` to `offline` and supply [full CRLs](revocation.md) to
+check the selected path at the same time. Hostname verification is separate.
 For a named server, also require a positive
 [`leaf.matches_hostname(expected_host)`](identity.md#names) result. Pass
 `true, false` after the host to allow wildcards but require SANs.
@@ -93,6 +97,110 @@ report `partial_chain` only on the path. Standalone OpenSSL chains report
 the first native failure. [Options-based TLS](#application-verification-options)
 also accumulates policy errors on the same path. A clean element alone is
 not a trust verdict.
+
+### Self-issued certificates and trust
+
+Separate three questions: do the subject and issuer names match, did the
+subject's key sign the certificate, and does the configured policy trust it?
+Equal names are not proof of a self-signature. Neither is a one-element
+path, `untrusted_root`, or even successful validation against an explicitly
+configured anchor. A valid self-signature does not establish trust either.
+
+.NET 11 exposes `SubjectName`, `IssuerName` and `X509Chain.Build`, not a
+public `X509Certificate2.IsSelfSigned` verdict.
+[`X509Certificate2.Verify()`](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.x509certificates.x509certificate2.verify?view=net-11.0)
+performs chain validation, not a signature-only check. The
+[Unix custom trust loader](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslX509ChainProcessor.cs#L159)
+compares encoded names to classify trust candidates, not to prove who signed them.
+
+**Reference experiment:** compare four public RSA-2048/SHA-256 server
+certificates under custom trust with issuer downloads and revocation off.
+The leaf and CA have different keys and Subject Key Identifiers. Check each
+signature independently against both keys over the encoded `TBSCertificate`.
+Use the same DER for .NET 11.0.1 on Windows (build 26300) and Linux
+(OpenSSL 3.0.13), and the [SSC chain probe](../../tests/dotnet/Chains.cpp)
+on Windows with Crypt32 and OpenSSL 4.1.1. The table reports **trust**,
+not identical error masks. Each column is a separate policy.
+
+| Certificate | Empty roots | Leaf in extra store only | Leaf as sole anchor | CA as sole anchor |
+| --- | --- | --- | --- | --- |
+| Signed by its own key | Reject | Reject | Trust | Reject |
+| CA signature, different issuer name | Reject | Reject | Reject | Trust |
+| CA signature, same name, no AKI | Reject | Reject | Trust on Linux .NET and SSC OpenSSL; reject on Windows .NET and SSC Crypt32 | Reject |
+| CA signature, same name, AKI identifies CA key | Reject | Reject | Reject | Trust |
+
+For the same-name certificate without an Authority Key Identifier (AKI),
+Windows .NET and SSC Crypt32 reported `NotSignatureValid` when the leaf
+was the anchor. With empty roots, Linux .NET reported `NotSignatureValid`
+and `UntrustedRoot`, while standalone SSC OpenSSL reported only
+`untrusted_root`. With the AKI and CA anchor, all four built the two-element
+path. These are observed provider results, not a portable classification rule.
+
+Separate Linux `SslStream` handshakes (TLS 1.2 and 1.3, no callback or
+resumption) confirmed the self-signed and same-name/no-AKI cases: only
+explicit leaf trust **and** the correct DNS name succeeded. Empty roots,
+extra-store-only and wrong-name controls failed.
+
+**Decision:** use existing custom trust for independently provisioned
+anchors. Never promote a peer-supplied leaf to a root. Keep an exact leaf
+pin distinct from an issuer restriction and require a distinct issuer for
+the latter. Do not add a self-signed trust switch or infer self-signing
+from chain flags. If an application needs independent signature evidence,
+specify that operation separately from trust before adding an API.
+
+### Self-signed anchor rollover
+
+Trusting a self-signed certificate did **not** trust its renewal, even
+when both used the same key and subject. Adding both certificates to
+custom trust was order-dependent on OpenSSL. Reversing the order changed
+which peer succeeded; it did not make both work.
+
+The following results are for two valid non-CA server certificates with
+the same DNS SAN. Each was tested as the peer, with both certificates
+configured as anchors in **both orders**. All had a Subject Key Identifier
+(SKI). Where present, the AKI contained the certificate's own SKI only.
+
+| Old and new certificates | Windows .NET / SSC Crypt32 | Linux .NET / SSC OpenSSL |
+| --- | --- | --- |
+| Same subject DN, same key, with or without AKI | Both trusted | Only the first trusted |
+| Same subject DN, different keys, no AKI | Both trusted | Only the first trusted |
+| Same subject DN, different keys, matching AKIs | Both trusted | Both trusted |
+| Different subject DNs, different keys, with or without AKI | Both trusted | Both trusted |
+
+The [OpenSSL chain builder](https://github.com/openssl/openssl/blob/openssl-3.0.13/crypto/x509/x509_vfy.c#L3102)
+looks up an issuer and [requires an exact certificate match](https://github.com/openssl/openssl/blob/openssl/openssl-3.0.13/crypto/x509/x509_vfy.c#L3170)
+for a self-signed peer. A key identifier cannot distinguish two reissues
+with the same key identifier. Rejection here was `UntrustedRoot`, not a
+hostname failure.
+
+**Reference experiment:** on the versions above, 96 custom-trust builds
+per implementation covered RSA-2048 and P-256, three renewal patterns,
+with and without AKI, each peer and four trust lists (old only, new only,
+both orders). The [SSC probe](../../tests/dotnet/Chains.cpp) ran on
+Windows with both providers using the same DER as .NET. Linux `SslStream`
+also reproduced the decisions in 192 TLS 1.2/1.3 handshakes without a
+callback or resumption. These are provider observations, not a guaranteed
+ordering contract.
+
+**Decision: preserve native verification, not a first-anchor rule.**
+Like [.NET on Unix](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslX509ChainProcessor.cs#L159),
+SSC [loads configured roots](../../src/openssl/openssl_chain.cpp) in the
+supplied order. It does not move a matching peer to the front, enable
+partial-chain trust or re-evaluate a failed path. Those changes would alter
+the trust decision, not just the diagnostics. Do not impose OpenSSL's
+observed limitation on Crypt32 either.
+
+The [chain comparison](../../tests/dotnet/Chains.cs) checks single-anchor
+rejection and both peers in both orders, including distinct subjects and
+rotated keys with and without AKI. The [native TLS fixture](../../tests/TlsPolicy.cppm)
+checks same-key overlap separately from [application pins](identity.md#explicit-peer-keys-across-renewal).
+If a provider starts finding both exact matches, compare against .NET
+on that provider and review the expectations; do not emulate an old rejection.
+
+For routine renewal prefer a stable, independently provisioned CA and
+rotate the leaves. If self-signed anchors are required, verify both peers
+against the intended trust snapshot on every target platform before
+cutover. Do not retry a rejection with a reordered or weaker policy.
 
 ## Application policy
 
@@ -202,9 +310,11 @@ As with .NET's `CertificateChainPolicy`, an explicit `certificate_chain_policy`
 **replaces** the default chain settings, including the binding's peer trust
 source. It does not merge roots. To retain custom trust, supply those roots
 and `custom_root_trust` in the policy. Configure [offline revocation](revocation.md)
-and supplied CRLs there, not through a second conflicting setting. Additional
-application purposes cannot remove the required TLS purpose. A custom policy
-cannot disable certificate presence requirements, hostname checks or native
+and supplied CRLs there, not through a second conflicting setting.
+[.NET 11 `VerifyRemoteCertificateCore`](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/System.Net.Security/src/System/Net/Security/SslStream.Protocol.cs)
+adds the remote role's purpose only if `ApplicationPolicy` is empty. SSC
+deliberately requires that purpose **in addition to** caller-supplied OIDs.
+A custom policy cannot disable certificate presence requirements, hostname checks or native
 verification. Reject unsupported settings rather than silently ignoring them.
 
 #### Connection lifecycle

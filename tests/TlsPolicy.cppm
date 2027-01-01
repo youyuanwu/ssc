@@ -9,6 +9,13 @@ using namespace ssc::x509;
 using namespace ssc::tls;
 using namespace boost::ut;
 
+static result<crypto::digest> key_pin(const certificate& cert)
+{
+    auto key = cert.public_key();
+    if (!key) return std::unexpected(key.error());
+    return key->spki_fingerprint(crypto::hash_algorithm::sha256);
+}
+
 // The transport negotiates a fresh pair and returns a way to send a record on that pair.
 export template<class Binding, class Connect>
 void check_reconnects(const certificate& first, const certificate& renewal, const certificate& root,
@@ -141,6 +148,157 @@ void check_reconnects(const certificate& first, const certificate& renewal, cons
     expect(send_renewal()) << "renewed connection after withdrawal";
 }
 
+export void check_anchor_rollover(const crypto::private_key& rsa, const crypto::private_key& ec,
+    const std::function<peer_validation_result(const certificate&, ssl_client_authentication_options)>& verify)
+{
+    using namespace std::chrono;
+    using errors = ssl_policy_errors;
+    using stage = validation_stage_status;
+    using enum crypto::signature_scheme;
+    auto now = floor<seconds>(system_clock::now());
+    auto issue = [&](const crypto::private_key& key, crypto::signature_scheme scheme, hours lifetime) {
+        auto request = certificate_request::create("CN=service.test", key, scheme).value();
+        request.add_extension(key_usage{key_usage_flags::digital_signature}, true).value();
+        request.add_extension(enhanced_key_usage{{enhanced_key_usage::server_auth}}, false).value();
+        request.add_extension(subject_alternative_name{{"service.test"}}, false).value();
+        return request.create_self_signed(now - hours(1), now + lifetime).value();
+    };
+    auto original = issue(rsa, rsa_pkcs1_sha256, hours(1));
+    auto renewed = issue(rsa, rsa_pkcs1_sha256, hours(2));
+    auto rotated = issue(ec, ecdsa_p256_sha256, hours(2));
+    auto ctx = provider_context::create(original.selected_provider()).value();
+    auto options = [&](std::initializer_list<certificate> anchors) {
+        ssl_client_authentication_options request{"service.test"};
+        auto& policy = request.certificate_chain_policy.emplace(ctx);
+        policy.trust_mode = chain_trust_mode::custom_root_trust;
+        for (const auto& anchor : anchors) {
+            (void)policy.custom_trust_store.add(certificate_loader::load(ctx, anchor.raw_data()).value()).value();
+        }
+        return request;
+    };
+
+    auto check = [&](const certificate& first, const certificate& second) {
+        auto request = options({first, second});
+        for (auto leaf : {&first, &second}) {
+            auto peer = verify(*leaf, request);
+            const bool trusted = leaf == &first || original.selected_provider() == provider::cng;
+            expect(peer.accepted == trusted && peer.chain && peer.chain->trusted == trusted &&
+                peer.errors == (trusted ? errors::none : errors::remote_certificate_chain_errors) &&
+                peer.chain->status == (trusted ? chain_status_flags::none : chain_status_flags::untrusted_root) &&
+                peer.stages.name == stage::passed && peer.certificate &&
+                std::ranges::equal(peer.certificate->raw_data(), leaf->raw_data())) << "same-subject anchor order";
+        }
+    };
+    check(original, renewed);
+    check(renewed, original);
+
+    // A configured leaf key restricts an independently trusted peer; it never adds an anchor.
+    auto pinned = [&](const certificate& anchor, std::vector<crypto::digest> allowed) {
+        auto request = options({anchor});
+        request.remote_certificate_validation_callback = [allowed = std::move(allowed)](const peer_validation_context& peer) -> result<bool> {
+            if (peer.errors != errors::none || !peer.certificate) return false;
+            return key_pin(*peer.certificate).transform([&](const auto& pin) { return std::ranges::contains(allowed, pin); });
+        };
+        return request;
+    };
+    auto old = key_pin(original).value();
+    auto untrusted = verify(renewed, pinned(original, {old}));
+    expect(!untrusted.accepted && untrusted.errors == errors::remote_certificate_chain_errors &&
+        untrusted.chain && untrusted.chain->status == chain_status_flags::untrusted_root &&
+        untrusted.stages.callback == stage::failed) << "same key without renewed trust";
+    auto valid = pinned(renewed, {old});
+    auto accepted = verify(renewed, valid);
+    expect(accepted.accepted && accepted.stages.callback == stage::passed && accepted.certificate &&
+        std::ranges::equal(accepted.certificate->raw_data(), renewed.raw_data())) << "same key after renewal";
+    valid.target_host = "other.test";
+    auto wrong = verify(renewed, valid);
+    expect(!wrong.accepted && wrong.errors == errors::remote_certificate_name_mismatch) << "pin and wrong name";
+    auto denied = verify(rotated, pinned(rotated, {old}));
+    expect(!denied.accepted && denied.errors == errors::none && denied.stages.callback == stage::failed)
+        << "valid new key outside the pin set";
+    auto next = key_pin(rotated).value();
+    expect(verify(rotated, pinned(rotated, {old, next})).accepted) << "overlapping pins";
+    auto retired = verify(renewed, pinned(renewed, {next}));
+    expect(!retired.accepted && retired.errors == errors::none && retired.stages.callback == stage::failed)
+        << "retired pin";
+}
+
+// The store supplies an admission rule, not trust anchors or candidates for path building.
+static result<remote_certificate_validation_callback> issuer_rule(const certificate_store& store, const by_subject& subject)
+{
+    auto snapshot = store.certificates();
+    if (!snapshot) return std::unexpected(snapshot.error());
+    auto matches = snapshot->find(subject);
+    if (!matches) return std::unexpected(matches.error());
+    std::vector<crypto::digest> pins;
+    for (const auto& candidate : *matches) {
+        auto pin = key_pin(candidate);
+        if (!pin) return std::unexpected(pin.error());
+        pins.push_back(std::move(*pin));
+    }
+    return [pins = std::move(pins)](const peer_validation_context& peer) -> result<bool> {
+        if (peer.errors != ssl_policy_errors::none || !peer.chain || peer.chain->elements.size() < 2) return false;
+        return key_pin(peer.chain->elements[1].cert).transform([&](const auto& pin) { return std::ranges::contains(pins, pin); });
+    };
+}
+
+static void check_issuer_store(const certificate& leaf, const certificate& issuer, ssl_client_authentication_options options,
+    const std::function<peer_validation_result(ssl_client_authentication_options)>& verify)
+{
+    using stage = validation_stage_status;
+    auto ctx = provider_context::create(issuer.selected_provider()).value();
+    auto store = certificate_store::open_memory(ctx).value();
+    by_subject subject{issuer.subject_name().value()};
+    auto candidate = [&](const distinguished_name& name, const crypto::private_key& key) {
+        auto scheme = key.public_key().value().key_size().value() == 256 ?
+            crypto::signature_scheme::ecdsa_p256_sha256 : crypto::signature_scheme::rsa_pkcs1_sha256;
+        auto request = certificate_request::create(name, key, scheme).value();
+        request.add_extension(basic_constraints{true}, true).value();
+        request.add_extension(key_usage{key_usage_flags::key_cert_sign}, true).value();
+        auto cert = request.create_self_signed(issuer.not_before().value(), issuer.not_after().value()).value();
+        return certificate_loader::load(ctx, cert.raw_data()).value();
+    };
+    auto issuer_key = issuer.get_private_key().value();
+    auto renewed = candidate(subject.name, issuer_key);
+    auto rotated = candidate(subject.name, crypto::private_key::generate_ec(ctx, crypto::ec_curve::nist_p256).value());
+    auto check = [&](const remote_certificate_validation_callback& rule, bool allowed, const char* label) {
+        auto request = options;
+        request.remote_certificate_validation_callback = rule;
+        auto peer = verify(std::move(request));
+        expect(peer.errors == ssl_policy_errors::none && peer.chain && peer.chain->trusted &&
+            peer.chain->elements.size() == 3 &&
+            std::ranges::equal(peer.chain->elements[0].cert.raw_data(), leaf.raw_data()) &&
+            std::ranges::equal(peer.chain->elements[1].cert.raw_data(), issuer.raw_data())) << label;
+        auto callback = !rule ? stage::not_requested : allowed ? stage::passed : stage::failed;
+        expect(peer.accepted == allowed && peer.stages.callback == callback) << label;
+    };
+
+    check({}, true, "no issuer restriction");
+    check(issuer_rule(store, subject).value(), false, "configured empty issuer set");
+    store.add(candidate(leaf.subject_name().value(), issuer_key)).value();
+    check(issuer_rule(store, subject).value(), false, "same key outside the configured subject");
+    store.add(renewed).value();
+    auto initial = issuer_rule(store, subject).value();
+    check(initial, true, "different issuer certificate, same key");
+    store.add(rotated).value();
+    check(issuer_rule(store, subject).value(), true, "overlapping issuer keys");
+    store.remove(renewed).value();
+    check(issuer_rule(store, subject).value(), false, "retired issuer key");
+    auto retained = std::move(store);
+    auto failed = issuer_rule(store, subject);
+    expect(!failed && failed.error().code == errc::invalid_state) << "store error is not an empty rule";
+    retained.add(renewed).value();
+    check(issuer_rule(retained, subject).value(), true, "issuer refresh after read failure");
+    retained.remove(renewed).value();
+    check(initial, true, "captured issuer rule survives store changes");
+
+    options.remote_certificate_validation_callback = initial;
+    options.certificate_chain_policy->custom_trust_store.clear();
+    auto untrusted = verify(options);
+    expect(!untrusted.accepted && untrusted.errors == ssl_policy_errors::remote_certificate_chain_errors &&
+        untrusted.stages.callback == stage::failed) << "issuer key cannot supply missing trust";
+}
+
 // Consumer policies, not provider defaults. Both transports present the same two DNS names.
 export void check_peer_policies(const certificate& leaf, const certificate& issuer, const certificate& root,
     const std::function<peer_validation_result(ssl_client_authentication_options)>& verify)
@@ -155,6 +313,7 @@ export void check_peer_policies(const certificate& leaf, const certificate& issu
     auto anchor = certificate_loader::load(ctx, root.raw_data()).value();
     (void)policy.custom_trust_store.add(anchor).value();
     (void)policy.extra_store.add(certificate_loader::load(ctx, issuer.raw_data()).value()).value();
+    check_issuer_store(leaf, issuer, options, verify);
 
     struct rule { std::string name; crypto::digest issuer; };
     auto check = [&](rule primary, rule alternate, std::vector<std::size_t> matches, bool allowed) {
