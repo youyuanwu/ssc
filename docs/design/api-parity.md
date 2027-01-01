@@ -7,10 +7,39 @@ This matrix tracks the certificate-centric subset of
 and related OpenSF operations. It maps behavior, not binary compatibility or
 one-to-one class names. Source names refer to the [OpenSF baseline](opensf.md).
 
-**Current state: core, digest, public certificates and keys, memory, directory and Windows stores implemented.** `Planned`
-means specified, `Deferred` means a later extension, and `Excluded` means
-intentionally outside SSC. Change a row to `Supported` only with links to
-passing tests and the tested providers. Split a row if provider support differs.
+## Standalone v1 status
+
+**The standalone feature set is complete.** Keep the public header and
+module APIs in sync and frozen for v1. Prioritize correctness fixes,
+provider conformance, packaging and documentation. This is a scope
+decision, not a release announcement, a cross-toolchain ABI guarantee
+or a claim of full .NET or OpenSF parity.
+
+The [v1 components](../../README.md#components) cover cryptography, keys,
+certificate loading and self-signing, stores, PEM and PFX interchange,
+CMS, chain validation with supplied CRLs, and optional OpenSSL and
+Schannel bindings with rotation and per-connection peer verification.
+
+### Remaining validation and maintenance
+
+| Area | Verified | Still open |
+| --- | --- | --- |
+| [Installed package](modules.md#one-compatible-profile-per-build-tree) | Header, module and mixed consumers passed on Windows and Linux with compatible settings. | Enforce incompatible module profiles before link. MSVC allowed a conflicting `/Zc:wchar_t-` importer to link; a runtime mismatch produced warnings before failing at link. |
+| [.NET 11 comparison](interop.md#coverage) | The Windows aggregate passed with both providers. Linux passed the native suites and the selected CI comparisons. | The full Linux aggregate reports one DNS display-name discrepancy for [a BMPString CN](../../tests/bmp-name.pem). This is not a TLS hostname check. |
+| [Windows key persistence](keys.md#named-windows-keys) | Disposable CurrentUser Software KSP keys and isolated identity installation have dedicated opt-in tests. | Positive LocalMachine key creation, reopening, use and cleanup still need validation. A scope-mismatch test is not a machine-key lifecycle test. |
+
+### Outside the v1 feature set
+
+`Planned` describes a follow-up design, not a v1 requirement. Examples
+include CSR and CA issuance, general name builders and standalone SPKI
+import. `Deferred` includes [CRL retrieval, caching, delta CRLs and OCSP
+processing](revocation.md#retrieval-caching-and-ocsp). `Excluded` means
+intentionally outside SSC, such as application authorization and transport
+framing. [OpenSF adoption](opensf.md#adoption-gates) is independent of
+standalone feature completion.
+
+Change a row to `Supported` only with links to passing tests and the
+tested providers. Split a row if provider support differs.
 
 ## Intentional differences
 
@@ -33,10 +62,12 @@ use [.NET 11](interop.md) and the [OpenSF baseline](opensf.md).
 | [Password-based encryption](encoding.md#encrypted-pkcs8) | Require explicit password bytes, PBES2/PBKDF2-HMAC-SHA256/AES-256-CBC and 1–1,000,000 iterations. | .NET supports additional profiles. Its [PBES2 reader](https://github.com/dotnet/runtime/blob/ee358105ac01d75539f3b08a5afd8230664af4ff/src/libraries/Common/src/System/Security/Cryptography/PasswordBasedEncryption.cs) requires positive iterations without this SSC ceiling. PFX limits are separate. |
 | [Signature bytes](crypto.md#signature-profiles) | Require explicit profiles. ECDSA uses DER, not fixed-width `r \|\| s`. | .NET ECDSA defaults to P1363; request `Rfc3279DerSequence`. Raw signatures cannot replace OpenSF `SignMessage` output, which is a PKCS#7 message. |
 | [Self-signing](issuance.md) | Retain the signer, require explicit dates, and require CA status and certificate-signing usage together. | .NET permits more extension and subject forms. OpenSF backdates by one day and can write key material; SSC does neither implicitly. |
+| [Trust and self-signatures](validation.md#self-issued-certificates-and-trust) | Use configured anchors and path evidence. Do not infer a self-signature from matching names, path length or trust. | .NET `X509Certificate2.Verify()` evaluates a chain. Neither it nor an issuer pin implements OpenSF's Windows self-signed admission rule. |
+| [TLS policy](validation.md#tls-peer-validation) | Validate first, then use the optional callback's decision. Keep the role's purpose mandatory in built-in validation even with additional OIDs. | .NET 11 adds the role OID only to an empty `ApplicationPolicy`. Do not import legacy [OpenSF exceptions](opensf.md#peer-verification-compatibility) into SSC defaults. |
 | [CMS encryption](cms.md) | RSA-OAEP SHA-256, MGF1 SHA-256, AES-256-CBC and explicit recipient collections. SKI addressing requires an SKI extension. | Specify `RSAEncryptionPadding.OaepSHA256` in .NET. SSC rejects the legacy RSA key transport used by default OpenSF writers. |
 | [CMS signing](cms.md#signed-data) | One issuer/serial signer, one embedded certificate, SHA-256 and no attributes. Signing enforces KeyUsage. | Use `EndCertOnly` and `CheckSignature(true)` in .NET. Chain validation is separate from signature verification. |
 
-Legacy Windows CryptoAPI key acquisition is still pending.
+Legacy Windows CryptoAPI key acquisition is not supported in v1.
 NCrypt acquisition is supported, but a Crypt32 property is not proof that
 the caller has permission to use the key.
 
@@ -76,17 +107,24 @@ the caller has permission to use the key.
 | `MatchesHostname` | `SecurityContextSsl::VerifyAsServerAuthCert` | [DNS/IP matching](identity.md#names); wildcard and CN switches default on, bounded ASCII input | Supported |
 | `X509Chain`, `X509ChainPolicy`, `X509ChainTrustMode`, `X509ChainStatusFlags` | `GetCertificateChain`, `VerifyCertificate` | [System and custom root trust, extra intermediates, verification time and per-element status](validation.md) | Partial |
 | `X509ChainPolicy.ApplicationPolicy` | `GetCertChainContext`, `CertCheckEnhancedKeyUsage` | [All requested EKUs, including client/server purposes and issuer restrictions](validation.md#application-policy) | Supported |
-| `X509RevocationMode`, `X509RevocationFlag` | `ApplyCrlCheckingFlag` | [NoCheck by default, Offline with supplied CRLs, all three scopes](revocation.md) | Partial: no Online mode |
+| `X509RevocationMode`, `X509RevocationFlag` | `ApplyCrlCheckingFlag` | [NoCheck by default, Offline with supplied CRLs, all three scopes](revocation.md) | Partial: matches the `SslStream` revocation default. Standalone `X509ChainPolicy` defaults to `Online`, which SSC does not implement. |
 | `X509AuthorityInformationAccessExtension`, `CertificateRevocationListBuilder.BuildCrlDistributionPointExtension` | Advertised OCSP, issuer and CRL locations | [Typed URI inspection and issuance](extensions.md#discovery-extensions) | Supported URI profile; no retrieval |
-| `X509VerificationFlags` (revocation exceptions) | `IgnoreCrlOfflineError` | [Stage and depth diagnostics](validation.md); only OpenSF decides exceptions | Planned |
-| Online revocation and caching | CRL availability diagnostics | [Bounded CRL retrieval and OCSP](revocation.md) | CRL downloads and caching deferred; OCSP planned |
+| `X509VerificationFlags` (revocation exceptions) | `IgnoreCrlOfflineError` | [Stage and depth diagnostics](validation.md); only OpenSF decides exceptions | No ignore flags. [Tested subset](../../tests/TlsPolicy.cppm) uses an application callback and simulated outage, not online retrieval. |
+| Online revocation and caching | Crypt32 retrieval on Windows; OpenSF outage records | [Evidence sources and cache ownership](revocation.md#retrieval-caching-and-ocsp) | SSC-managed CRL retrieval, caching and delta processing deferred. No implicit revocation cache lookup. |
+| `X509Chain` and `SslStream` OCSP handling | Windows chain policy can use OCSP; no standalone OpenSF verifier | [OCSP scope](revocation.md#ocsp-scope) and [platform observations](interop.md#ocsp-reference-observations) | Deferred: response validation, TLS stapling, retrieval and caching. URI discovery remains supported. |
 | `CertificateRevocationListBuilder.Load` / `LoadPem`, `X509RevocationReason` | Offline revocation evidence | [Immutable full CRLs, signed serial bytes, metadata, export and signature verification](revocation.md#crl-objects-and-verification) | Supported |
 | `CertificateRevocationListBuilder.AddEntry`, `RemoveEntry`, `Build` | Test CA fixtures | [Full v2 CRLs signed with an issuer certificate, immutable result](revocation.md#building-and-signing) | Supported subset: SHA-256 RSA and P-256; no delta CRLs |
 | `SslStreamCertificateContext`, `SslCertificateTrust` | `SecurityCredentials::AcquireSsl` | [Role-neutral TLS identity, selected issuers and trust snapshots](tls.md) | Offline only; root handling follows the provider; no store writes or trust advertisement |
 | Platform TLS integration | `SSL_CTX` and SSPI credentials | [Optional native bindings](native-interop.md) | OpenSSL and Schannel client/server; Schannel requires explicit post-handshake peer verification |
-| No direct equivalent | `X509NameMap::MatchIssuer`, `X509PubKey` | [Name-bound leaf and issuer pins](identity.md) | Planned |
-| No direct equivalent | `RefreshX509CredentialsIfNeeded`, `CertDirMonitor` | [Renewal selection and atomic replacement](tls.md) | Planned |
-| No direct equivalent | `ReportCertHealthIfNeeded_LockHeld` | [Standalone health assessment](health.md) | Planned |
+| `SslClientAuthenticationOptions`, `SslServerAuthenticationOptions`, `CertificateChainPolicy` | `SecurityContextSsl::VerifyCertificate`, `LinuxCryptUtil::VerifyCertificate` | [Connection-scoped verification](validation.md#connection-lifecycle) | `begin_verification` captures options before negotiation on [OpenSSL](../../tests/TlsOpenSSL.Test.cpp) and [Schannel](../../tests/TlsSchannel.Test.cpp). |
+| `SslClientAuthenticationOptions.TargetHost` | Server name verification | [TLS target normalization](validation.md#tls-peer-validation) | [OpenSSL](../../tests/dotnet/TlsHandshake.cs): DNS CN fallback only without DNS SANs; IP SAN required for IP targets. Schannel uses Windows SSL policy on the same chain as `SslStream`. Use ASCII A-labels. |
+| `AllowTlsResume` | Transport reconnects | [Full authentication](validation.md#full-authentication-and-resumption) | No resumption on the options-based path. [Schannel](validation.md#921---schannel-session-isolation) uses private credentials and a native reconnect check. Raw bindings unchanged. |
+| `RemoteCertificateValidationCallback`, `SslPolicyErrors` | OpenSF-specific peer admission | [Per-connection callback](validation.md#application-verification-options) and [stage diagnostics](validation.md#decision-and-diagnostics) | Both adapters validate first and use the callback's certificate decision if supplied. Observed errors and chain trust remain unchanged. No skip or override flag. |
+| `TargetHost` plus SSC extensions | `RemoteX509Names`, `X509NameMap::MatchIssuer`, `X509PubKey` | [Additional reference identities and name-bound pins](identity.md#pins-and-opensf) | Both adapters return all matching target indices. OpenSF owns paired issuer rules, pinning and application authorization. |
+| `X509Store.Certificates`, `X509Chain.ChainElements`, validation callback | `RefreshIssuersIfNeeded` | [Issuer key restrictions](identity.md#issuer-keys-across-renewal) on the evaluated path, independent of trust anchors | [In-memory policy snapshots](../../tests/TlsPolicy.cppm) tested on both adapters. [Discovery and publication](opensf.md#issuer-store-refresh) stay with the caller. |
+| No direct `SslStream` ranking equivalent | `SecurityCredentials::AcquireSsl` | [Stateless credential selection](tls.md#selecting-credentials) | Ranked prepared bindings, exclusive expiration and per-candidate acquisition errors |
+| No direct `SslStream` reload equivalent | `RefreshX509CredentialsIfNeeded`, `CertDirMonitor` | [Caller-driven monitoring](tls.md#caller-driven-monitoring) | Refresh returns the published snapshot for notifications; the caller owns scheduling, coalescing and delivery |
+| `X509Certificate2` validity and key access, `X509ChainPolicy`, `X509ChainStatus` | `ReportCertHealthIfNeeded_LockHeld` | [Compose existing certificate and chain APIs](health.md) | Application policy; no separate SSC health API |
 
 ## Supporting operations and exclusions
 
@@ -101,5 +139,5 @@ the caller has permission to use the key.
 | `System.Formats.Asn1` | No standalone requirement | General-purpose ASN.1 reader/writer | Deferred |
 | Authenticode, `ProtectedData` | Windows-specific operations | Platform-only extensions | Deferred |
 | Certificate selection UI | Interactive prompts | No implicit UI in service processes | Excluded |
-| `SslStream` transport | Security negotiation, framing and connection state | Credentials only; no TLS protocol implementation | Excluded |
+| `SslStream` transport | Security negotiation, framing and connection state | SSC supplies credentials and peer verification; callers drive native TLS and transport I/O | Excluded |
 | Application authorization | ACLs, peer exceptions, RBAC and account derivation | Keep in [OpenSF](opensf.md) | Excluded |

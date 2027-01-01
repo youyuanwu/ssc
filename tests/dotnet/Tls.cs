@@ -94,6 +94,17 @@ static partial class Checks
             Check("untrusted", leaf, [], [root, upper, lower]);
             Check("expired", expired, [root], [lower, upper]);
             probe.Send("leaf", "");
+            switch (probe.Read("handshakes"))
+            {
+                case "openssl" when probe.Provider == "openssl":
+                    CheckTlsHandshakes(probe);
+                    break;
+                case "disabled":
+                    Console.WriteLine("  Contexts only (no OpenSSL TLS binding for this provider)");
+                    break;
+                default:
+                    throw new InvalidDataException("Unexpected TLS handshake capability");
+            }
         });
     }
 }

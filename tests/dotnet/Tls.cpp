@@ -9,7 +9,7 @@ void check_tls(const provider_context& ctx)
 {
     for (;;) {
         auto pem = read_text("leaf");
-        if (pem.empty()) return;
+        if (pem.empty()) break;
         auto context = [&] {
             auto key = read_key("pkcs8");
             auto identity = certificate_loader::load_pem(ctx, pem, pem_text(key)).value();
@@ -33,4 +33,11 @@ void check_tls(const provider_context& ctx)
             send("certificate", issuer.raw_data());
         }
     }
+#ifdef TEST_OPENSSL_TLS
+    if (ctx.selected_provider() == provider::openssl) {
+        std::cout << "handshakes=openssl" << std::endl;
+        return check_tls_handshakes(ctx);
+    }
+#endif
+    std::cout << "handshakes=disabled" << std::endl;
 }

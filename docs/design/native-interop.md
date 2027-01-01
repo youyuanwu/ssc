@@ -29,11 +29,9 @@ OpenSSL key. SSC's key export policy controls SSC APIs, not external SDK calls.
 
 `native_handle()` borrows from the binding. The caller must not free or
 reconfigure it. Retain the binding for every connection using that generation.
-For rotation, prepare a fresh binding before replacing the active one. Publish
-the snapshot and binding together; destroy failed candidates without changing
-the old generation. `on_change` observes success, not an opportunity to veto
-publication. A native consumer registers preparation as part of refresh, not
-as an `on_change` callback.
+For [explicit rotation](tls.md#explicit-refresh), keep the result of
+`current()` for each connection. The provider prepares a replacement before
+publication; failed candidates do not change the active generation.
 
 ### OpenSSL (Linux and Windows)
 
@@ -104,7 +102,53 @@ No revocation checks or downloads are requested.
 
 ## Peer verification
 
-### OpenSSL
+The [connection-scoped API](validation.md#connection-lifecycle) on both adapters
+freezes the options before negotiation and requires [full authentication](validation.md#full-authentication-and-resumption).
+Call `binding.begin_verification(options)`, then use only the returned
+context for that connection. Retain both objects through teardown.
+
+The [optional callback](validation.md#application-verification-options)
+decides certificate policy after validation. Its decision cannot override
+a failed handshake or provider failure. The raw bindings are unchanged.
+
+**OpenSSL:** use the context instead of calling `SSL_new`. Attach
+the transport BIOs to the context's borrowed `SSL*`; do not free, reset or
+reconfigure the verification settings on that handle. Drive the handshake
+and require `verify_remote_certificate()->accepted` after checking the
+result for errors. A rejected handshake may still have diagnostics.
+`SSL_get_verify_result` can retain a native error accepted by the callback.
+If no client certificate was sent, `verify_remote_certificate()` invokes
+the callback after negotiation, before application I/O.
+
+**Schannel:** the [transport](../../tests/SchannelEndpoint.cppm) drives
+`InitializeSecurityContextW` or `AcceptSecurityContext` with:
+
+- `credential_handle()` for the private credential, not the raw binding.
+- `native_handle()` as output `CtxtHandle` storage. Pass null for the prior
+  context on the first call, then the same handle on subsequent calls.
+- `request_flags()` plus transport buffer flags such as `ISC_REQ_ALLOCATE_MEMORY`
+  or `ASC_REQ_ALLOCATE_MEMORY`. On the client pass a mutable copy of
+  `target_name()` to SSPI. The server target is empty.
+
+An anonymous client can receive `SEC_I_INCOMPLETE_CREDENTIALS` when
+the server requests an optional certificate. Like
+[Windows `SslStream`](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/System.Net.Security/src/System/Net/Security/SslStream.Protocol.cs),
+continue `InitializeSecurityContextW` once with **empty input** on the
+same context. Retain the anonymous credential; do not replay the server
+flight, start a new connection or select a default certificate. This is
+not handshake success. A server requiring a client certificate can reject
+the empty response.
+
+The context deletes the security context before freeing its credential.
+Do not release either handle, start another negotiation on it or reuse a
+decision after renegotiation. Forward the final output token. Require both
+`SEC_E_OK` and a successful `verify_remote_certificate()` with `accepted`
+before releasing application data. Schannel checks the session, chain,
+name and optional callback **after** negotiation. The transport must
+close a rejected connection even if the other end saw handshake success.
+The [raw API](#schannel-windows) remains separate.
+
+### Raw OpenSSL binding
 
 Like .NET's [authentication options](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/System.Net.Security/src/System/Net/Security/SslAuthenticationOptions.cs),
 client bindings require a server certificate (`SSL_VERIFY_PEER`). The
@@ -151,4 +195,7 @@ The opt-in [Windows TLS matrix](../../tests/dotnet/README.md#windows-tls-handsha
 connects both adapters in either direction and compares the Windows side
 with `SslStream`. The transport must forward the final SSPI token even when
 negotiation has completed: it can contain a TLS 1.3 session ticket preceding
-the first application record.
+the first application record. The Schannel client processes that record
+with `DecryptMessage` and passes the `SECBUFFER_EXTRA` data back to
+`InitializeSecurityContextW` on `SEC_I_RENEGOTIATE`. This ticket handling
+does not authorize a second authentication cycle.

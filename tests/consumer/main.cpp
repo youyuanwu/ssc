@@ -14,6 +14,7 @@ int main() { return mixed_round_trip() ? 0 : 1; }
 #endif
 #ifdef USE_MODULES
 #include <chrono>
+#include <memory>
 #include <system_error>
 import ssc.cms;
 import ssc.tls;
@@ -61,23 +62,48 @@ int main()
     auto request = ssc::x509::certificate_request::create("CN=SSC Consumer", *ephemeral,
         ssc::crypto::signature_scheme::ecdsa_p256_sha256);
     if (!request) return 11;
-    auto identity = request->create_self_signed({}, {});
+    auto identity = request->create_self_signed({}, std::chrono::sys_seconds{} + std::chrono::days(1));
     if (!identity) return 12;
     auto context = ssc::tls::certificate_context::create(*identity);
     if (!context || !context->target_certificate().has_private_key() ||
         !context->intermediate_certificates().empty()) return 13;
 #ifdef USE_TLS_OPENSSL
-    auto binding = ssc::tls::openssl::binding::prepare(*context, ssc::tls::role::client);
-    if (!binding) return 14;
-    auto connection = SSL_new(binding->native_handle());
+    ssc::x509::certificate_collection identities(*ctx);
+    if (!identities.add(*identity)) return 14;
+    auto provider = ssc::tls::certificate_provider<ssc::tls::openssl::binding>::create(
+        [&] { return ssc::tls::certificate_inputs{identities}; }, ssc::tls::role::client,
+        [] { return std::chrono::sys_seconds{}; });
+    if (!provider || provider->refresh() != ssc::tls::refresh_status::unchanged) return 14;
+    auto snapshot = provider->current();
+    if (!snapshot) return 14;
+    auto update = provider->refresh_with_snapshot();
+    if (!update || update->status != ssc::tls::refresh_status::unchanged || update->active != *snapshot) return 14;
+    ssc::tls::ssl_client_authentication_options options{"service.test"};
+    options.additional_target_hosts = {"renewal.test"};
+    options.remote_certificate_validation_callback = [](const ssc::tls::peer_validation_context& peer) {
+        return peer.errors == ssc::tls::ssl_policy_errors::none && !peer.matched_target_indices.empty();
+    };
+    auto pending = update->active->credentials.begin_verification(options);
+    if (!pending || !pending->native_handle()) return 19;
+    auto early = pending->verify_remote_certificate();
+    if (early || early.error().code != ssc::errc::invalid_state) return 19;
+    auto connection = SSL_new((*snapshot)->credentials.native_handle());
     if (!connection) return 15;
     SSL_free(connection);
 #endif
 #ifdef USE_TLS_SCHANNEL
+    auto candidates = ssc::tls::certificate_selector::select<ssc::tls::schannel::binding>(
+        ssc::x509::certificate_collection(*ctx), {ssc::tls::role::server});
+    if (!candidates || !candidates->candidates.empty() || !candidates->errors.empty()) return 18;
     auto outbound = ssc::tls::schannel::binding::prepare_client();
     if (!outbound) return 16;
     CredHandle* credential = outbound->native_handle();
     if (!credential || !SecIsValidHandle(credential)) return 17;
+    auto session = outbound->begin_verification(ssc::tls::ssl_client_authentication_options{"service.test"});
+    if (!session || !session->credential_handle() || !session->native_handle() ||
+        !(session->request_flags() & ISC_REQ_MANUAL_CRED_VALIDATION)) return 20;
+    auto premature = session->verify_remote_certificate();
+    if (premature || premature.error().code != ssc::errc::invalid_state) return 20;
 #endif
     ssc::secure_buffer buffer(32);
     return ssc::random::fill(buffer.bytes()) ? 0 : 3;

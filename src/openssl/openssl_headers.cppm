@@ -14,6 +14,7 @@ module;
 #include <openssl/x509v3.h>
 #ifdef SSC_ENABLE_TLS_OPENSSL
 #include <openssl/ssl.h>
+#include <openssl/sslerr.h>
 #endif
 
 export module ssc.native.openssl:headers;
@@ -27,9 +28,18 @@ using ::OPENSSL_gmtime;
 using ::SSL_CTX, ::SSL_CTX_new, ::SSL_CTX_free, ::SSL_CTX_use_cert_and_key, ::SSL_CTX_check_private_key;
 using ::SSL_CTX_get_cert_store, ::SSL_CTX_set_verify, ::TLS_client_method, ::TLS_server_method, ::X509_check_purpose;
 using ::SSL_CTX_ctrl, ::SSL_CTX_set_cert_verify_callback, ::SSL_CTX_set_purpose, ::SSL_CTX_set_ex_data;
+using ::SSL_CTX_get_ex_data, ::SSL_CTX_set1_cert_store, ::SSL_CTX_set_info_callback, ::SSL_get_SSL_CTX;
+using ::SSL_CTX_set_options, ::SSL_CTX_set_num_tickets, ::SSL_CTX_set_max_early_data;
+using ::SSL, ::SSL_new, ::SSL_free, ::SSL_set_connect_state, ::SSL_set_accept_state, ::SSL_is_init_finished;
+using ::SSL_session_reused, ::SSL_get_verify_result, ::SSL_get0_peer_certificate, ::X509_chain_up_ref;
+using ::X509_check_host, ::X509_check_ip, ::X509_STORE_CTX_get0_cert, ::X509_get_ext_d2i;
 using ::CRYPTO_EX_DATA, ::X509_get_extended_key_usage, ::X509_dup, ::X509_delete_ext, ::X509_get_ext_by_NID;
 using ::X509_STORE_CTX_get0_untrusted, ::X509_STORE_CTX_set0_untrusted, ::X509_STORE_CTX_set_error;
 using ::X509_STORE_CTX_set_error_depth, ::X509_STORE_CTX_set_current_cert;
+using ::X509_STORE_CTX_get_verify_cb, ::X509_STORE_CTX_set_verify_cb;
+using ::X509_STORE_CTX_get_ex_data, ::SSL_get_ex_data_X509_STORE_CTX_idx;
+inline long (SSL_CTX_set_session_cache_mode)(SSL_CTX* ctx, long mode) { return SSL_CTX_set_session_cache_mode(ctx, mode); }
+inline long (SSL_CTX_get_session_cache_mode)(SSL_CTX* ctx) { return SSL_CTX_get_session_cache_mode(ctx); }
 int (SSL_CTX_get_ex_new_index)(long arg, void* data, CRYPTO_EX_new* create, CRYPTO_EX_dup* copy, CRYPTO_EX_free* free)
 {
     return SSL_CTX_get_ex_new_index(arg, data, create, copy, free);
@@ -71,7 +81,7 @@ using ::X509_get_serialNumber, ::X509_get_subject_name, ::X509_get_version, ::X5
 using ::X509_set_issuer_name, ::X509_set_pubkey, ::X509_set_subject_name, ::X509_set_version, ::X509_sign_ctx;
 using ::X509_STORE, ::X509_STORE_new, ::X509_STORE_free, ::X509_STORE_add_cert, ::X509_verify_cert;
 using ::X509_get_default_cert_file, ::X509_get_default_cert_dir, ::X509_get_default_cert_file_env, ::X509_get_default_cert_dir_env;
-using ::PEM_read_bio_X509, ::X509_cmp;
+using ::PEM_read_bio_X509, ::X509_cmp, ::X509_digest;
 using ::X509_STORE_CTX, ::X509_STORE_CTX_new, ::X509_STORE_CTX_free, ::X509_STORE_CTX_init, ::X509_STORE_CTX_set_time;
 using ::X509_STORE_CTX_get_error, ::X509_STORE_CTX_get_error_depth, ::X509_STORE_CTX_get0_chain;
 using ::X509_ALGOR, ::X509_ALGOR_free, ::X509_ALGOR_get0, ::X509_PUBKEY_get0_param, ::X509_SIG, ::X509_SIG_free;
@@ -157,6 +167,19 @@ namespace ssc::native::openssl::values {
 
 #ifdef SSC_ENABLE_TLS_OPENSSL
 inline constexpr auto ssl_verify_peer = SSL_VERIFY_PEER;
+inline constexpr auto ssl_verify_fail_if_no_peer_cert = SSL_VERIFY_FAIL_IF_NO_PEER_CERT;
+inline constexpr auto ssl_op_no_ticket = SSL_OP_NO_TICKET;
+inline constexpr auto ssl_op_no_renegotiation = SSL_OP_NO_RENEGOTIATION;
+inline constexpr auto ssl_sess_cache_off = SSL_SESS_CACHE_OFF;
+inline constexpr auto ssl_cb_write_alert = SSL_CB_WRITE_ALERT;
+inline constexpr auto err_lib_ssl = ERR_LIB_SSL;
+inline constexpr auto ssl_r_peer_did_not_return_a_certificate = SSL_R_PEER_DID_NOT_RETURN_A_CERTIFICATE;
+inline constexpr auto x509_check_flag_no_partial_wildcards = X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS;
+inline constexpr auto x509_check_flag_always_check_subject = X509_CHECK_FLAG_ALWAYS_CHECK_SUBJECT;
+inline constexpr auto x509_check_flag_never_check_subject = X509_CHECK_FLAG_NEVER_CHECK_SUBJECT;
+inline constexpr auto x509_v_err_hostname_mismatch = X509_V_ERR_HOSTNAME_MISMATCH;
+inline constexpr auto x509_v_err_ip_address_mismatch = X509_V_ERR_IP_ADDRESS_MISMATCH;
+inline constexpr auto x509_v_err_application_verification = X509_V_ERR_APPLICATION_VERIFICATION;
 inline constexpr auto ssl_ctrl_mode = SSL_CTRL_MODE;
 inline constexpr auto ssl_mode_no_auto_chain = SSL_MODE_NO_AUTO_CHAIN;
 inline constexpr auto x509_purpose_ssl_client = X509_PURPOSE_SSL_CLIENT;

@@ -5,7 +5,7 @@ sealed class Probe(Process process, string provider)
     public string Provider => provider;
 
     public static void Run(string executable, string suite, IReadOnlyList<string> args, Action<Probe> check,
-        string? opensslTrustFile = null, string? opensslTrustDirectory = null)
+        string? opensslTrustFile = null, string? opensslTrustDirectory = null, string? home = null)
     {
         var start = new ProcessStartInfo(Path.GetFullPath(executable))
         {
@@ -15,6 +15,7 @@ sealed class Probe(Process process, string provider)
             StandardInputEncoding = new UTF8Encoding(false),
             ArgumentList = { "--" + suite }
         };
+        if (home != null) start.Environment["HOME"] = home;
         if (opensslTrustFile != null)
         {
             start.Environment["SSL_CERT_FILE"] = opensslTrustFile;
@@ -39,6 +40,8 @@ sealed class Probe(Process process, string provider)
             process.WaitForExit();
             if (process.ExitCode != 0 || providers.Count == 0)
                 throw new InvalidDataException($"{label}: SSC probe failed (exit {process.ExitCode})");
+            if (suite == "windows-tls" && !providers.SetEquals(["provider=cng", "provider=openssl"]))
+                throw new InvalidDataException($"{label}: expected both CNG and OpenSSL client roles");
         }
         finally
         {

@@ -1,5 +1,6 @@
 import std;
 import ssc.tls.schannel;
+import ssc.tls.validation;
 import ssc.native.windows;
 import ssc.crypto.windows;
 import ssc.x509.backend;
@@ -51,16 +52,53 @@ static result<void> check_identity(const x509::certificate& target, role usage,
     return {};
 }
 
-struct binding::state {
-    role usage;
-    std::optional<x509::certificate_collection> trust;
-    x509::certificate_collection_limits peer_limits;
-    std::optional<x509::certificate> identity;
-    std::optional<x509::certificate> leaf;
+struct credential {
     CredHandle handle{};
     bool acquired = false;
 
-    ~state() { if (acquired) FreeCredentialsHandle(&handle); }
+    credential() = default;
+    credential(const credential&) = delete;
+    credential& operator=(const credential&) = delete;
+    ~credential() { if (acquired) FreeCredentialsHandle(&handle); }
+
+    result<void> acquire(role usage, const std::optional<x509::certificate>& leaf, bool isolated)
+    {
+        const bool client = usage == role::client;
+        SCH_CREDENTIALS credentials{};
+        credentials.dwVersion = SCH_CREDENTIALS_VERSION;
+        credentials.dwFlags = SCH_USE_STRONG_CRYPTO | SCH_SEND_AUX_RECORD |
+            SCH_CRED_CACHE_ONLY_URL_RETRIEVAL_ON_CREATE | SCH_CRED_CACHE_ONLY_URL_RETRIEVAL |
+            (client ? SCH_CRED_NO_DEFAULT_CREDS | SCH_CRED_MANUAL_CRED_VALIDATION : SCH_CRED_NO_SYSTEM_MAPPER);
+        if (isolated && !client) credentials.dwFlags |= SCH_CRED_DISABLE_RECONNECTS;
+        auto cert = leaf ? x509::detail::windows_handle(*leaf) : nullptr;
+        if (cert) {
+            credentials.cCreds = 1;
+            credentials.paCred = &cert;
+        }
+        std::wstring package(UNISP_NAME_W);
+        TimeStamp expiry{};
+        auto status = AcquireCredentialsHandleW(nullptr, package.data(),
+            client ? SECPKG_CRED_OUTBOUND : SECPKG_CRED_INBOUND, nullptr, &credentials,
+            nullptr, nullptr, &handle, &expiry);
+        if (status) return failure("AcquireCredentialsHandleW", status);
+        acquired = true;
+        return {};
+    }
+};
+
+struct binding::state {
+    role usage;
+    std::optional<x509::certificate_collection> anonymous_trust;
+    x509::certificate_collection_limits peer_limits;
+    std::optional<certificate_context> context;
+    crypto::detail::ncrypt_key_name key_name{};
+    std::optional<x509::certificate> leaf;
+    credential raw;
+
+    const std::optional<x509::certificate_collection>& trust() const
+    {
+        return context ? context->trust_ : anonymous_trust;
+    }
 
     result<void> install(const certificate_context& context)
     {
@@ -79,35 +117,18 @@ struct binding::state {
         auto verified = staged->get_private_key();
         if (!verified) return std::unexpected(verified.error());
         leaf = std::move(*staged);
-        identity = target;
+        key_name = std::move(*name);
+        this->context = context;
         return {};
     }
 
     result<void> acquire()
     {
-        if (trust) {
-            auto checked = x509::detail::backend::check_chain_store(*trust, provider::cng, peer_limits);
+        if (trust()) {
+            auto checked = x509::detail::backend::check_chain_store(*trust(), provider::cng, peer_limits);
             if (!checked) return checked;
         }
-        const bool client = usage == role::client;
-        SCH_CREDENTIALS credentials{};
-        credentials.dwVersion = SCH_CREDENTIALS_VERSION;
-        credentials.dwFlags = SCH_USE_STRONG_CRYPTO | SCH_SEND_AUX_RECORD |
-            SCH_CRED_CACHE_ONLY_URL_RETRIEVAL_ON_CREATE | SCH_CRED_CACHE_ONLY_URL_RETRIEVAL |
-            (client ? SCH_CRED_NO_DEFAULT_CREDS | SCH_CRED_MANUAL_CRED_VALIDATION : SCH_CRED_NO_SYSTEM_MAPPER);
-        auto cert = leaf ? x509::detail::windows_handle(*leaf) : nullptr;
-        if (cert) {
-            credentials.cCreds = 1;
-            credentials.paCred = &cert;
-        }
-        std::wstring package(UNISP_NAME_W);
-        TimeStamp expiry{};
-        auto status = AcquireCredentialsHandleW(nullptr, package.data(),
-            client ? SECPKG_CRED_OUTBOUND : SECPKG_CRED_INBOUND, nullptr, &credentials,
-            nullptr, nullptr, &handle, &expiry);
-        if (status) return failure("AcquireCredentialsHandleW", status);
-        acquired = true;
-        return {};
+        return raw.acquire(usage, leaf, false);
     }
 };
 
@@ -116,9 +137,16 @@ binding::binding(binding&&) noexcept = default;
 binding& binding::operator=(binding&&) noexcept = default;
 binding::~binding() = default;
 
+bool binding::same_credential(const binding& other) const
+{
+    return state_->key_name.location == other.state_->key_name.location &&
+        state_->key_name.name == other.state_->key_name.name &&
+        state_->context->same_material(*other.state_->context);
+}
+
 CredHandle* binding::native_handle() const & noexcept
 {
-    return state_ ? &state_->handle : nullptr;
+    return state_ ? &state_->raw.handle : nullptr;
 }
 
 result<binding> binding::prepare(const certificate_context& context, role usage)
@@ -131,7 +159,6 @@ result<binding> binding::prepare(const certificate_context& context, role usage)
     }
     auto value = std::make_unique<state>();
     value->usage = usage;
-    value->trust = context.trust_;
     if (auto status = value->install(context); !status) return std::unexpected(status.error());
     if (auto status = value->acquire(); !status) return std::unexpected(status.error());
     return binding(std::move(value));
@@ -141,7 +168,7 @@ result<binding> binding::prepare_client(std::optional<certificate_trust> trust)
 {
     auto value = std::make_unique<state>();
     value->usage = role::client;
-    if (trust) value->trust = std::move(trust->certificates_);
+    if (trust) value->anonymous_trust = std::move(trust->certificates_);
     if (auto status = value->acquire(); !status) return std::unexpected(status.error());
     return binding(std::move(value));
 }
@@ -176,37 +203,171 @@ static result<void> peer_issuers(const provider_context& ctx, PCCERT_CONTEXT pee
     }
 }
 
+static x509::chain_policy default_policy(const provider_context& ctx,
+    const std::optional<x509::certificate_collection>& trust)
+{
+    x509::chain_policy policy(ctx);
+    if (trust) {
+        policy.trust_mode = x509::chain_trust_mode::custom_root_trust;
+        policy.custom_trust_store = *trust;
+    }
+    return policy;
+}
+
+static result<peer_validation_result> evaluate(CtxtHandle& connection, const provider_context& ctx,
+    std::span<std::wstring> targets, bool required, x509::chain_policy& policy, x509::certificate_collection_limits limits,
+    const remote_certificate_validation_callback& callback)
+{
+    using enum x509::chain_status_flags;
+    const bool offline = policy.revocation_mode == x509::revocation_mode::offline;
+    PCCERT_CONTEXT remote = nullptr;
+    auto status = QueryContextAttributesW(&connection, SECPKG_ATTR_REMOTE_CERT_CONTEXT, &remote);
+    if (status == SEC_E_NO_CREDENTIALS) return detail::missing_peer(required, callback);
+    if (status) return failure("QueryContextAttributesW(remote certificate)", status);
+    cert_owner owner(remote, CertFreeCertificateContext);
+    if (!remote) return std::unexpected(error{errc::provider_failure, "Schannel remote certificate", error_source::sspi});
+    auto leaf = x509::certificate_loader::load(ctx, encoded(remote));
+    if (!leaf) return std::unexpected(leaf.error());
+    auto issuers = peer_issuers(ctx, remote, policy.extra_store, limits);
+    if (!issuers) return std::unexpected(issuers.error());
+    auto signing = permits_signing(*leaf);
+    if (!signing) return std::unexpected(signing.error());
+    std::optional<std::vector<std::size_t>> matches;
+    auto path = x509::detail::windows_peer_chain(*leaf, policy, targets, matches);
+    if (!path) return std::unexpected(path.error());
+    if (!*signing) {
+        path->elements.front().status = path->elements.front().status | not_valid_for_usage;
+        path->status = path->status | not_valid_for_usage;
+        path->trusted = false;
+    }
+    return detail::evaluate_peer(std::move(*path), offline, !targets.empty(), std::move(matches), callback);
+}
+
 result<bool> binding::verify_peer(CtxtHandle& connection, std::string_view expected_host) const
 {
     if (!state_) return std::unexpected(error{errc::invalid_state, "Schannel TLS binding"});
     const bool client = state_->usage == role::client;
-    if ((client && expected_host.empty()) || (!client && !expected_host.empty())) {
-        return std::unexpected(error{errc::invalid_argument, "TLS expected host"});
+    if (!client && !expected_host.empty()) return std::unexpected(error{errc::invalid_argument, "TLS expected host"});
+    std::vector<std::wstring> targets;
+    if (client) {
+        auto name = x509::detail::windows_server_name(expected_host);
+        if (!name) return std::unexpected(name.error());
+        targets.push_back(std::move(*name));
     }
-    PCCERT_CONTEXT remote = nullptr;
-    auto status = QueryContextAttributesW(&connection, SECPKG_ATTR_REMOTE_CERT_CONTEXT, &remote);
-    if (status == SEC_E_NO_CREDENTIALS) return false;
-    if (status) return failure("QueryContextAttributesW(remote certificate)", status);
-    cert_owner peer(remote, CertFreeCertificateContext);
-    if (!peer) return false;
     auto ctx = provider_context::create(provider::cng);
     if (!ctx) return std::unexpected(ctx.error());
-    auto leaf = x509::certificate_loader::load(*ctx, encoded(remote));
-    if (!leaf) return std::unexpected(leaf.error());
-    x509::chain_policy policy(*ctx);
+    auto policy = default_policy(*ctx, state_->trust());
     policy.application_policy = {client ? eku::server_auth : eku::client_auth};
-    if (state_->trust) {
-        policy.trust_mode = x509::chain_trust_mode::custom_root_trust;
-        policy.custom_trust_store = *state_->trust;
+    return evaluate(connection, *ctx, targets, true, policy, state_->peer_limits, {}).transform(
+        [](const peer_validation_result& peer) { return peer.accepted; });
+}
+
+struct verification_context::state {
+    provider_context provider;
+    std::vector<std::wstring> targets;
+    bool required;
+    x509::chain_policy policy;
+    x509::certificate_collection_limits peer_limits;
+    remote_certificate_validation_callback callback;
+    std::optional<result<peer_validation_result>> outcome;
+    credential credentials;
+    CtxtHandle connection{};
+
+    ~state() { if (SecIsValidHandle(&connection)) DeleteSecurityContext(&connection); }
+};
+
+verification_context::verification_context(std::unique_ptr<state> value) noexcept : state_(std::move(value)) {}
+verification_context::verification_context(verification_context&&) noexcept = default;
+verification_context& verification_context::operator=(verification_context&&) noexcept = default;
+verification_context::~verification_context() = default;
+
+CredHandle* verification_context::credential_handle() const & noexcept
+{
+    return state_ ? &state_->credentials.handle : nullptr;
+}
+
+CtxtHandle* verification_context::native_handle() const & noexcept
+{
+    return state_ ? &state_->connection : nullptr;
+}
+
+std::wstring_view verification_context::target_name() const & noexcept
+{
+    return state_ && !state_->targets.empty() ? std::wstring_view(state_->targets.front()) : std::wstring_view{};
+}
+
+unsigned long verification_context::request_flags() const noexcept
+{
+    if (!state_) return 0;
+    if (!state_->targets.empty()) {
+        return ISC_REQ_STREAM | ISC_REQ_REPLAY_DETECT | ISC_REQ_SEQUENCE_DETECT |
+            ISC_REQ_CONFIDENTIALITY | ISC_REQ_MANUAL_CRED_VALIDATION;
     }
-    auto issuers = peer_issuers(*ctx, remote, policy.extra_store, state_->peer_limits);
-    if (!issuers) return std::unexpected(issuers.error());
-    auto signing = permits_signing(*leaf);
-    if (!signing || !*signing) return signing;
-    if (client) return x509::detail::windows_verify_server(*leaf, policy, expected_host);
-    auto path = x509::chain::build(*leaf, policy);
-    if (!path) return std::unexpected(path.error());
-    return path->trusted;
+    return ASC_REQ_STREAM | ASC_REQ_REPLAY_DETECT | ASC_REQ_SEQUENCE_DETECT | ASC_REQ_CONFIDENTIALITY |
+        ASC_REQ_EXTENDED_ERROR | (state_->required ? ASC_REQ_MUTUAL_AUTH : 0);
+}
+
+result<peer_validation_result> verification_context::verify_remote_certificate() const
+{
+    if (!state_) return std::unexpected(error{errc::invalid_state, "TLS verification context"});
+    auto& s = *state_;
+    if (s.outcome) return *s.outcome;
+    if (!SecIsValidHandle(&s.connection)) return std::unexpected(error{errc::invalid_state, "TLS handshake incomplete"});
+    SecPkgContext_SessionInfo session{};
+    auto status = QueryContextAttributesW(&s.connection, SECPKG_ATTR_SESSION_INFO, &session);
+    if (status == SEC_E_INVALID_HANDLE) return std::unexpected(error{errc::invalid_state, "TLS handshake incomplete"});
+    if (status) return failure("QueryContextAttributesW(session info)", status);
+    if (session.dwFlags & SSL_SESSION_RECONNECT) {
+        return std::unexpected(error{errc::invalid_state, "TLS full verification required"});
+    }
+    // A callback cannot recursively evaluate the same connection.
+    s.outcome = std::unexpected(error{errc::invalid_state, "TLS verification in progress"});
+    s.outcome = evaluate(s.connection, s.provider, s.targets, s.required, s.policy, s.peer_limits, s.callback);
+    return *s.outcome;
+}
+
+result<verification_context> binding::begin_verification(ssl_client_authentication_options options) const
+{
+    return begin(role::client, detail::target_hosts(options), true, std::move(options.certificate_chain_policy),
+        std::move(options.remote_certificate_validation_callback));
+}
+
+result<verification_context> binding::begin_verification(ssl_server_authentication_options options) const
+{
+    return begin(role::server, {}, options.client_certificate_required, std::move(options.certificate_chain_policy),
+        std::move(options.remote_certificate_validation_callback));
+}
+
+result<verification_context> binding::begin(role usage, std::vector<std::string> hosts, bool required,
+    std::optional<x509::chain_policy> policy, remote_certificate_validation_callback callback) const
+{
+    if (!state_) return std::unexpected(error{errc::invalid_state, "Schannel TLS binding"});
+    if (usage != state_->usage) {
+        return std::unexpected(error{errc::invalid_argument, "TLS authentication options"});
+    }
+    const bool client = usage == role::client;
+    std::vector<std::wstring> targets;
+    for (const auto& host : hosts) {
+        auto name = x509::detail::windows_server_name(host);
+        if (!name) return std::unexpected(name.error());
+        targets.push_back(std::move(*name));
+    }
+    auto ctx = provider_context::create(provider::cng);
+    if (!ctx) return std::unexpected(ctx.error());
+    if (!policy) policy = default_policy(*ctx, state_->trust());
+    if (policy->extra_store.empty()) policy->extra_store = x509::certificate_collection(*ctx);
+    const auto purpose = client ? eku::server_auth : eku::client_auth;
+    if (!std::ranges::contains(policy->application_policy, purpose)) policy->application_policy.emplace_back(purpose);
+    x509::certificate_collection_limits limits;
+    auto checked = x509::detail::backend::check_chain_policy(*policy, provider::cng, &limits);
+    if (!checked) return std::unexpected(checked.error());
+    auto value = std::make_unique<verification_context::state>(*ctx, std::move(targets), required,
+        std::move(*policy), limits, std::move(callback));
+    SecInvalidateHandle(&value->connection);
+    // A fresh credential keeps the client cache separate even from a warm raw binding.
+    auto acquired = value->credentials.acquire(usage, state_->leaf, true);
+    if (!acquired) return std::unexpected(acquired.error());
+    return verification_context(std::move(value));
 }
 
 }

@@ -105,6 +105,7 @@ re-export internal modules.
 | `ssc_crypto_internal` | [`ssc.crypto.windows`](../../src/windows/cng_keys.cppm), [`ssc.crypto.openssl`](../../src/openssl/openssl_keys.cppm) | Enabled key providers and native certificate signing bridges |
 | `ssc_crypto` | [`ssc.crypto.hash`](../../src/crypto/hash.cppm) | Hash state, digest and HMAC contracts |
 | `ssc_x509_internal` | [`ssc.x509.backend`](../../src/x509/backend.cppm) | Provider dispatch and shared [contracts](../../src/x509/types.cppm) |
+| `ssc_tls_internal` | [`ssc.tls.validation`](../../src/tls/validation.cppm) | Shared TLS stage reporting, certificate absence and final callback decision |
 | `ssc_x509` | [`ssc.x509.der`](../../src/x509/der.cppm) | Certificate-specific structural checks |
 | `ssc_x509` | [`ssc.x509.pkcs12`](../../src/x509/pkcs12.cppm) | Staged PFX processing, native integrity checks and export |
 | `ssc_x509` | [`ssc.x509.input`](../../src/x509/input.cppm), [`ssc.x509.file`](../../src/x509/file.cppm) | Certificate PEM decoding, input limits, bounded reads and private file publication |
@@ -160,7 +161,8 @@ macros, parenthesize the wrapper name in the declaration to suppress expansion,
 but call the macro normally in the body. Capture object-like macro values in
 the partition's non-exported `values` namespace. The primary interface can
 then declare typed constants with the original names because imports do not
-bring macros into scope.
+bring macros into scope. Keep library logic such as TLS handshake policy
+and alert interpretation in the provider implementation, not the SDK modules.
 
 Keep Windows structure-layout switches such as
 `CMSG_ENVELOPED_ENCODE_INFO_HAS_CMS_FIELDS` in the headers partition.

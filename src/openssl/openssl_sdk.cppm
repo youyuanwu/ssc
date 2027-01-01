@@ -5,6 +5,19 @@ export namespace ssc::native::openssl {
 
 #ifdef SSC_ENABLE_TLS_OPENSSL
 inline constexpr auto SSL_VERIFY_PEER = values::ssl_verify_peer;
+inline constexpr auto SSL_VERIFY_FAIL_IF_NO_PEER_CERT = values::ssl_verify_fail_if_no_peer_cert;
+inline constexpr auto SSL_OP_NO_TICKET = values::ssl_op_no_ticket;
+inline constexpr auto SSL_OP_NO_RENEGOTIATION = values::ssl_op_no_renegotiation;
+inline constexpr auto SSL_SESS_CACHE_OFF = values::ssl_sess_cache_off;
+inline constexpr auto SSL_CB_WRITE_ALERT = values::ssl_cb_write_alert;
+inline constexpr auto ERR_LIB_SSL = values::err_lib_ssl;
+inline constexpr auto SSL_R_PEER_DID_NOT_RETURN_A_CERTIFICATE = values::ssl_r_peer_did_not_return_a_certificate;
+inline constexpr auto X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS = values::x509_check_flag_no_partial_wildcards;
+inline constexpr auto X509_CHECK_FLAG_ALWAYS_CHECK_SUBJECT = values::x509_check_flag_always_check_subject;
+inline constexpr auto X509_CHECK_FLAG_NEVER_CHECK_SUBJECT = values::x509_check_flag_never_check_subject;
+inline constexpr auto X509_V_ERR_HOSTNAME_MISMATCH = values::x509_v_err_hostname_mismatch;
+inline constexpr auto X509_V_ERR_IP_ADDRESS_MISMATCH = values::x509_v_err_ip_address_mismatch;
+inline constexpr auto X509_V_ERR_APPLICATION_VERIFICATION = values::x509_v_err_application_verification;
 inline constexpr auto SSL_CTRL_MODE = values::ssl_ctrl_mode;
 inline constexpr auto SSL_MODE_NO_AUTO_CHAIN = values::ssl_mode_no_auto_chain;
 inline constexpr auto X509_PURPOSE_SSL_CLIENT = values::x509_purpose_ssl_client;

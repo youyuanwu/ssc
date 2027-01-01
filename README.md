@@ -1,7 +1,14 @@
 # SSC
 
-A standalone C++23 library with matching named modules and traditional
-headers. Available components:
+SSC is a standalone C++23 library for certificates, cryptography and TLS
+credentials. Named modules and traditional headers expose the same API.
+
+**Standalone v1 is feature-complete.** The public API is frozen for v1.
+Remaining work focuses on fixes, validation and documentation, not new
+features. See the [v1 scope and known limitations](docs/design/api-parity.md#standalone-v1-status)
+before choosing a provider or deployment configuration.
+
+## Components
 
 | Module | Header | Functionality |
 | --- | --- | --- |
@@ -9,9 +16,9 @@ headers. Available components:
 | `ssc.crypto` | `<ssc/crypto.hpp>` | Provider selection, one-shot and incremental SHA-256/384/512, HMAC-SHA256/512, ephemeral RSA and EC keys, named Windows keys, encrypted and plain PKCS#8, signatures, public key inspection, SPKI export and fingerprints |
 | `ssc.x509` | `<ssc/x509.hpp>` | Self-signed certificates, public DER/PEM certificates, private key association, names, validity, serials, version, signature OID, SHA-2 fingerprints, legacy SHA-1 lookup, raw and typed extensions, PEM and PKCS#7 collections, single-identity PFX, memory, directory and Windows system stores, typed searches |
 | `ssc.cms` | `<ssc/cms.hpp>` | Multi-recipient RSA-OAEP SHA-256/AES-256-CBC EnvelopedData and single-signer attached or detached SignedData |
-| `ssc.tls` | `<ssc/tls.hpp>` | Offline TLS certificate contexts with a retained local identity and ordered public issuers |
-| `ssc.tls.openssl` | `<ssc/tls/openssl.hpp>` | Optional client and server `SSL_CTX` bindings on Linux and Windows |
-| `ssc.tls.schannel` | `<ssc/tls/schannel.hpp>` | Optional Windows SSPI credentials and post-handshake peer verification |
+| `ssc.tls` | `<ssc/tls.hpp>` | Offline certificate contexts, ranked selection, credential rotation, authentication options and peer validation results |
+| `ssc.tls.openssl` | `<ssc/tls/openssl.hpp>` | OpenSSL credentials, connection-scoped verification and peer diagnostics on Linux and Windows |
+| `ssc.tls.schannel` | `<ssc/tls/schannel.hpp>` | Windows SSPI credentials, connection-scoped verification and peer diagnostics |
 
 [Offline chain validation](docs/design/validation.md) supports system trust,
 custom roots and application policies. [Hostname matching](docs/design/identity.md#names)
@@ -154,6 +161,67 @@ Like .NET's `SslStreamCertificateContext`, this prepares a local identity,
 a context. See [offline construction and custom trust](docs/design/tls.md).
 Handshakes remain the transport's responsibility.
 
+## Select a TLS identity from overlapping renewals
+
+Filter the store first, then select using the intended native binding. For
+example, with an OpenSSL-backed `store`:
+
+```cpp
+import ssc.tls.openssl;
+
+auto matches = store.certificates().value()
+    .find(ssc::x509::by_dns_san{"service.example.com"}).value();
+ssc::tls::selection_policy policy;
+policy.usage = ssc::tls::role::server;
+auto selected = ssc::tls::certificate_selector::select<ssc::tls::openssl::binding>(
+    matches, policy).value();
+```
+
+Inspect `selected.errors` for failed input indices and native diagnostics.
+If `selected.candidates` is empty, there is no usable identity. Otherwise
+`selected.candidates.front().credentials` is the already-prepared binding
+for the latest-expiring usable certificate. Keep it alive for its connections.
+For Windows CNG, import `ssc.tls.schannel` and select `ssc::tls::schannel::binding`.
+This [stateless selection](docs/design/tls.md#selecting-credentials) does not
+watch stores or replace active connections.
+
+## Refresh TLS credentials
+
+Supply a loader that returns a fresh set of matching identities on every
+call. For example, with an open Windows certificate store:
+
+```cpp
+#include <expected>
+#include <utility>
+import ssc.tls.schannel;
+
+using provider = ssc::tls::certificate_provider<ssc::tls::schannel::binding>;
+auto load = [&store]() -> ssc::result<ssc::tls::certificate_inputs> {
+    auto all = store.certificates();
+    if (!all) return std::unexpected(all.error());
+    auto matches = all->find(ssc::x509::by_dns_san{"service.example.com"});
+    if (!matches) return std::unexpected(matches.error());
+    return ssc::tls::certificate_inputs{std::move(*matches)};
+};
+auto server = provider::create(load, ssc::tls::role::server).value();
+auto active = server.current().value(); // Retain for this connection.
+auto handle = active->credentials.native_handle();
+```
+
+Creation and refresh rank all matches but stop at the first successful
+native acquisition. `server.selection_errors()` reports only the failures
+encountered along the way. Use the stateless selector for exhaustive results.
+
+Keep the captured store alive. Schedule `server.refresh()` from your own
+timer or watcher and check its result. For change notifications, call
+`server.refresh_with_snapshot()` instead: when `status` is `replaced`,
+`active` is the exact snapshot published by that scan. SSC does not start
+threads or coalesce events. See [caller-driven monitoring](docs/design/tls.md#caller-driven-monitoring).
+
+New connections take a fresh `current()`; existing ones keep their own
+snapshot. A failed or empty scan does not withdraw an unexpired credential.
+Use `withdraw()` to stop new use explicitly.
+
 ## Bind an identity to OpenSSL
 
 Build with `SSC_ENABLE_OPENSSL=ON` and `SSC_ENABLE_TLS_OPENSSL=ON`. The
@@ -170,17 +238,30 @@ For headers, omit `modules` and link `ssc::tls_openssl`. Include
 ```cpp
 auto binding = ssc::tls::openssl::binding::prepare(context, ssc::tls::role::client);
 if (!binding) return 1;
-std::unique_ptr<SSL, decltype(&SSL_free)> connection(SSL_new(binding->native_handle()), SSL_free);
-if (!connection || X509_VERIFY_PARAM_set1_host(SSL_get0_param(connection.get()), "service.test", 0) != 1)
-    return 2;
+ssc::tls::ssl_client_authentication_options options{"service.test"};
+auto connection = binding->begin_verification(options);
+if (!connection) return 2;
+if (!negotiate(connection->native_handle())) return 3; // Application supplies handshake I/O.
+auto peer = connection->verify_remote_certificate();
+if (!peer || !peer->accepted) return 4;
 ```
 
-Keep the binding alive while using its connections. Clients require a trusted
-server certificate. Missing issuers can come from the trust snapshot or
-system sources without becoming anchors. Any EKU permits either TLS role,
-subject to the other certificate checks. **Set the expected DNS name or IP on each connection**
-before the handshake. Servers do not request client certificates by default.
-See [peer verification and native handle ownership](docs/design/native-interop.md).
+Keep the binding alive and borrow the connection's `SSL*` for I/O only.
+Supply the expected DNS name or IP independently of the peer; SNI is
+separate. For a server binding use `ssl_server_authentication_options{true}`
+to require mutual TLS. The default server does not request a client certificate.
+Check both handshake success and `accepted`, not just the absence of TLS
+errors. Both adapters check `target_host` and any `additional_target_hosts`
+and report all matching indices. Alternatives do not change routing or SNI.
+
+**Callback migration:** `remote_certificate_validation_callback` now takes
+one borrowed `peer_validation_context`, not a certificate and chain pair.
+Validation always runs. Installing a callback makes it responsible for the
+final certificate policy decision, including errors and absent certificates.
+Leave it unset for the default policy. See the [migration example](docs/design/validation.md#application-verification-options).
+
+See [verification options and results](docs/design/validation.md#connection-lifecycle)
+and the [raw `SSL_CTX` alternative](docs/design/native-interop.md#peer-verification).
 
 ## Bind credentials to Windows Schannel
 
@@ -191,17 +272,21 @@ or request `modules tls_schannel` and link `ssc::tls_schannel_modules`.
 ```cpp
 import ssc.tls.schannel;
 
-auto server = ssc::tls::schannel::binding::prepare(context, ssc::tls::role::server);
 auto client = ssc::tls::schannel::binding::prepare_client(); // no client certificate
+if (!client) return 1;
+auto connection = client->begin_verification(ssc::tls::ssl_client_authentication_options{"service.test"});
+if (!connection) return 2;
+if (!negotiate_sspi(*connection)) return 3; // Application supplies SSPI token I/O.
+auto peer = connection->verify_remote_certificate();
+if (!peer || !peer->accepted) return 4;
 ```
 
-Check preparation results before borrowing `native_handle()` for SSPI.
+Use the [connection's SSPI inputs](docs/design/native-interop.md#peer-verification),
+not the binding's raw handle. **SSPI negotiation is not peer verification.**
+For a server, use `binding::prepare(context, role::server)` and
+`ssl_server_authentication_options`. Set `client_certificate_required` for mutual TLS.
 Local identities require a named Software KSP key. SSC never installs
 intermediates; selected intermediates must already be available to Windows.
-**SSPI negotiation is not peer verification.** Before exchanging application
-data, check `auto verified = client->verify_peer(connection, "service.test");`
-and reject on `!verified || !*verified`. For mutual TLS, also request and
-[verify the client certificate](docs/design/native-interop.md#schannel-windows).
 The opt-in [Windows handshake checker](tests/dotnet/README.md#windows-tls-handshakes)
 compares both TLS directions with .NET `SslStream` using disposable CurrentUser keys.
 

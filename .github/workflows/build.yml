@@ -63,6 +63,7 @@ jobs:
           } elseif ('${{ matrix.preset }}' -eq 'linux-dev') {
               cmake --build $dir --target ssc_dotnet_probe
               dotnet run --project tests/dotnet --artifacts-path "$dir/tests/dotnet" -- "$dir/tests/ssc_dotnet_probe" --suite revocation
+              dotnet run --project tests/dotnet --artifacts-path "$dir/tests/dotnet" --no-build -- "$dir/tests/ssc_dotnet_probe" --suite chains
               dotnet run --project tests/dotnet --artifacts-path "$dir/tests/dotnet" --no-build -- "$dir/tests/ssc_dotnet_probe" --suite crls
               dotnet run --project tests/dotnet --artifacts-path "$dir/tests/dotnet" --no-build -- "$dir/tests/ssc_dotnet_probe" --suite discovery
               dotnet run --project tests/dotnet --artifacts-path "$dir/tests/dotnet" --no-build -- "$dir/tests/ssc_dotnet_probe" --suite tls

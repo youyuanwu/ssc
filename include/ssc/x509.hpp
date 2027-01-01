@@ -215,6 +215,7 @@ private:
     friend class certificate;
     friend class certificate_request;
     friend class chain;
+    friend struct detail::backend;
     friend struct detail::crl_impl;
     static bool valid_oid(std::string_view oid);
     static result<void> check_purpose_oids(std::span<const std::string> purposes);

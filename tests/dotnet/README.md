@@ -53,11 +53,20 @@ Supply only public certificates, one per file.
 | `crls` | Bidirectional CRL signing, inspection, signature verification, serial lookup, DER and PEM interoperability | [C#](Crls.cs) / [C++](Crls.cpp) |
 | `discovery` | AIA method filtering, CDP full-name URIs, raw DER and criticality in both directions | [C#](Discovery.cs) / [C++](Discovery.cpp) |
 | `revocation` | Offline status and scope against .NET, supplied CRLs, issuer authorization, time boundaries, conflicting evidence and [Linux cached CRLs](CachedRevocation.cs) | [C#](Revocation.cs) / [C++](Chains.cpp) |
-| `tls` | Offline local identity, key retention, ordered issuers and provider-specific root handling | [C#](Tls.cs) / [C++](Tls.cpp) |
+| `tls` | Offline local identity, key retention, ordered issuers, root handling and [live TLS verification](#portable-tls-handshakes) when the OpenSSL TLS adapter is enabled | [C#](Tls.cs) / [C++](Tls.cpp) |
 | `enveloped` | CMS encryption and decryption with two RSA recipients | [C#](Enveloped.cs) / [C++](Enveloped.cpp) |
 | `signatures` | Key interchange, raw signatures and self-signed certificates | [C#](Signatures.cs) / [C++](Signatures.cpp) |
 | `signed` | Attached and detached CMS signatures | [C#](Signed.cs) / [C++](Signed.cpp) |
 | `pkcs12` | PFX exchange, key association, PFX and encrypted PEM files, resource limits and rejection cases | [C#](Pkcs12.cs) / [C++](Pkcs12.cpp) |
+
+The chain suite compares [self-signed anchor rollover](../../docs/design/validation.md#self-signed-anchor-rollover)
+in both orders using public-only certificates. It distinguishes same-key
+renewal, a new key under the same subject, and a distinct subject, with
+and without authority key identifiers. Windows .NET uses Crypt32 even when
+the SSC probe tests OpenSSL. For ambiguous pairs the probe also runs
+[OpenSSL directly](../OpenSSLAnchors.cppm) to identify which anchor is
+trusted rather than assuming a fixed order. Linux .NET must agree with
+that verdict; Windows .NET must trust both configured anchors.
 
 The chain suite sets `SSL_CERT_FILE` and `SSL_CERT_DIR` only for its native
 child, checking empty paths, mixed bundles, plain PEM files, hashed names
@@ -75,6 +84,41 @@ this is never part of the default run.
 dotnet run --project tests\dotnet -- $probe --windows-stores
 ```
 
+### Portable TLS handshakes
+
+With `SSC_ENABLE_TLS_OPENSSL=ON`, `--suite tls` also connects .NET 11
+[`SslStream`](TlsHandshake.cs) to the [SSC OpenSSL endpoint](TlsHandshake.cpp)
+over redirected process pipes and memory BIOs. No sockets, persistent keys or
+system trust changes are needed. Other providers run the context checks only.
+
+For each TLS 1.2 and 1.3 server certificate, SSC's OpenSSL client and
+`SslStream` independently verify the same server DER, target, trust anchors
+and requested purpose. Each uses fresh connections. The probe checks the
+decision, TLS error flags and chain status against .NET. Name and chain
+failures must agree even when both occur on the same connection.
+
+Each .NET case runs twice with resumption disabled. The first run uses the built-in decision without a
+callback. The second checks `SslPolicyErrors`, aggregate chain status and
+the ordered DER path in a callback. `accept-combined-errors` accepts the
+specific combination of name mismatch and partial chain, but the same SSC
+policy must reject `expired-untrusted` when the leaf is also expired.
+`accept-critical` checks that an unsupported critical extension reaches
+both callbacks, including Crypt32's extra `InvalidExtension` bit. The
+default must reject all these fixtures. Success also requires the
+requested protocol, authentication mode and an encrypted application record.
+
+- Windows and Linux clients check a trusted server, CN-only fallback, DNS
+  SAN precedence, dotted DNS and IP targets, wrong hostname, empty custom
+  trust, simultaneous name and trust errors, missing intermediate, expired
+  and future leaves, a client-only issuer and a conflicting application
+  purpose. The last case requests client authentication for a server-only leaf.
+  Linux also compares rejection of a numeric DNS SAN for an IP target;
+  Windows `SslStream` can accept that form, while SSC always requires an IP SAN.
+- Linux also runs `SslStream` as a server with an ephemeral identity. It
+  distinguishes an absent optional client certificate from a missing required
+  one and checks trusted and untrusted mutual TLS. On Windows a server
+  identity requires the separate opt-in check below.
+
 ### Windows TLS handshakes
 
 **This opt-in check creates and deletes two disposable CurrentUser Software
@@ -86,25 +130,41 @@ aggregate target does not run it. Dual-provider Windows CI opts in explicitly.
 dotnet run --project tests\dotnet -- $probe --windows-tls
 ```
 
-The provider header identifies the **client**. For each case, the
-[native probe](WindowsTls.cpp) connects the two SSC bindings. The
-[managed runner](WindowsTls.cs) then replaces the Schannel endpoint with
-`SslStream`, connecting to a new session on the same OpenSSL binding.
-Both runs must match the expected result. Successful handshakes check the
-negotiated protocol, peer identity and encrypted application data.
+The provider header identifies the **client**. This suite fails unless
+both `cng` and `openssl` appear exactly once. For each case, the
+[native probe](TlsHandshake.cpp) connects the two SSC bindings. The
+[managed runner](TlsHandshake.cs) then replaces the Schannel endpoint with
+`SslStream` for both the default and diagnostic runs described above.
+Each run must match its expected decision. When negotiation reaches
+Schannel verification, also compare the peer DER, `SslPolicyErrors` and
+aggregate chain status against the managed diagnostic run.
 
-The RSA server and P-256 client switch providers. Windows uses a self-signed
-identity with a fresh named key. The OpenSSL endpoint generates its own
+The RSA server and P-256 client switch providers. Windows uses overlapping
+self-signed renewals with a fresh named key. The runner independently ranks
+the .NET certificates by validity, descending expiry and SHA-256, including
+equal expiries, then compares every selected DER. The probe starts with the
+older identity, refreshes to the preferred renewal and verifies that a repeat
+scan is unchanged. For each protocol the probe switches from the original
+to the renewed server in one-way and mutual TLS, and from the original to
+the renewed client in mutual TLS. OpenSSL fixes the protocol version and
+checks the presented DER; neither native endpoint may resume a session.
+This tests SSC policy, not implicit selection by
+`SslStream`. The OpenSSL endpoint generates its own
 non-exportable key and sends its public key for .NET to issue a leaf under
 a disposable intermediate. No private key crosses the pipes. Only public
 certificates, key names, case settings and TLS records are exchanged. No
-network sockets or system certificate store writes are needed. As with
+network sockets or system certificate store writes are needed. The probe
+also checks a change to an isolated OpenSSL trust bundle: the refreshed
+client accepts the server while the previous snapshot still rejects it.
+As with
 the [key checks](#disposable-windows-keys), let cleanup finish.
 
 The matrix covers one-way and mutual authentication, Any EKU, wrong host
-and untrusted clients and servers. Windows clients additionally check a
-missing intermediate, Microsoft Application Policies overriding EKU, wildcard
-and trailing-dot CNs, and an IP CN alongside a DNS SAN.
+and untrusted clients and servers. Windows clients additionally check an
+optional certificate request without a client identity, simultaneous name
+and trust errors, a missing intermediate, Microsoft Application Policies
+overriding EKU, wildcard and trailing-dot CNs, an IP CN alongside a DNS SAN,
+bracketed and zero-scope IPv6, and a 253-byte DNS name with trailing dots.
 
 ### Disposable Windows keys
 
@@ -229,8 +289,12 @@ On Linux the suite also checks `EntireChain` on a root against .NET 11
 a fresh temporary `HOME` containing only its test data, so neither a
 previous cache entry nor a machine trust change is needed. The cache
 filename follows .NET 11 `OpenSslCrlCache` for the fixed `CN=SSC Root`
-issuer and distribution point. Only the managed reference reads this
-cache; the SSC probe receives DER over the pipe.
+issuer and distribution point. For a directly issued leaf the suite gives
+both the .NET reference and the SSC probe the same isolated `HOME`.
+The reference must see the cached revocation. SSC must report
+`missing_evidence` without supplied lists, `good` with only a fresh good
+list, and `revoked` with the identical cached CRL supplied over the pipe.
+This tests evidence isolation, not network retrieval.
 
 For `hostnames`, send a public DER `certificate` followed by `hostname`
 fields. An empty hostname ends the list; an empty certificate ends the

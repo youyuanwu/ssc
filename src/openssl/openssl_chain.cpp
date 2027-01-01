@@ -10,7 +10,7 @@ using namespace ssc::native::openssl;
 
 namespace ssc::x509::detail {
 
-static chain_status_flags chain_status(int code)
+chain_status_flags openssl_chain_status(int code)
 {
     using enum chain_status_flags;
     switch (code) {
@@ -111,7 +111,7 @@ static result<bool> add_root(X509_STORE* roots, X509* cert)
 }
 
 result<void> openssl_load_peer_trust(X509_STORE* roots, X509_stack* issuers,
-    const std::optional<certificate_collection>& trust)
+    const std::optional<certificate_collection>& trust, bytes& system_trust)
 {
     auto add = [&](X509* cert) -> result<void> {
         auto added = add_root(roots, cert);
@@ -135,11 +135,72 @@ result<void> openssl_load_peer_trust(X509_STORE* roots, X509_stack* issuers,
     } else {
         auto system = openssl::system_certificates();
         if (!system) return std::unexpected(system.error());
+        // The SSL_CTX captures system trust at preparation time, including non-root issuers.
+        system_trust.reserve(system->size() * 32);
         for (const auto& cert : *system) {
             if (auto status = add(cert.get()); !status) return status;
+            std::array<unsigned char, EVP_MAX_MD_SIZE> digest;
+            unsigned size = 0;
+            if (X509_digest(cert.get(), EVP_sha256(), digest.data(), &size) != 1 || size != 32) {
+                return openssl::failure("X509_digest(system trust)", errc::provider_failure);
+            }
+            auto id = std::as_bytes(std::span(digest).first(size));
+            system_trust.insert(system_trust.end(), id.begin(), id.end());
         }
     }
     return {};
+}
+
+// Snapshot the provider's actual path. TLS must not start another path search.
+static result<chain_result> read_path(X509_STORE_CTX* ctx, const provider_context& provider,
+    const std::unordered_map<X509*, const certificate*>& inputs, bool allow_native)
+{
+    auto path = X509_STORE_CTX_get0_chain(ctx);
+    const int count = sk_X509_num(path);
+    const int depth = X509_STORE_CTX_get_error_depth(ctx);
+    const int code = X509_STORE_CTX_get_error(ctx);
+    if (count <= 0) return openssl::failure("X509_STORE_CTX_get0_chain", errc::provider_failure);
+    chain_result result;
+    result.native_status = static_cast<std::uint32_t>(code);
+    result.status = openssl_chain_status(code);
+    for (int i = 0; i < count; ++i) {
+        auto cert = sk_X509_value(path, i);
+        auto found = inputs.find(cert);
+        if (found != inputs.end()) {
+            result.elements.push_back({backend::public_copy(*found->second)});
+        } else {
+            if (!allow_native || !cert) return openssl::failure("unexpected chain certificate", errc::provider_failure);
+            auto der = openssl::encode_der<i2d_X509>(cert);
+            if (!der) return std::unexpected(der.error());
+            auto copy = certificate_loader::load(provider, *der);
+            if (!copy) return std::unexpected(copy.error());
+            result.elements.push_back({std::move(*copy)});
+        }
+        if (i == depth) {
+            auto& element = result.elements.back();
+            element.status = result.status;
+            element.native_status = result.native_status;
+        }
+    }
+    return result;
+}
+
+result<chain_result> openssl_peer_chain(X509_STORE_CTX* ctx, const provider_context& provider,
+    const chain_policy& policy, std::chrono::sys_seconds time, std::span<const openssl_chain_error> errors)
+{
+    auto path = read_path(ctx, provider, {}, true);
+    if (!path) return path;
+    for (const auto& [depth, code] : errors) {
+        if (depth < 0 || static_cast<std::size_t>(depth) >= path->elements.size()) {
+            return openssl::failure("X509_STORE_CTX_get_error_depth", errc::provider_failure);
+        }
+        auto& element = path->elements[depth];
+        if (!element.native_status) element.native_status = code;
+        element.status = element.status | openssl_chain_status(code);
+    }
+    auto status = check_application_policy(*path, policy.application_policy);
+    if (!status) return std::unexpected(status.error());
+    return backend::finish_chain(std::move(path), policy, time);
 }
 
 result<chain_result> openssl_chain(const certificate& leaf, const chain_policy& policy, std::chrono::sys_seconds time)
@@ -201,33 +262,9 @@ result<chain_result> openssl_chain(const certificate& leaf, const chain_policy& 
         return std::unexpected(error{errc::provider_failure, "X509_verify_cert", error_source::openssl, native});
     }
 
-    auto path = X509_STORE_CTX_get0_chain(ctx.get());
-    const int count = sk_X509_num(path);
-    const int depth = X509_STORE_CTX_get_error_depth(ctx.get());
-    if (count <= 0) return failure("X509_STORE_CTX_get0_chain", errc::provider_failure);
-    chain_result result;
-    result.native_status = static_cast<std::uint32_t>(code);
-    result.status = chain_status(code);
-    for (int i = 0; i < count; ++i) {
-        auto cert = sk_X509_value(path, i);
-        auto found = inputs.find(cert);
-        if (found != inputs.end()) {
-            result.elements.push_back({backend::public_copy(*found->second)});
-        } else {
-            if (!system || !cert) return failure("unexpected chain certificate", errc::provider_failure);
-            auto der = openssl::encode_der<i2d_X509>(cert);
-            if (!der) return std::unexpected(der.error());
-            auto copy = certificate_loader::load(backend::native(leaf).context, *der);
-            if (!copy) return std::unexpected(copy.error());
-            result.elements.push_back({std::move(*copy)});
-        }
-        if (i == depth) {
-            auto& element = result.elements.back();
-            element.status = result.status;
-            element.native_status = result.native_status;
-        }
-    }
-    auto status = check_application_policy(result, policy.application_policy);
+    auto result = read_path(ctx.get(), backend::native(leaf).context, inputs, system);
+    if (!result) return result;
+    auto status = check_application_policy(*result, policy.application_policy);
     if (!status) return std::unexpected(status.error());
     return result;
 }

@@ -72,9 +72,10 @@ static partial class Checks
                 foreach (var cert in store) probe.Send(field, cert.RawData);
                 probe.Send(field, "");
             }
-            void Compare(string label, X509Certificate2 target, X509ChainStatusFlags expected,
+            bool Compare(string label, X509Certificate2 target, X509ChainStatusFlags expected,
                 (X509ChainStatusFlags Status, int Depth, X509Certificate2? Issuer)? openssl = null,
-                bool useDefaultBundle = false, X509Certificate2? systemIssuer = null, string[]? purposes = null)
+                bool useDefaultBundle = false, X509Certificate2? systemIssuer = null, string[]? purposes = null,
+                bool ambiguousAnchors = false)
             {
                 using var chain = new X509Chain { ChainPolicy = policy.Clone() };
                 foreach (var id in purposes ?? []) chain.ChainPolicy.ApplicationPolicy.Add(new Oid(id));
@@ -82,7 +83,8 @@ static partial class Checks
                 var status = chain.ChainStatus.Aggregate(X509ChainStatusFlags.NoError, (s, x) => s | x.Status);
                 var timestamp = new DateTimeOffset(policy.VerificationTime).ToUnixTimeSeconds();
                 probe.Send("verification-time", timestamp.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                probe.Send("trust-mode", useDefaultBundle ? "System" : policy.TrustMode.ToString());
+                bool reference = ambiguousAnchors && probe.Provider == "openssl";
+                probe.Send("trust-mode", reference ? "AnchorRollover" : useDefaultBundle ? "System" : policy.TrustMode.ToString());
                 foreach (Oid purpose in chain.ChainPolicy.ApplicationPolicy) probe.Send("application-policy", purpose.Value!);
                 probe.Send("application-policy", "");
                 if (useDefaultBundle) probe.Send("root", "");
@@ -90,6 +92,16 @@ static partial class Checks
                 if (systemIssuer == null) SendStore("extra", policy.ExtraStore);
                 else SendStore("extra", new X509Certificate2Collection(systemIssuer));
                 probe.Send("leaf", target.RawData);
+                if (reference)
+                {
+                    var verdict = probe.Read("openssl-trusted") switch
+                    {
+                        "1" => X509ChainStatusFlags.NoError,
+                        "0" => X509ChainStatusFlags.UntrustedRoot,
+                        _ => throw new InvalidDataException($"{label}: invalid OpenSSL reference verdict")
+                    };
+                    openssl = (verdict, 0, null);
+                }
                 var actualTrusted = probe.Read("trusted");
                 var actual = (X509ChainStatusFlags)uint.Parse(probe.Read("status"));
                 int count = int.Parse(probe.Read("count"));
@@ -121,6 +133,7 @@ static partial class Checks
                     if (!der.SequenceEqual(expectedCert.RawData) || expectedFlags != flags)
                         throw new InvalidDataException($"{label} depth {i}: expected {expectedFlags}, SSC {flags}");
                 }
+                return actualTrusted == "1";
             }
             if (systemCase != null)
             {
@@ -188,10 +201,55 @@ static partial class Checks
             policy.ExtraStore.Add(root);
             Compare("untrusted", leaf, X509ChainStatusFlags.UntrustedRoot);
             policy.ExtraStore.Clear();
+            CheckAnchorRollover();
             policy.TrustMode = X509ChainTrustMode.System;
             policy.ExtraStore.Add(unrelated);
             Compare("system rejects extra root", unrelated, X509ChainStatusFlags.UntrustedRoot);
             probe.Send("verification-time", "");
+
+            void CheckAnchorRollover()
+            {
+                const X509ChainStatusFlags ok = X509ChainStatusFlags.NoError, rejected = X509ChainStatusFlags.UntrustedRoot;
+                X509Certificate2 Anchor(string name, RSA key, bool withAki, int days)
+                {
+                    var request = Request(name, key, null);
+                    if (withAki)
+                    {
+                        var ski = request.CertificateExtensions.OfType<X509SubjectKeyIdentifierExtension>().Single();
+                        request.CertificateExtensions.Add(X509AuthorityKeyIdentifierExtension.CreateFromSubjectKeyIdentifier(ski));
+                    }
+                    using var identity = request.CreateSelfSigned(from, until.AddDays(days));
+                    return X509CertificateLoader.LoadCertificate(identity.RawData);
+                }
+
+                foreach (bool withAki in new[] { false, true })
+                {
+                    using var original = Anchor("Peer", leafKey, withAki, 0);
+                    using var renewed = Anchor("Peer", leafKey, withAki, 1);
+                    using var rotated = Anchor("Peer", previousKey, withAki, 1);
+                    using var distinct = Anchor("Other peer", previousKey, withAki, 1);
+                    CheckPair("same key", renewed, ambiguous: true);
+                    CheckPair("new key", rotated, ambiguous: !withAki);
+                    CheckPair("different subject", distinct, ambiguous: false);
+
+                    void CheckPair(string change, X509Certificate2 next, bool ambiguous)
+                    {
+                        foreach (bool reverse in new[] { false, true })
+                        {
+                            var (first, second) = reverse ? (next, original) : (original, next);
+                            string label = $"self-signed {change}, AKI={withAki}, reverse={reverse}";
+                            policy.CustomTrustStore.Add(first);
+                            Compare($"{label}, absent", second, rejected);
+                            policy.CustomTrustStore.Add(second);
+                            bool firstTrusted = Compare($"{label}, first", first, ok, ambiguousAnchors: ambiguous);
+                            bool secondTrusted = Compare($"{label}, second", second, ok, ambiguousAnchors: ambiguous);
+                            if (ambiguous && probe.Provider == "openssl" && firstTrusted == secondTrusted)
+                                throw new InvalidDataException($"{label}: expected exactly one matching OpenSSL anchor");
+                            policy.CustomTrustStore.Clear();
+                        }
+                    }
+                }
+            }
 
             void CheckApplications()
             {

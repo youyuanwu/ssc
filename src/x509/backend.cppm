@@ -18,8 +18,15 @@ result<bytes> openssl_subject(const subject_fields&);
 result<bytes> openssl_self_sign(const issuance&);
 result<bytes> openssl_sign_crl(const crl_issuance&);
 result<chain_result> openssl_chain(const certificate&, const chain_policy&, std::chrono::sys_seconds);
+struct openssl_chain_error {
+    int depth;
+    int code;
+};
+chain_status_flags openssl_chain_status(int code);
+result<chain_result> openssl_peer_chain(native::openssl::X509_STORE_CTX*, const provider_context&,
+    const chain_policy&, std::chrono::sys_seconds, std::span<const openssl_chain_error>);
 result<void> openssl_load_peer_trust(native::openssl::X509_STORE* roots, native::openssl::X509_stack* issuers,
-    const std::optional<certificate_collection>& trust);
+    const std::optional<certificate_collection>& trust, bytes& system_trust);
 result<crl_ptr> openssl_crl(provider_context, byte_view, crl_fields);
 result<store_ptr> openssl_memory(provider_context);
 #endif
@@ -30,7 +37,9 @@ result<bytes> windows_subject(const subject_fields&);
 result<bytes> windows_self_sign(const issuance&);
 result<bytes> windows_sign_crl(const crl_issuance&);
 result<chain_result> windows_chain(const certificate&, const chain_policy&, std::chrono::sys_seconds);
-result<bool> windows_verify_server(const certificate&, const chain_policy&, std::string_view host);
+result<std::wstring> windows_server_name(std::string_view host);
+result<chain_result> windows_peer_chain(const certificate&, const chain_policy&, std::span<std::wstring> targets,
+    std::optional<std::vector<std::size_t>>& matches);
 result<crl_ptr> windows_crl(provider_context, byte_view, crl_fields);
 
 struct close_store {
