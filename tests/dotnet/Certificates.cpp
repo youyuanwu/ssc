@@ -54,6 +54,10 @@ static void inspect(const certificate_collection& collection)
     std::cout << "SignatureAlgorithm=" << cert.signature_algorithm().value() << '\n';
     auto key = cert.public_key().value();
     std::cout << "PublicKey.Oid=" << key.algorithm() << '\n';
+    std::cout << "PublicKey.EncodedKeyValue=" << crypto::to_hex(key.encoded_key_value().value()) << '\n';
+    if (auto parameters = key.encoded_parameters().value()) {
+        std::cout << "PublicKey.EncodedParameters=" << crypto::to_hex(*parameters) << '\n';
+    }
     auto bits = key.key_size();
     if (bits) std::cout << "PublicKey.Size=" << *bits << '\n';
     else if (bits.error().code != errc::not_supported) throw std::bad_expected_access<error>(bits.error());

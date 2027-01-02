@@ -162,6 +162,7 @@ static partial class Checks
             ["Version"] = c.Version.ToString(),
             ["SignatureAlgorithm"] = c.SignatureAlgorithm.Value!,
             ["PublicKey.Oid"] = c.PublicKey.Oid.Value!,
+            ["PublicKey.EncodedKeyValue"] = Convert.ToHexString(c.PublicKey.EncodedKeyValue.RawData),
             ["SPKI"] = Convert.ToHexString(spki),
             ["SPKI.PEM"] = Text(PemEncoding.WriteString("PUBLIC KEY", spki)),
             ["SPKI.SHA256"] = Convert.ToHexString(SHA256.HashData(spki)),
@@ -175,6 +176,8 @@ static partial class Checks
             ["Issuer.SimpleName"] = Text(c.GetNameInfo(X509NameType.SimpleName, true)),
             ["Issuer"] = Text(c.Issuer)
         };
+        if (c.PublicKey.EncodedParameters is { } parameters)
+            fields.Add("PublicKey.EncodedParameters", Convert.ToHexString(parameters.RawData));
         using AsymmetricAlgorithm? publicKey = c.PublicKey.Oid.Value switch
         {
             "1.2.840.113549.1.1.1" => c.PublicKey.GetRSAPublicKey(),

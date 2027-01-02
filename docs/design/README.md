@@ -95,6 +95,10 @@ Only the [opt-in TLS bindings](native-interop.md) expose native types. No
 interface depends on Fabric headers, compiler-specific `wchar_t` widths or a
 global configuration object.
 
+**Prefer native provider operations.** Keep portable policy, safety checks
+and .NET compatibility in SSC. See [when to delegate to a provider](provider-parity.md#when-to-delegate-to-a-provider)
+before adding a decoder or implementing a provider operation in shared code.
+
 **A store finds candidates. A chain evaluates trust. An application authorizes
 an identity.** None of these operations substitutes for the next. For example,
 adding a certificate to a personal store must not grant it authority to issue

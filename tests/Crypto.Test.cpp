@@ -126,6 +126,10 @@ int main()
                 expect(key.selected_provider() == choice);
                 expect(key.key_size().value() == (scheme == rsa ? 2048u : 256u));
                 expect(key.export_subject_public_key_info_pem().value().starts_with("-----BEGIN PUBLIC KEY-----\n"));
+                auto value = key.encoded_key_value().value();
+                expect(!value.empty() && std::ranges::ends_with(key.export_subject_public_key_info(), value));
+                auto parameters = key.encoded_parameters().value();
+                expect(parameters && hex(*parameters) == (scheme == rsa ? "0500" : "06082a8648ce3d030107"));
                 expect(key.verify(scheme, message, signature).value());
                 expect(!key.verify(scheme, as_bytes("a"), signature).value());
                 expect(!key.verify(scheme, message, {}).value());

@@ -372,7 +372,10 @@ ssc::result<ssc::crypto::digest> public_key_pin(const ssc::x509::certificate& ce
 
 The key outlives the certificate wrapper. `algorithm()` returns the subject
 key's dotted OID, not the issuer's signature algorithm. `key_size()` reports
-RSA or EC bits. `export_subject_public_key_info()` returns owning DER bytes;
+RSA or EC bits. `encoded_key_value()` and `encoded_parameters()` return
+the [individual fields](docs/design/crypto.md#certificate-public-keys) corresponding to
+.NET `PublicKey.EncodedKeyValue` and `PublicKey.EncodedParameters`.
+`export_subject_public_key_info()` returns owning DER bytes;
 `export_subject_public_key_info_pem()` returns a `PUBLIC KEY` PEM result.
 The pin covers the full SubjectPublicKeyInfo (SPKI), including parameters.
 It stays the same across renewals that reuse the same SPKI. It does not

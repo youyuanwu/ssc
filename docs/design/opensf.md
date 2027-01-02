@@ -311,7 +311,9 @@ as expected outcomes, not a reason to add Fabric policy switches to SSC:
   rotated keys on different certificates, with and without peer mode.
   [OpenSF key equality](https://github.com/youyuanwu/opensf/blob/5bd948f36a037be454ddd98d52176d740ae7d8c8/src/prod/src/Common/X509PubKey.cpp)
   compares key bits on Linux and also the algorithm and parameters on
-  Windows. Do not silently replace either comparison with an SPKI digest.
+  Windows. Use `public_key::encoded_key_value()` for the key bytes;
+  `algorithm()` and `encoded_parameters()` expose the other two fields.
+  Do not silently replace either comparison with an SPKI digest.
   A configured remote pin set is independent of the active local key:
   changing local credentials must not silently change cluster membership.
   Moving from implicit trust to explicit admission requires a coordinated

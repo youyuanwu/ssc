@@ -217,7 +217,8 @@ and [personal name](../../tests/personal-name.pem) exercise subject and issuer
 The checker also compares
 DER and PEM, SHA-256, padded serials, versions, signature OIDs, display
 names, UTC instants, raw extensions, criticality and typed extension
-fields. It compares the public key OID, RSA or EC bit length, SPKI DER from
+fields. It compares the public key OID, `EncodedKeyValue.RawData`, presence
+and exact bytes of `EncodedParameters`, RSA or EC bit length, SPKI DER from
 `PublicKey.ExportSubjectPublicKeyInfo()`, the corresponding `PUBLIC KEY` PEM
 and SHA-256 SPKI pin. For each certificate it also searches the set of distinct inputs by
 SHA-256 and legacy SHA-1 thumbprints, serial number and validity at both endpoints.
