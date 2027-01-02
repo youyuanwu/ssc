@@ -2,6 +2,7 @@
 
 #include <ssc/core.hpp>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace ssc {
@@ -54,6 +55,8 @@ public:
     [[nodiscard]] provider selected_provider() const noexcept;
     [[nodiscard]] std::string algorithm() const;
     [[nodiscard]] result<unsigned> key_size() const;
+    [[nodiscard]] result<bytes> encoded_key_value() const;
+    [[nodiscard]] result<std::optional<bytes>> encoded_parameters() const;
     [[nodiscard]] bytes export_subject_public_key_info() const;
     [[nodiscard]] result<std::string> export_subject_public_key_info_pem() const;
     [[nodiscard]] result<digest> spki_fingerprint(hash_algorithm algorithm) const;

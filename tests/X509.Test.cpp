@@ -160,6 +160,25 @@ int main()
             auto pin = key.spki_fingerprint(sha384).value();
             expect(renamed.spki_fingerprint(sha384).value() == pin);
             expect(unknown.spki_fingerprint(sha384).value() != pin);
+            expect(std::ranges::equal(unknown.encoded_key_value().value(), key.encoded_key_value().value()));
+            expect(crypto::to_hex(key.encoded_parameters().value().value()) == "06082A8648CE3D030107");
+        }
+    };
+
+    "public_key_fields_distinguish_absent_parameters_from_der_null"_test = [] {
+        for (auto choice : {provider::cng, provider::openssl}) {
+            if (!provider_context::available(choice)) continue;
+            auto ctx = provider_context::create(choice).value();
+            auto cert = certificate_loader::load_file(ctx, "rsa.pem").value();
+            auto rsa = cert.public_key().value();
+            expect(crypto::to_hex(rsa.encoded_parameters().value().value()) == "0500");
+            // Extend the OID over the two NULL octets without changing the BIT STRING or outer lengths.
+            auto spki = changed(rsa.export_subject_public_key_info(), "\x30\x0d\x06\x09"sv, 3, 11);
+            auto absent = with_subject_spki(ctx, cert, spki).public_key().value();
+            expect(!absent.encoded_parameters().value().has_value());
+            auto value = absent.encoded_key_value().value();
+            expect(std::ranges::equal(value, rsa.encoded_key_value().value()));
+            expect(std::ranges::equal(value, std::span(spki).subspan(24)));
         }
     };
 

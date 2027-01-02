@@ -1,6 +1,8 @@
 import std;
 import ssc.crypto;
 import ssc.crypto.keys;
+import ssc.crypto.key_formats;
+import ssc.encoding.der;
 #ifdef SSC_ENABLE_CNG
 import ssc.crypto.windows;
 #endif
@@ -22,6 +24,56 @@ result<unsigned> public_key::key_size() const
         return std::unexpected(error{ssc::errc::not_supported, "public_key::key_size"});
     }
     return impl_->key_size();
+}
+
+struct spki_fields {
+    byte_view key_value;
+    std::optional<byte_view> parameters;
+};
+
+static result<spki_fields> read_spki(byte_view encoded)
+{
+    asn1::reader outer(encoded);
+    auto sequence = outer.take();
+    if (!sequence || sequence->tag != 0x30 || !outer.empty()) return detail::invalid_key("SubjectPublicKeyInfo");
+    asn1::reader fields(sequence->value);
+    auto algorithm = fields.take();
+    auto bits = fields.take();
+    if (!algorithm || algorithm->tag != 0x30 || !bits || bits->tag != 3 || bits->value.empty() || !fields.empty()) {
+        return detail::invalid_key("SubjectPublicKeyInfo fields");
+    }
+    asn1::reader id(algorithm->value);
+    auto oid = id.take();
+    if (!oid || oid->tag != 6 || oid->value.empty()) return detail::invalid_key("public key algorithm");
+    std::optional<byte_view> parameters;
+    if (!id.empty()) {
+        auto value = id.take();
+        if (!value || !id.empty()) return detail::invalid_key("public key parameters");
+        parameters = value->encoded;
+    }
+    const auto unused = asn1::octet(bits->value.front());
+    const auto key = bits->value.subspan(1);
+    if (unused > 7 || (unused && (key.empty() || (asn1::octet(key.back()) & ((1u << unused) - 1))))) {
+        return detail::invalid_key("subjectPublicKey padding");
+    }
+    return spki_fields{key, parameters};
+}
+
+result<bytes> public_key::encoded_key_value() const
+{
+    if (!impl_) return std::unexpected(error{ssc::errc::invalid_state, "public_key::encoded_key_value"});
+    auto fields = read_spki(impl_->spki);
+    if (!fields) return std::unexpected(fields.error());
+    return bytes(fields->key_value.begin(), fields->key_value.end());
+}
+
+result<std::optional<bytes>> public_key::encoded_parameters() const
+{
+    if (!impl_) return std::unexpected(error{ssc::errc::invalid_state, "public_key::encoded_parameters"});
+    auto fields = read_spki(impl_->spki);
+    if (!fields) return std::unexpected(fields.error());
+    if (!fields->parameters) return std::optional<bytes>{};
+    return std::optional<bytes>(std::in_place, fields->parameters->begin(), fields->parameters->end());
 }
 
 bytes public_key::export_subject_public_key_info() const

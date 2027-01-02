@@ -16,6 +16,30 @@ portable fixtures.
 | [Offline CRLs](revocation.md) | Select evidence, scope, freshness, issuer authorization and per-depth status | Verify signatures with the selected issuer key |
 | [TLS](native-interop.md) | Snapshot lifetime, preparation and publication | OpenSSL context or Schannel credential acquisition |
 
+## When to delegate to a provider
+
+Start with the [bound provider](providers.md#dispatch-and-ownership). Use
+its cryptographic operations, key handles and certificate decoders rather
+than implementing equivalents in shared code. Put native calls and error
+translation in the provider implementation, not the [SDK modules](modules.md#private-implementation-units).
+Do not switch providers when an operation fails.
+
+Keep [input limits and framing](parsing.md), portable policy and consistent
+public errors in SSC. Before adding or replacing handwritten ASN.1, key
+encoding or signature conversion code, identify the behavior the native
+API must preserve. Compare exact output bytes and rejection cases on both
+backends and, where applicable, against [.NET](interop.md). If a provider
+normalizes the input or accepts a broader format, keep the smallest shared
+check or field reader that preserves the contract.
+
+For example, the provider reports a certificate's key algorithm and size.
+The [public-key field reader](../../src/crypto/public_key.cpp) instead reads
+the retained SPKI for both certificate-backed and generated keys. It returns
+the BIT STRING payload and distinguishes absent parameters from DER NULL
+(`05 00`). A native replacement must preserve those distinctions even for
+an algorithm the provider can identify but cannot use for verification.
+The application decides which fields identify a peer.
+
 ## Expected differences
 
 - OpenSSL uses its configured trust paths on both systems. Windows named

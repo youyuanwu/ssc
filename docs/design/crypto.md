@@ -70,6 +70,22 @@ an immutable native owner. `algorithm()` returns the SPKI algorithm OID, like
 EC (`id-ecPublicKey`) keys and returns `errc::not_supported` from SSC core for
 other OIDs. Inspection does not validate the key for a cryptographic operation.
 
+The same field accessors work for generated and certificate-backed keys:
+
+- `encoded_key_value()` returns `result<bytes>` corresponding to .NET
+  `PublicKey.EncodedKeyValue.RawData`: the `subjectPublicKey` BIT STRING
+  payload, without the tag, length or unused-bit count. For RSA this is a
+  DER `RSAPublicKey`; for P-256 it is the encoded EC point.
+- `encoded_parameters()` returns `result<std::optional<bytes>>` corresponding
+  to `PublicKey.EncodedParameters?.RawData`. It preserves the complete DER
+  parameter value, including its tag and length. Absent parameters are
+  `std::nullopt`, distinct from an explicit DER NULL (`05 00`).
+
+Both accessors return owned copies from the original SPKI, without a native
+key export. Invalid field framing or BIT STRING padding returns
+`key_errc::invalid_key_encoding`. Key bytes alone omit the algorithm and
+parameters; use the complete SPKI for new public-key pins.
+
 `export_subject_public_key_info()` copies the original DER slice, preserving
 algorithm parameters even when the provider cannot use that key type.
 `export_subject_public_key_info_pem()` encodes those bytes with the `PUBLIC KEY`
